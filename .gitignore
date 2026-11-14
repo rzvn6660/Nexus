@@ -130,3 +130,23 @@ blob-report/
 
 # Linter & tool caches
 .ruff_cache/
+
+# ==============================================================================
+# NEXUS Engineering Hygiene & Security Exclusions
+# ==============================================================================
+
+# Terraform provider caches, binary plugins, and state files
+infra/aws/terraform/.terraform/
+infra/aws/terraform/*.tfstate
+infra/aws/terraform/*.tfstate.*
+infra/aws/terraform/*.tfvars
+!infra/aws/terraform/*.tfvars.example
+
+# Quarantined internal security reports & merchant onboarding checklists
+docs/reports/nexus_enterprise_security_audit_and_remediation.md
+docs/reports/nexus_security_release_packaging_review.md
+docs/runbooks/nexus_merchant_security_onboarding_checklist.md
+
+# Evaluation generated report outputs
+evaluation/reports/phase9_report.json
+evaluation/reports/phase9_report.md
