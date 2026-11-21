@@ -22,8 +22,14 @@ if project_root not in sys.path:
 # pass without failing on missing metrics token.
 os.environ.setdefault("METRICS_AUTH_TOKEN", "c8f2a1b9e4d7301648a5c2f901b8e4d7")
 
+# Provide a valid 256-bit NEXUS_OWNER_SIGNING_KEY for test suites (Phase 8 cryptographic testing)
+os.environ.setdefault(
+    "NEXUS_OWNER_SIGNING_KEY",
+    "9f8e7d6c5b4a3928170f1e2d3c4b5a69788796a5b4c3d2e1f0e1d2c3b4a59687",
+)
+
 from app.core.config import Settings, get_settings
-from app.core.database import get_db
+from app.core.database import get_db, get_db_session
 from app.models.base import Base
 from app.models.customer import Customer
 from app.models.product import Product
@@ -99,6 +105,7 @@ def api_client(db_session: Session) -> TestClient:
             pass
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_db_session] = override_get_db
     client = TestClient(app)
     try:
         yield client
