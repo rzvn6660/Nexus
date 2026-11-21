@@ -165,9 +165,14 @@ class SchedulerRunner:
             db_ok = db_status.get("status") == "connected"
 
             redis_status = check_redis_health()
+            is_redis_mandatory = bool(
+                getattr(settings, "REDIS_REQUIRED", False)
+                or (settings.is_production and getattr(settings, "REDIS_FAIL_CLOSED", False))
+                or redis_status.get("required", False)
+            )
             redis_ok = (
                 redis_status.get("shared_state_available", False)
-                or not redis_status.get("required", False)
+                or not is_redis_mandatory
             )
 
             if db_ok and redis_ok:
@@ -211,9 +216,13 @@ class SchedulerRunner:
                 # Windows event loop fallback
                 signal.signal(sig, self.handle_signal)
 
-        # Pre-flight dependency check
+        # Pre-flight dependency check (Phase 1K.5: enforce fail-closed startup whenever REDIS_REQUIRED or production)
         deps_ok = await self.verify_dependencies()
-        if not deps_ok and settings.is_production:
+        is_strict_startup = bool(
+            settings.is_production
+            or getattr(settings, "REDIS_REQUIRED", False)
+        )
+        if not deps_ok and is_strict_startup:
             logger.error("FATAL: Required dependencies unavailable at scheduler startup. Exiting.")
             self.write_heartbeat(
                 status="unhealthy",

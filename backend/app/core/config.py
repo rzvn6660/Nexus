@@ -210,6 +210,16 @@ class Settings(BaseSettings):
     # Explicit flag requiring shared Redis backend even if fail-closed is not enabled.
     REDIS_REQUIRED: bool = False
 
+    # Controlled Live Merchant Pilot Governance (Max 2 Real Organizations)
+    LIVE_PILOT_MODE: bool = False
+    LIVE_PILOT_MAX_ORGANIZATIONS: int = 2
+    LIVE_PILOT_ALLOW_SELF_SIGNUP: bool = False
+    LIVE_PILOT_ALLOW_PRODUCTION_CONNECTORS: bool = False
+    LIVE_PILOT_ALLOW_AUTOMATED_CUSTOMER_MESSAGING: bool = False
+    LIVE_PILOT_REQUIRE_EXPLICIT_PULSE_OPT_IN: bool = True
+    AUDIT_CHECKPOINT_SIGNING_SECRET: str | None = None
+    NEXUS_BACKUP_ENCRYPTION_KEY: str | None = None
+
     # Operational Boundaries & Timeouts (Phase 10)
     REQUEST_TIMEOUT_SECONDS: int = 60
     UPLOAD_DIR: str = "./data/uploads"

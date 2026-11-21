@@ -73,6 +73,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         cache_status["is_available"],
     )
 
+    # Phase 1K.1: Enforce fail-closed startup when Redis shared state is mandatory
+    is_redis_mandatory = bool(
+        getattr(settings, "REDIS_REQUIRED", False)
+        or (settings.is_production and getattr(settings, "REDIS_FAIL_CLOSED", False))
+    )
+    if is_redis_mandatory and not cache_status["is_shared_backend"]:
+        raise RuntimeError(
+            "Application startup aborted: Shared Redis backend is mandatory for security state "
+            "(REDIS_REQUIRED=True or production REDIS_FAIL_CLOSED=True), but Redis is unreachable."
+        )
+
     yield
 
     logger.info(f"Shutting down {settings.APP_NAME}...")
