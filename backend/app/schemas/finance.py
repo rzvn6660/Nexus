@@ -1,0 +1,322 @@
+"""Pydantic request and response schemas for NEXUS Finance Brain (Phase 4B)."""
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+# ==============================================================================
+# ACCOUNTS RECEIVABLE SCHEMAS
+# ==============================================================================
+
+class InvoiceLineCreate(BaseModel):
+    product_id: Optional[int] = None
+    description: str = Field(..., min_length=1, max_length=255)
+    quantity: Decimal = Field(default=Decimal("1.0000"), gt=0)
+    unit_price: Decimal = Field(..., ge=0)
+    tax_rate: Decimal = Field(default=Decimal("0.0500"), ge=0)
+    account_id: Optional[str] = None
+
+
+class InvoiceCreate(BaseModel):
+    customer_id: int
+    invoice_date: date
+    due_date: date
+    lines: List[InvoiceLineCreate] = Field(..., min_length=1)
+    payment_terms: str = "NET_30"
+    currency: str = "AED"
+    discount_amount: Decimal = Field(default=Decimal("0.0000"), ge=0)
+    notes: Optional[str] = None
+    invoice_number: Optional[str] = None
+
+
+class InvoiceResponse(BaseModel):
+    id: str
+    business_id: str
+    customer_id: int
+    invoice_number: str
+    invoice_date: date
+    due_date: date
+    payment_terms: str
+    status: str
+    currency: str
+    subtotal: Decimal
+    discount_amount: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    amount_paid: Decimal
+    balance_due: Decimal
+    journal_entry_id: Optional[str] = None
+
+
+class PaymentCreate(BaseModel):
+    amount: Decimal = Field(..., gt=0)
+    payment_date: date
+    payment_method: str = "BANK_TRANSFER"
+    reference: Optional[str] = None
+    payment_number: Optional[str] = None
+
+
+class PaymentResponse(BaseModel):
+    id: str
+    invoice_id: str
+    payment_number: str
+    payment_date: date
+    amount: Decimal
+    payment_method: str
+    reference: Optional[str] = None
+    status: str
+    journal_entry_id: Optional[str] = None
+
+
+class CreditNoteLineCreate(BaseModel):
+    description: str = Field(..., min_length=1, max_length=255)
+    quantity: Decimal = Field(default=Decimal("1.0000"), gt=0)
+    unit_price: Decimal = Field(..., ge=0)
+    tax_rate: Decimal = Field(default=Decimal("0.0500"), ge=0)
+    account_id: Optional[str] = None
+
+
+class CreditNoteCreate(BaseModel):
+    customer_id: int
+    credit_note_date: date
+    reason: str
+    lines: List[CreditNoteLineCreate] = Field(..., min_length=1)
+    invoice_id: Optional[str] = None
+    currency: str = "AED"
+    credit_note_number: Optional[str] = None
+
+
+class CreditNoteResponse(BaseModel):
+    id: str
+    customer_id: int
+    credit_note_number: str
+    credit_note_date: date
+    reason: str
+    status: str
+    total_amount: Decimal
+    allocated_amount: Decimal
+    journal_entry_id: Optional[str] = None
+
+
+# ==============================================================================
+# ACCOUNTS PAYABLE SCHEMAS
+# ==============================================================================
+
+class SupplierCreate(BaseModel):
+    supplier_name: str = Field(..., min_length=1, max_length=255)
+    supplier_code: Optional[str] = None
+    tax_id: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    payment_terms: str = "NET_30"
+
+
+class SupplierResponse(BaseModel):
+    id: str
+    business_id: str
+    supplier_code: str
+    supplier_name: str
+    tax_id: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    payment_terms: str
+    is_active: bool
+
+
+class VendorBillLineCreate(BaseModel):
+    description: str = Field(..., min_length=1, max_length=255)
+    quantity: Decimal = Field(default=Decimal("1.0000"), gt=0)
+    unit_price: Decimal = Field(..., ge=0)
+    tax_rate: Decimal = Field(default=Decimal("0.0500"), ge=0)
+    account_id: Optional[str] = None
+
+
+class VendorBillCreate(BaseModel):
+    supplier_id: str
+    bill_number: str = Field(..., min_length=1, max_length=64)
+    bill_date: date
+    due_date: date
+    lines: List[VendorBillLineCreate] = Field(..., min_length=1)
+    payment_terms: str = "NET_30"
+    currency: str = "AED"
+    expense_category: str = "General Supplies and Administration"
+    tax_jurisdiction: str = "AE"
+    is_tax_recoverable: bool = True
+    document_reference: Optional[str] = None
+
+
+class VendorBillResponse(BaseModel):
+    id: str
+    business_id: str
+    supplier_id: str
+    bill_number: str
+    bill_date: date
+    due_date: date
+    status: str
+    currency: str
+    subtotal: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    amount_paid: Decimal
+    balance_due: Decimal
+    journal_entry_id: Optional[str] = None
+
+
+class BillPaymentCreate(BaseModel):
+    amount: Decimal = Field(..., gt=0)
+    payment_date: date
+    payment_method: str = "BANK_TRANSFER"
+    reference: Optional[str] = None
+    payment_number: Optional[str] = None
+
+
+class BillPaymentResponse(BaseModel):
+    id: str
+    bill_id: str
+    payment_number: str
+    payment_date: date
+    amount: Decimal
+    payment_method: str
+    status: str
+    journal_entry_id: Optional[str] = None
+
+
+class SupplierCreditNoteCreate(BaseModel):
+    supplier_id: str
+    credit_note_number: str
+    credit_note_date: date
+    reason: str
+    total_amount: Decimal = Field(..., gt=0)
+    subtotal: Optional[Decimal] = None
+    tax_amount: Optional[Decimal] = None
+    bill_id: Optional[str] = None
+
+
+class SupplierCreditNoteResponse(BaseModel):
+    id: str
+    supplier_id: str
+    credit_note_number: str
+    credit_note_date: date
+    reason: str
+    total_amount: Decimal
+    allocated_amount: Decimal
+    status: str
+    journal_entry_id: Optional[str] = None
+
+
+# ==============================================================================
+# PURCHASES AND EXPENSES SCHEMAS
+# ==============================================================================
+
+class ExpenseRecordRequest(BaseModel):
+    expense_date: date
+    category: str
+    description: str
+    amount: Decimal = Field(..., gt=0)
+    tax_amount: Decimal = Field(default=Decimal("0.0000"), ge=0)
+    tax_jurisdiction: str = "AE"
+    tax_policy_reference: Optional[str] = "UAE-VAT-STD-5PCT"
+    is_tax_recoverable: bool = True
+    payment_method: str = "BANK_TRANSFER"
+    document_reference: Optional[str] = None
+
+
+class ExpenseRecordResponse(BaseModel):
+    expense_id: int
+    journal_entry_id: str
+    entry_number: str
+    amount: str
+    tax_amount: str
+    status: str
+
+
+# ==============================================================================
+# INVENTORY ACCOUNTING SCHEMAS
+# ==============================================================================
+
+class StockReceiptRequest(BaseModel):
+    product_id: int
+    quantity: int = Field(..., gt=0)
+    unit_cost: Optional[Decimal] = Field(default=None, ge=0)
+    reference: Optional[str] = None
+    movement_date: Optional[date] = None
+    payment_method: str = "CREDIT"
+
+
+class StockAdjustmentRequest(BaseModel):
+    product_id: int
+    counted_quantity: int = Field(..., ge=0)
+    reason_code: str
+    movement_date: Optional[date] = None
+    reference: Optional[str] = None
+
+
+class InventoryMovementResponse(BaseModel):
+    id: str
+    business_id: str
+    product_id: int
+    movement_date: date
+    movement_type: str
+    quantity: int
+    unit_cost: Optional[Decimal] = None
+    total_cost: Optional[Decimal] = None
+    valuation_status: str
+    reason_code: Optional[str] = None
+    stock_before: int
+    stock_after: int
+    status: str
+    journal_entry_id: Optional[str] = None
+
+
+# ==============================================================================
+# FIXED ASSET SCHEMAS
+# ==============================================================================
+
+class FixedAssetCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    acquisition_date: date
+    acquisition_cost: Decimal = Field(..., gt=0)
+    useful_life_months: int = Field(..., gt=0)
+    category: str = "STORE_FIXTURES"
+    salvage_value: Decimal = Field(default=Decimal("0.0000"), ge=0)
+    asset_tag: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class FixedAssetResponse(BaseModel):
+    id: str
+    business_id: str
+    asset_tag: str
+    name: str
+    category: str
+    acquisition_date: date
+    acquisition_cost: Decimal
+    salvage_value: Decimal
+    useful_life_months: int
+    accumulated_depreciation: Decimal
+    net_book_value: Decimal
+    status: str
+    acquisition_journal_entry_id: Optional[str] = None
+
+
+class CapitalizeAssetRequest(BaseModel):
+    payment_source_account: str = "1020"
+
+
+class AssetDisposalRequest(BaseModel):
+    disposal_date: date
+    proceeds: Decimal = Field(default=Decimal("0.0000"), ge=0)
+
+
+# ==============================================================================
+# PERIOD CLOSING SCHEMAS
+# ==============================================================================
+
+class PeriodCloseRequest(BaseModel):
+    force: bool = False
+
+
+class PeriodReopenRequest(BaseModel):
+    justification: str = Field(..., min_length=10)
