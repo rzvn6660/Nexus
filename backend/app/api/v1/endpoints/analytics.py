@@ -302,6 +302,7 @@ def get_rfm(
 
 
 @router.get("/cohorts", response_model=CohortResponse, summary="Customer cohort retention analysis")
+@router.get("/retention/cohorts", response_model=CohortResponse, summary="Customer cohort retention analysis (retention namespace)")
 def get_cohorts(
     max_periods: int = Query(12, ge=1, le=24),
     date_from: Optional[datetime] = Query(None),

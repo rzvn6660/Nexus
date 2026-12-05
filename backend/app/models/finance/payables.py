@@ -5,7 +5,7 @@ and Supplier Credit Notes with duplicate invoice detection, general ledger linka
 and exact decimal arithmetic.
 """
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import List, Optional, TYPE_CHECKING
@@ -14,12 +14,14 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
     Numeric,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -149,6 +151,14 @@ class VendorBill(Base, TimestampMixin):
         nullable=True,
         index=True,
         doc="Linked general ledger bill voucher",
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
 
     # Relationships
@@ -293,6 +303,12 @@ class BillPayment(Base, TimestampMixin):
         index=True,
         doc="Linked general ledger settlement voucher (Dr Trade Accounts Payable, Cr Operating Bank)",
     )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    authorized_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    authorized_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
     # Relationships
     bill: Mapped["VendorBill"] = relationship("VendorBill", back_populates="payments")
@@ -357,6 +373,12 @@ class SupplierCreditNote(Base, TimestampMixin):
         ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
 
     supplier: Mapped["Supplier"] = relationship("Supplier")

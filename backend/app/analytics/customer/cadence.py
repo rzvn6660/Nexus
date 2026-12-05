@@ -211,6 +211,9 @@ class CustomerCadenceAnalyzer:
             as_of_date: Evaluation cutoff timestamp. Defaults to context.date_to or current UTC time.
             config: Operational thresholds and fallback settings. Defaults to standard CadenceConfig.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         # 1. Resolve cutoff timestamp (UTC)
         if as_of_date is not None:
             if isinstance(as_of_date, datetime):
@@ -253,13 +256,18 @@ class CustomerCadenceAnalyzer:
         statuses = context.statuses if (context and context.statuses) else cfg.eligible_statuses
 
         # 3. Query customers in scope (strictly scoped to tenant and acquired at/before cutoff)
+        # Phase 1K.1: Exclude anonymous customer accounts from customer-level cadence scoring
         cust_stmt = select(
             Customer.id,
             Customer.customer_code,
             Customer.name,
             Customer.customer_segment,
             Customer.business_id,
-        ).where(Customer.acquisition_date <= ref_date.date())
+        ).where(
+            Customer.acquisition_date <= ref_date.date(),
+            ~Customer.customer_code.ilike("anon_%"),
+            ~Customer.customer_code.ilike("cust-default%"),
+        )
 
         if context and context.business_id:
             cust_stmt = cust_stmt.where(Customer.business_id == context.business_id)

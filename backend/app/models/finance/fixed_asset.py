@@ -119,6 +119,12 @@ class FixedAsset(Base, TimestampMixin):
     )
     capitalized_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     capitalized_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    disposed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    disposed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     acquisition_journal_entry_id: Mapped[Optional[str]] = mapped_column(
         String(36),
         ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),

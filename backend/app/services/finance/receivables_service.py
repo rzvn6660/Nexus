@@ -4,7 +4,7 @@ Manages customer invoicing, payment receipts, credit notes, customer statements,
 AR aging analysis, and general ledger journal posting.
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from sqlalchemy import select, and_, func
@@ -26,6 +26,10 @@ from app.models.finance.receivables import (
 )
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
 from app.services.finance.ledger_service import LedgerService, LedgerError
+from app.services.finance.maker_checker_service import (
+    MakerCheckerService,
+    record_financial_audit_event,
+)
 
 
 class ReceivablesError(Exception):
@@ -102,6 +106,7 @@ class ReceivablesService:
         discount_amount: Decimal = Decimal("0.0000"),
         notes: Optional[str] = None,
         invoice_number: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> Invoice:
         """Create a new sales invoice in DRAFT status."""
         customer = db.get(Customer, customer_id)
@@ -134,6 +139,7 @@ class ReceivablesService:
             currency=currency,
             discount_amount=Decimal(str(discount_amount)).quantize(Decimal("0.0001")),
             notes=notes,
+            created_by=created_by,
         )
         db.add(invoice)
         db.flush()
@@ -175,7 +181,10 @@ class ReceivablesService:
         db: Session,
         business_id: str,
         invoice_id: str,
-        posted_by: Optional[str] = "receivables_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        allow_emergency_override: bool = False,
+        emergency_reason: Optional[str] = None,
     ) -> Invoice:
         """
         Transition invoice from DRAFT to ISSUED and post recognition journal to General Ledger:
@@ -184,11 +193,30 @@ class ReceivablesService:
         Cr Gross Merchandise Sales (4010) for subtotal
         Cr Sales Tax / VAT Output Payable (2210) for tax_amount
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_receivables_service",
+            error_cls=ReceivablesError,
+        )
         invoice = db.get(Invoice, invoice_id)
         if not invoice or invoice.business_id != business_id:
             raise ReceivablesError(f"Invoice '{invoice_id}' not found.")
         if invoice.status != InvoiceStatus.DRAFT.value:
             raise ReceivablesError(f"Invoice is in '{invoice.status}' status, cannot be issued.")
+
+        is_self_approved = MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=invoice.created_by,
+            record_description=f"Invoice {invoice.invoice_number}",
+            target_entity="Invoice",
+            target_id=invoice.id,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+        )
 
         # Ensure accounts exist
         ar_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AR)
@@ -250,17 +278,23 @@ class ReceivablesService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ar_invoice_{invoice.id}",
             currency=invoice.currency,
-            created_by=posted_by,
+            created_by=invoice.created_by,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Recognized commercial sales invoice {invoice.invoice_number}",
+            actor_role=resolved_role,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
         )
 
         invoice.status = InvoiceStatus.ISSUED.value
+        invoice.issued_by = resolved_actor
+        invoice.issued_at = datetime.now(timezone.utc)
+        invoice.is_self_approved = is_self_approved
         invoice.journal_entry_id = posted_journal.id
         db.flush()
         return invoice
@@ -276,13 +310,20 @@ class ReceivablesService:
         payment_method: str = PaymentMethod.BANK_TRANSFER.value,
         reference: Optional[str] = None,
         payment_number: Optional[str] = None,
-        posted_by: Optional[str] = "receivables_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> InvoicePayment:
         """
         Record a customer receipt against an invoice:
         Dr Cash and Gateway Clearing (1010) or Operating Bank (1020)
         Cr Trade Accounts Receivable (1100)
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_receivables_service",
+            error_cls=ReceivablesError,
+        )
         invoice = db.get(Invoice, invoice_id)
         if not invoice or invoice.business_id != business_id:
             raise ReceivablesError(f"Invoice '{invoice_id}' not found.")
@@ -355,16 +396,278 @@ class ReceivablesService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ar_payment_{payment.id}",
             currency=invoice.currency,
-            created_by=posted_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Received payment {payment_number} of {amt} against invoice {invoice.invoice_number}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
         payment.journal_entry_id = posted_journal.id
+        db.flush()
+        return payment
+
+    @classmethod
+    def create_payment_draft(
+        cls,
+        db: Session,
+        business_id: str,
+        invoice_id: str,
+        amount: Decimal,
+        payment_date: date,
+        payment_method: str = PaymentMethod.BANK_TRANSFER.value,
+        reference: Optional[str] = None,
+        payment_number: Optional[str] = None,
+        created_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+    ) -> InvoicePayment:
+        """Stage a customer receipt in DRAFT status without posting to GL or reducing balance_due."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=created_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=ReceivablesError,
+        )
+        invoice = db.get(Invoice, invoice_id)
+        if not invoice or invoice.business_id != business_id:
+            raise ReceivablesError(f"Invoice '{invoice_id}' not found.")
+        if invoice.status not in (InvoiceStatus.ISSUED.value, InvoiceStatus.PARTIALLY_PAID.value, InvoiceStatus.OVERDUE.value):
+            raise ReceivablesError(f"Invoice in status '{invoice.status}' cannot receive payments.")
+
+        amt = Decimal(str(amount)).quantize(Decimal("0.0001"))
+        if amt <= Decimal("0.0000") or amt > invoice.balance_due:
+            raise ReceivablesError("Receipt amount must be positive and not exceed balance due.")
+
+        if not payment_number:
+            payment_number = cls.generate_next_payment_number(db, business_id, payment_date.year)
+        existing = db.execute(
+            select(InvoicePayment).where(
+                and_(InvoicePayment.business_id == business_id, InvoicePayment.payment_number == payment_number)
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise ReceivablesError(f"Duplicate receipt number '{payment_number}'.")
+
+        payment = InvoicePayment(
+            business_id=business_id,
+            invoice_id=invoice.id,
+            payment_number=payment_number,
+            payment_date=payment_date,
+            amount=amt,
+            payment_method=payment_method,
+            reference=reference,
+            status="DRAFT",
+            created_by=resolved_actor,
+        )
+        db.add(payment)
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="INVOICE_PAYMENT_DRAFT_CREATED",
+            target_entity="InvoicePayment",
+            target_id=payment.id,
+            change_summary={"payment_number": payment_number, "amount": str(amt), "status": "DRAFT"},
+            rationale=f"Staged receipt {payment_number} for invoice {invoice.invoice_number}",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def submit_payment(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        submitted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+    ) -> InvoicePayment:
+        """Submit a DRAFT customer receipt for checker verification."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=submitted_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=ReceivablesError,
+        )
+        payment = db.get(InvoicePayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise ReceivablesError(f"Receipt '{payment_id}' not found.")
+        if payment.status != "DRAFT":
+            raise ReceivablesError(f"Receipt in status '{payment.status}' cannot be submitted.")
+        payment.status = "PENDING_APPROVAL"
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="INVOICE_PAYMENT_SUBMITTED",
+            target_entity="InvoicePayment",
+            target_id=payment.id,
+            change_summary={"status": "PENDING_APPROVAL", "amount": str(payment.amount)},
+            rationale=f"Submitted receipt {payment.payment_number} for verification",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def verify_payment(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        verified_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        allow_emergency_override: bool = False,
+        emergency_reason: Optional[str] = None,
+    ) -> InvoicePayment:
+        """Verify a staged customer receipt under Maker/Checker SoD and post to GL."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=verified_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=ReceivablesError,
+        )
+        payment = db.get(InvoicePayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise ReceivablesError(f"Receipt '{payment_id}' not found.")
+        if payment.status not in ("DRAFT", "PENDING_APPROVAL"):
+            raise ReceivablesError(f"Receipt in status '{payment.status}' cannot be verified.")
+
+        invoice = payment.invoice
+        if payment.amount > invoice.balance_due:
+            raise ReceivablesError(f"Receipt {payment.amount} exceeds invoice balance {invoice.balance_due}.")
+
+        is_self_approved = MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=payment.created_by,
+            record_description=f"InvoicePayment {payment.payment_number}",
+            target_entity="InvoicePayment",
+            target_id=payment.id,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+        )
+
+        bank_code = cls.ACCOUNT_BANK if payment.payment_method == PaymentMethod.BANK_TRANSFER.value else cls.ACCOUNT_CASH
+        bank_acc = ChartOfAccountsService.get_account_by_code(db, business_id, bank_code)
+        ar_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AR)
+        if not (bank_acc and ar_acc):
+            ChartOfAccountsService.seed_default_chart_of_accounts(db, business_id, currency=invoice.currency)
+            bank_acc = ChartOfAccountsService.get_account_by_code(db, business_id, bank_code)
+            ar_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AR)
+
+        gl_lines = [
+            {
+                "account_id": bank_acc.id,
+                "debit_amount": payment.amount,
+                "credit_amount": Decimal("0.0000"),
+                "description": f"Receipt {payment.payment_number} for {invoice.invoice_number}",
+            },
+            {
+                "account_id": ar_acc.id,
+                "debit_amount": Decimal("0.0000"),
+                "credit_amount": payment.amount,
+                "description": f"AR Settlement {payment.payment_number} ({invoice.invoice_number})",
+            },
+        ]
+        journal = LedgerService.create_journal_entry(
+            db=db,
+            business_id=business_id,
+            entry_date=payment.payment_date,
+            accounting_date=payment.payment_date,
+            description=f"AR Customer Receipt: {payment.payment_number} ({invoice.invoice_number})",
+            lines=gl_lines,
+            source_type=JournalSourceType.MANUAL.value,
+            source_id=f"ar_payment_{payment.id}",
+            currency=invoice.currency,
+            created_by=payment.created_by,
+        )
+        posted_journal = LedgerService.post_entry(
+            db=db,
+            business_id=business_id,
+            entry_id=journal.id,
+            posted_by=resolved_actor,
+            rationale=f"Verified receipt {payment.payment_number} of {payment.amount}",
+            actor_role=resolved_role,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+        )
+
+        invoice.amount_paid += payment.amount
+        invoice.recompute_totals()
+
+        payment.status = "POSTED"
+        payment.verified_by = resolved_actor
+        payment.verified_at = datetime.now(timezone.utc)
+        payment.is_self_approved = is_self_approved
+        payment.journal_entry_id = posted_journal.id
+
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="INVOICE_PAYMENT_VERIFIED",
+            target_entity="InvoicePayment",
+            target_id=payment.id,
+            change_summary={
+                "payment_number": payment.payment_number,
+                "amount": str(payment.amount),
+                "journal_entry_id": posted_journal.id,
+                "is_self_approved": is_self_approved,
+            },
+            rationale=f"Verified customer receipt {payment.payment_number}",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def reject_payment(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        rejected_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        rejection_reason: str,
+    ) -> InvoicePayment:
+        """Reject a staged customer receipt with mandatory rationale."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=rejected_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=ReceivablesError,
+        )
+        if not rejection_reason or len(rejection_reason.strip()) < 5:
+            raise ReceivablesError("Rejection reason (minimum 5 characters) is required.")
+        payment = db.get(InvoicePayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise ReceivablesError(f"Receipt '{payment_id}' not found.")
+        if payment.status not in ("DRAFT", "PENDING_APPROVAL"):
+            raise ReceivablesError(f"Receipt in status '{payment.status}' cannot be rejected.")
+        payment.status = "REJECTED"
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="INVOICE_PAYMENT_REJECTED",
+            target_entity="InvoicePayment",
+            target_id=payment.id,
+            change_summary={"status": "REJECTED", "reason": rejection_reason.strip()[:500]},
+            rationale=rejection_reason.strip()[:500],
+        )
         db.flush()
         return payment
 
@@ -445,7 +748,8 @@ class ReceivablesService:
         db: Session,
         business_id: str,
         credit_note_id: str,
-        posted_by: Optional[str] = "receivables_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> CreditNote:
         """
         Issue a credit note and post to General Ledger:
@@ -453,6 +757,12 @@ class ReceivablesService:
         Dr Sales Tax / VAT Output Payable (2210) for tax_amount
         Cr Trade Accounts Receivable (1100) for total_amount
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_receivables_service",
+            error_cls=ReceivablesError,
+        )
         cn = db.get(CreditNote, credit_note_id)
         if not cn or cn.business_id != business_id:
             raise ReceivablesError(f"Credit note '{credit_note_id}' not found.")
@@ -501,14 +811,16 @@ class ReceivablesService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ar_credit_note_{cn.id}",
             currency=cn.currency,
-            created_by=posted_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Issued customer credit note {cn.credit_note_number}: {cn.reason}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
 
         cn.status = CreditNoteStatus.ISSUED.value

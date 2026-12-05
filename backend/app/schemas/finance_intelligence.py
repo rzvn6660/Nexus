@@ -8,7 +8,7 @@ Forensic Anomalies, Institutional Valuation, and CFO Decision Recommendations.
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ==============================================================================
@@ -79,7 +79,11 @@ class BudgetCreateRequest(BaseModel):
 
 
 class BudgetApprovalRequest(BaseModel):
-    approver_name: str = Field(..., min_length=1, max_length=255)
+    approver_name: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Deprecated display hint; authoritative approver identity is bound server-side.",
+    )
 
 
 class BudgetRevisionRequest(BaseModel):
@@ -360,18 +364,30 @@ class CFODecisionCreateRequest(BaseModel):
 
 
 class CFODecisionApprovalRequest(BaseModel):
-    approver_name: str = Field(..., min_length=1, max_length=255)
+    approver_name: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Deprecated display hint; authoritative approver identity is bound server-side.",
+    )
     current_data_hash: Optional[str] = None
     force_stale: bool = False
 
 
 class CFODecisionRejectionRequest(BaseModel):
     rejection_reason: str = Field(..., min_length=1)
-    rejector_name: Optional[str] = None
+    rejector_name: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Deprecated display hint; authoritative rejector identity is bound server-side.",
+    )
 
 
 class CFODecisionImplementRequest(BaseModel):
-    implemented_by: str = Field(..., min_length=1, max_length=255)
+    implemented_by: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Deprecated display hint; authoritative implementer identity is bound server-side.",
+    )
     implementation_notes: str = Field(..., min_length=1)
     metadata: Optional[Dict[str, Any]] = None
 
@@ -454,6 +470,8 @@ class QualityGateEvaluateRequest(BaseModel):
 
 
 class QualityGateResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     business_id: str
     gate_type: str
@@ -463,7 +481,8 @@ class QualityGateResponse(BaseModel):
     warnings: List[str]
     is_blocked: bool
     evaluated_by: str
-    created_at: datetime
+    created_at: Optional[datetime] = None
+    is_persisted: bool = True
 
 
 class LineageRecordResponse(BaseModel):
@@ -534,7 +553,11 @@ class ForecastAccuracyResponse(BaseModel):
 class ForecastRevisionRequest(BaseModel):
     original_forecast_id: str
     revision_reason: str
-    revised_by: str
+    revised_by: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Deprecated display hint; authoritative reviser identity is bound server-side.",
+    )
     new_assumptions: Dict[str, Any]
 
 

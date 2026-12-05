@@ -143,6 +143,7 @@ class VendorBillCreate(BaseModel):
     currency: str = "AED"
     expense_category: str = "General Supplies and Administration"
     tax_jurisdiction: str = "AE"
+    tax_policy_reference: Optional[str] = None
     is_tax_recoverable: bool = True
     document_reference: Optional[str] = None
 

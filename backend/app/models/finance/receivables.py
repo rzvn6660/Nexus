@@ -5,20 +5,23 @@ Credit Notes, and Credit Note Lines with full audit provenance,
 double-entry general ledger linkage, and exact decimal arithmetic.
 """
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import List, Optional, TYPE_CHECKING
 from uuid import uuid4
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
     Numeric,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -126,6 +129,12 @@ class Invoice(Base, TimestampMixin):
         nullable=True,
         index=True,
         doc="Linked general ledger recognition voucher",
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    issued_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
 
     # Relationships
@@ -276,6 +285,12 @@ class InvoicePayment(Base, TimestampMixin):
         index=True,
         doc="Linked general ledger payment voucher (Dr Cash/Bank, Cr Accounts Receivable)",
     )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    verified_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
     # Relationships
     invoice: Mapped["Invoice"] = relationship("Invoice", back_populates="payments")
@@ -340,6 +355,12 @@ class CreditNote(Base, TimestampMixin):
         ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
 
     # Relationships

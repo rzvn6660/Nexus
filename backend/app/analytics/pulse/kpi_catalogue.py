@@ -100,6 +100,22 @@ class PulseKPICatalogueEngine:
     # --------------------------------------------------------------------------
 
     @classmethod
+    def _get_currency_symbol(cls, currency: str | None) -> str:
+        """Resolve safe printable currency symbol without relying on unsupported Type 1 glyphs."""
+        c = (currency or "USD").upper().strip()
+        if c in ("INR", "RUPEE", "RS"):
+            return "Rs. "
+        if c == "AED":
+            return "AED "
+        if c == "EUR":
+            return "EUR "
+        if c == "GBP":
+            return "GBP "
+        if c in ("CAD", "AUD"):
+            return f"{c} "
+        return "$"
+
+    @classmethod
     def _compute_financial_kpis(
         cls,
         session: Session,
@@ -113,7 +129,7 @@ class PulseKPICatalogueEngine:
             select(Business).where(Business.id == business_id)
         ).scalar_one_or_none()
         currency = (biz.currency if biz and biz.currency else "USD").upper()
-        curr_sym = "AED " if currency == "AED" else "$"
+        curr_sym = cls._get_currency_symbol(currency)
 
         # Current period revenue and orders
         stmt_curr = select(
@@ -247,40 +263,40 @@ class PulseKPICatalogueEngine:
         avg_markup_ratio = float(sum(ratios) / len(ratios)) if ratios else None
 
         gross_margin_pct = None
+        gross_profit_val = None
         if tot_item_count > 0 and verified_item_count == tot_item_count and curr_total_rev > 0:
             is_sandbox = False
             if biz and any(
                 x in (biz.name or "").lower() for x in ["sandbox", "synthetic", "pilot"]
             ):
                 is_sandbox = True
+            gross_profit_val = round(curr_total_rev - verified_cogs, 2)
+            gross_margin_pct = round(
+                (gross_profit_val / curr_total_rev) * 100.0, 2
+            )
+            gross_profit_formatted = f"{curr_sym}{gross_profit_val:,.2f}"
             if is_sandbox:
                 cost_classification = "ESTIMATED"
-                gross_margin_pct = round(
-                    ((curr_total_rev - verified_cogs) / curr_total_rev) * 100.0, 2
-                )
                 margin_formatted = f"{gross_margin_pct:.1f}% [ESTIMATED - synthetic_labeled_costs]"
                 margin_limitations = "Cost classification: ESTIMATED (derived from synthetic demonstration unit costs — never presented as actual audited COGS)."
             else:
                 cost_classification = "ACTUAL"
-                gross_margin_pct = round(
-                    ((curr_total_rev - verified_cogs) / curr_total_rev) * 100.0, 2
-                )
                 margin_formatted = f"{gross_margin_pct:.1f}% [ACTUAL]"
                 margin_limitations = "Cost classification: ACTUAL (derived strictly from verified product catalog costs)."
-        elif avg_markup_ratio is not None and curr_total_rev > 0:
-            cost_classification = "ESTIMATED"
-            est_cogs = round(curr_total_rev * avg_markup_ratio, 2)
-            gross_margin_pct = round(((curr_total_rev - est_cogs) / curr_total_rev) * 100.0, 2)
-            margin_formatted = f"{gross_margin_pct:.1f}% [ESTIMATED - catalog_average_markup]"
-            margin_limitations = (
-                f"Cost classification: ESTIMATED (method: catalog_average_markup, ratio: {avg_markup_ratio * 100:.1f}%). "
-                "Uncataloged items do not have verified vendor cost."
-            )
+        elif 0 < verified_item_count < tot_item_count:
+            cost_classification = "UNAVAILABLE"
+            gross_margin_pct = None
+            gross_profit_val = None
+            margin_formatted = "Unavailable — cost data required"
+            gross_profit_formatted = "Unavailable — cost data required"
+            margin_limitations = f"Cost classification: UNAVAILABLE. Incomplete cost data ({verified_item_count}/{tot_item_count} items recorded). Margins are never estimated without full cost records."
         else:
             cost_classification = "UNAVAILABLE"
             gross_margin_pct = None
-            margin_formatted = "Unavailable (COGS required)"
-            margin_limitations = "Cost classification: UNAVAILABLE. Product unit cost records or catalog markups are missing."
+            gross_profit_val = None
+            margin_formatted = "Unavailable — cost data required"
+            gross_profit_formatted = "Unavailable — cost data required"
+            margin_limitations = "Cost classification: UNAVAILABLE. Product unit cost records are missing. NEXUS never invents profit numbers or margins."
 
         defs = {
             "total_revenue": PulseKPIDefinition(
@@ -372,6 +388,19 @@ class PulseKPICatalogueEngine:
                 formatted_value=margin_formatted,
                 definition="Share of commercial revenue remaining after deducting cost of goods sold.",
                 calculation="((Total Revenue - COGS) / Total Revenue) * 100",
+                source="products.unit_cost and sale_items",
+                time_window=f"{p_start.strftime('%Y-%m-%d')} to {p_end.strftime('%Y-%m-%d')}",
+                limitations=margin_limitations,
+            ),
+            "gross_profit": PulseKPIDefinition(
+                key="gross_profit",
+                name="Gross Profit",
+                category=KPICategory.FINANCIAL,
+                value=gross_profit_val,
+                unit=currency if gross_profit_val is not None else "",
+                formatted_value=gross_profit_formatted,
+                definition="Total commercial revenue minus verified cost of goods sold.",
+                calculation="Total Revenue - COGS",
                 source="products.unit_cost and sale_items",
                 time_window=f"{p_start.strftime('%Y-%m-%d')} to {p_end.strftime('%Y-%m-%d')}",
                 limitations=margin_limitations,
@@ -628,7 +657,7 @@ class PulseKPICatalogueEngine:
             select(Business).where(Business.id == business_id)
         ).scalar_one_or_none()
         currency = (biz.currency if biz and biz.currency else "USD").upper()
-        curr_sym = "AED " if currency == "AED" else "$"
+        curr_sym = cls._get_currency_symbol(currency)
         try:
             overview = CustomerRetentionService.get_retention_overview(
                 session=session,
@@ -769,7 +798,7 @@ class PulseKPICatalogueEngine:
             select(Business).where(Business.id == business_id)
         ).scalar_one_or_none()
         currency = (biz.currency if biz and biz.currency else "USD").upper()
-        curr_sym = "AED " if currency == "AED" else "$"
+        curr_sym = cls._get_currency_symbol(currency)
 
         # Decisions generated for customer retention
         dec_stmt = (

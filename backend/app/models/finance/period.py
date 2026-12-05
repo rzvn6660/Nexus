@@ -57,6 +57,15 @@ class AccountingPeriod(Base, TimestampMixin):
     closed_by: Mapped[Optional[str]] = mapped_column(
         String(36), nullable=True, doc="User ID who authorized period close"
     )
+    created_by: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, doc="User ID who configured the period"
+    )
+    reopened_by: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, doc="Owner ID who authorized period reopen"
+    )
+    reopened_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, doc="Timestamp when period was reopened"
+    )
 
     __table_args__ = (
         UniqueConstraint("business_id", "period_code", name="uq_finance_periods_code_per_business"),

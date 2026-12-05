@@ -15,6 +15,7 @@ from app.schemas.pulse import (
     InsightSeverity,
     InsightType,
     KPICategory,
+    PlainLanguageGuidance,
     PulseInsightItem,
     PulseKPIDefinition,
     PulseKPIPayload,
@@ -406,3 +407,167 @@ class PulseInsightEngine:
             "\n_Confidential management report. Observational intelligence only._",
         ]
         return "\n".join(lines)
+
+    @classmethod
+    def generate_plain_language_narrative(
+        cls,
+        kpi_payload: PulseKPIPayload,
+        business_name: str,
+        period_label: str,
+        watermark_status: str | None = None,
+        is_synthetic: bool = False,
+    ) -> dict[str, PlainLanguageGuidance]:
+        """
+        Generate structured, plain-language 4-part explanations for non-technical business owners:
+        1. What happened? (Factual observation)
+        2. What does it mean? (Business context)
+        3. Why does it matter? (Financial/operational impact)
+        4. What should the owner consider doing next? (Clearly labeled as a recommendation, not automated)
+        """
+        fin = kpi_payload.financial
+        cust = kpi_payload.customer
+        churn = kpi_payload.churn
+        prod = kpi_payload.product
+        ops = kpi_payload.operational
+
+        tot_rev = fin.get("total_revenue")
+        growth = fin.get("revenue_growth")
+        orders = fin.get("total_orders")
+        aov = fin.get("average_order_value")
+        margin = fin.get("gross_margin")
+        gross_profit = fin.get("gross_profit")
+        active_c = cust.get("active_customers")
+        repeat_r = cust.get("repeat_purchase_rate")
+        crit_c = churn.get("critical_risk_customers")
+        high_c = churn.get("high_risk_customers")
+        rev_risk = churn.get("revenue_at_risk")
+
+        rev_val = tot_rev.formatted_value if tot_rev else "$0.00"
+        growth_val = growth.formatted_value if growth else "N/A"
+        orders_val = orders.formatted_value if orders else "0"
+        aov_val = aov.formatted_value if aov else "$0.00"
+        active_val = active_c.formatted_value if active_c else "0"
+        repeat_val = repeat_r.formatted_value if repeat_r else "0.0%"
+        crit_count = int(crit_c.value) if crit_c and isinstance(crit_c.value, (int, float)) else 0
+        high_count = int(high_c.value) if high_c and isinstance(high_c.value, (int, float)) else 0
+        risk_exposure = rev_risk.formatted_value if rev_risk else "$0.00"
+        wm_stat = watermark_status or (str(ops.get("watermark_verification_status").value) if ops.get("watermark_verification_status") else "verified_complete")
+
+        # 1. Executive Summary
+        exec_happened = f"During {period_label}, {business_name} recorded {rev_val} across {orders_val} completed customer orders, with an average ticket size of {aov_val}."
+        if growth and growth.value is not None:
+            dir_str = "an increase" if growth.value >= 0 else "a contraction"
+            exec_means = f"Sales showed {dir_str} of {growth_val} compared to the previous period. Overall trading activity reflects active commercial throughput."
+        else:
+            exec_means = "This period establishes your operational baseline for tracking future revenue trajectory."
+        exec_matters = "Cash receipts from customer purchases form the lifeblood of your day-to-day operations and inventory replenishment capacity."
+        exec_next = "Focus on fulfilling all pending customer orders accurately and review the retention watchlist for re-order candidates."
+
+        # 2. Sales Analysis
+        sales_happened = f"Total revenue achieved was {rev_val} from {orders_val} orders (Average Order Value: {aov_val})."
+        sales_means = f"Your average customer basket size was {aov_val}. Higher order values allow your business to generate more revenue per transaction without increasing fixed acquisition expenses."
+        sales_matters = "Tracking sales trajectory alongside average order values shows whether revenue changes are driven by customer volume or basket sizing."
+        sales_next = "Consider bundling popular complementary products or offering quantity incentives to encourage higher basket sizes."
+
+        # 3. Customer Analysis
+        cust_happened = f"{active_val} active customers transacted during this period, with a repeat purchase rate of {repeat_val}."
+        cust_means = "Repeat purchase rate measures the proportion of your customers who return after an initial purchase. Note: Customer purchase patterns are observational indicators and should never be treated as guaranteed future predictions."
+        cust_matters = "Returning customers spend significantly more over time and require zero incremental advertising spend compared to brand new buyers."
+        cust_next = "Set up simple re-engagement touchpoints for first-time buyers 14 to 21 days after their initial delivery."
+
+        # 4. Product Analysis
+        top_sku = prod.get("top_selling_sku")
+        top_conc = prod.get("top_product_concentration")
+        conc_pct = float(top_conc.value) if top_conc and isinstance(top_conc.value, (int, float)) else 0.0
+        top_name = top_sku.formatted_value if top_sku else "Leading catalog item"
+        prod_happened = f"The top 3 revenue-generating items accounted for {conc_pct:.1f}% of merchandise sales, led by {top_name}."
+        if conc_pct >= 50.0:
+            prod_means = f"Over half ({conc_pct:.1f}%) of your revenue is concentrated in your top three products. Your business is heavily reliant on these key items."
+            prod_matters = "High concentration means a supplier delay, stock-out, or cost increase on top items directly endangers your operational revenue."
+            prod_next = "Maintain extra buffer inventory for your top three items while testing promotions on under-promoted products."
+        else:
+            prod_means = "Product demand is broadly distributed across multiple items in your catalog."
+            prod_matters = "A diversified catalog reduces your vulnerability to individual product stock-outs or supplier disruptions."
+            prod_next = "Continue highlighting top sellers in marketing while maintaining balanced inventory levels across active categories."
+
+        # 5. Profit & Financial Health
+        margin_formatted = margin.formatted_value if margin else "Unavailable — cost data required"
+        profit_formatted = gross_profit.formatted_value if gross_profit else "Unavailable — cost data required"
+        if margin and margin.value is not None:
+            fin_happened = f"Gross profit was calculated at {profit_formatted} with an overall gross margin of {margin_formatted}."
+            fin_means = f"After accounting for verified item purchase costs, your business retained {margin_formatted} of sales before operating overhead and administrative expenses."
+            fin_matters = "A healthy gross margin ensures sufficient gross margin dollars to cover rent, utilities, staff salaries, and local reinvestment."
+            fin_next = "Protect your margin by prioritizing sales of high-margin items and reviewing unit purchase costs with suppliers quarterly."
+        else:
+            fin_happened = "Gross margin is currently marked 'Unavailable — cost data required'. Stored transactions or product catalog entries lack verified item unit costs."
+            fin_means = "NEXUS strictly adheres to financial integrity standards: when unit cost data is unrecorded or incomplete, we never fabricate or simulate accounting margins."
+            fin_matters = "Without accurate cost data, high sales volume can conceal unprofitable sales. Knowing your true unit cost is essential for pricing and viability."
+            fin_next = "Recommended action: Add your vendor purchase costs to your product catalog in NEXUS so accurate profit margins can be computed automatically."
+
+        # 6. Retention Intelligence
+        tot_risk = crit_count + high_count
+        ret_happened = f"{tot_risk:,} repeat customers ({crit_count:,} critical, {high_count:,} high risk) are overdue for re-ordering based on their own personal historical purchasing interval. Total revenue exposure is {risk_exposure}."
+        ret_means = "Unlike subscription businesses, retail customers don't 'cancel' — they gradually slow down their purchase cadence. These customers have waited twice as long as their typical past order frequency."
+        ret_matters = "Catching customers during their deceleration window before they permanently switch to a competitor protects valuable existing relationship revenue."
+        ret_next = "Recommended action: Review the pending customer proposals in your Retention workspace. Suggested interventions are recommendations only and will never send automated messages without your explicit approval."
+
+        # 7. Data Quality & Reconciliation
+        data_happened = f"Data ingestion completeness status is '{wm_stat}'. Transaction records were processed through authoritative system boundaries."
+        if wm_stat == "verified_complete":
+            data_means = "All incoming transaction events have been verified against authoritative source boundaries. Reporting metrics reflect reconciled, complete records."
+        else:
+            data_means = f"Source completeness status is currently '{wm_stat}' (Unverified boundary). Stored database records are verified, but upstream pipeline completeness is provisional."
+        data_matters = "Owner-operated business decisions require clean, transparent data. NEXUS never obscures data anomalies, sync latencies, or missing boundaries."
+        data_next = "If operating in local production, verify your latest daily CSV imports or connector syncs to ensure up-to-date completeness."
+
+        return {
+            "executive_summary": PlainLanguageGuidance(
+                title="Executive Business Overview",
+                what_happened=exec_happened,
+                what_it_means=exec_means,
+                why_it_matters=exec_matters,
+                suggested_action=exec_next,
+            ),
+            "sales_analysis": PlainLanguageGuidance(
+                title="Sales & Commercial Trajectory",
+                what_happened=sales_happened,
+                what_it_means=sales_means,
+                why_it_matters=sales_matters,
+                suggested_action=sales_next,
+            ),
+            "customer_analysis": PlainLanguageGuidance(
+                title="Customer Loyalty & Purchase Cadence",
+                what_happened=cust_happened,
+                what_it_means=cust_means,
+                why_it_matters=cust_matters,
+                suggested_action=cust_next,
+            ),
+            "product_analysis": PlainLanguageGuidance(
+                title="Product Catalog & Concentration",
+                what_happened=prod_happened,
+                what_it_means=prod_means,
+                why_it_matters=prod_matters,
+                suggested_action=prod_next,
+            ),
+            "profit_and_financial": PlainLanguageGuidance(
+                title="Profitability & Margin Health",
+                what_happened=fin_happened,
+                what_it_means=fin_means,
+                why_it_matters=fin_matters,
+                suggested_action=fin_next,
+            ),
+            "retention_intelligence": PlainLanguageGuidance(
+                title="Customer Retention & Re-Order Watchlist",
+                what_happened=ret_happened,
+                what_it_means=ret_means,
+                why_it_matters=ret_matters,
+                suggested_action=ret_next,
+            ),
+            "data_quality": PlainLanguageGuidance(
+                title="Data Quality & Completeness Disclosure",
+                what_happened=data_happened,
+                what_it_means=data_means,
+                why_it_matters=data_matters,
+                suggested_action=data_next,
+            ),
+        }

@@ -7,16 +7,20 @@ from app.api.v1.endpoints import (
     analytics,
     analyst,
     auth,
+    bi,
     businesses,
     connectors,
     continuous,
     data,
+    finance,
+    finance_intelligence,
     forecast,
     gateway,
     health,
     history,
     investigation,
     knowledge,
+    merchant_onboarding,
     onboarding,
     pulse,
     semantic,
@@ -43,4 +47,9 @@ api_v1_router.include_router(continuous.router, prefix="/continuous", tags=["con
 api_v1_router.include_router(connectors.router, prefix="/connectors", tags=["connectors"])
 api_v1_router.include_router(pulse.router, prefix="/pulse", tags=["pulse"])
 api_v1_router.include_router(analyst.router, prefix="/analyst", tags=["analyst"])
+api_v1_router.include_router(finance.router, prefix="/finance", tags=["finance"])
+api_v1_router.include_router(finance_intelligence.router, prefix="/finance/intelligence", tags=["finance-intelligence"])
+api_v1_router.include_router(bi.router, prefix="/bi", tags=["bi"])
+api_v1_router.include_router(merchant_onboarding.router, prefix="/merchant-onboarding", tags=["merchant-onboarding"])
+
 

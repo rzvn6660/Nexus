@@ -202,6 +202,8 @@ class FPABudgetingService:
         approver_name: str,
     ) -> FinancialBudget:
         """Approve an active draft budget package."""
+        if not approver_name or not approver_name.strip():
+            raise FPABudgetError("Authenticated approver identity is mandatory to approve a budget.")
         budget = db.execute(
             select(FinancialBudget).where(
                 FinancialBudget.id == budget_id,
@@ -214,7 +216,7 @@ class FPABudgetingService:
             raise FPABudgetError(f"Budget '{budget_id}' is already approved.")
 
         budget.status = "APPROVED"
-        budget.approved_by = approver_name
+        budget.approved_by = approver_name.strip()
         budget.approved_at = datetime.now(timezone.utc)
         db.flush()
         return budget

@@ -52,13 +52,20 @@ class InventoryAccountingService:
         reference: Optional[str] = None,
         movement_date: Optional[date] = None,
         payment_method: str = "CREDIT",
-        posted_by: Optional[str] = "inventory_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> InventoryMovement:
         """
         Record inbound stock receipt and update operational stock.
         If unit_cost is known, posts: Dr Inventory Asset (1210), Cr AP (2010) or Bank (1020).
         If unit_cost is None (Migration 027), marks UNCOSTED_HOLD without fabricating zero cost.
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_inventory_service",
+            error_cls=InventoryAccountingError,
+        )
         if quantity <= 0:
             raise InventoryAccountingError("Receipt quantity must be strictly positive.")
         mov_date = movement_date or date.today()
@@ -99,7 +106,7 @@ class InventoryAccountingService:
             stock_after=stock_after,
             status=MovementStatus.POSTED.value,
             reference=reference,
-            approved_by=posted_by,
+            approved_by=resolved_actor,
             approved_at=datetime.now(timezone.utc),
         )
         movement.calculate_valuation()
@@ -142,14 +149,16 @@ class InventoryAccountingService:
                 source_type=JournalSourceType.MANUAL.value,
                 source_id=f"inv_receipt_{movement.id}",
                 currency="AED",
-                created_by=posted_by,
+                created_by=resolved_actor,
             )
             posted_journal = LedgerService.post_entry(
                 db=db,
                 business_id=business_id,
                 entry_id=journal.id,
-                posted_by=posted_by,
+                posted_by=resolved_actor,
                 rationale=f"Capitalized stock receipt for {product.sku}",
+                actor_role=resolved_role,
+                is_system_origin=True,
             )
             movement.journal_entry_id = posted_journal.id
 
@@ -220,7 +229,8 @@ class InventoryAccountingService:
         db: Session,
         business_id: str,
         movement_id: str,
-        approved_by: str = "inventory_manager",
+        approved_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> InventoryMovement:
         """
         Approve draft stock adjustment, adjust operational stock, and post to General Ledger:
@@ -228,6 +238,12 @@ class InventoryAccountingService:
         If Loss: Dr Cost of Goods Sold / Shrinkage (5010), Cr Inventory Asset (1210)
         CRITICAL: If product unit_cost is None, blocks false financial assertion and flags missing cost.
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=approved_by,
+            actor_role=actor_role,
+            default_system_actor="system_inventory_service",
+            error_cls=InventoryAccountingError,
+        )
         movement = db.get(InventoryMovement, movement_id)
         if not movement or movement.business_id != business_id:
             raise InventoryAccountingError(f"Movement '{movement_id}' not found.")
@@ -250,7 +266,7 @@ class InventoryAccountingService:
             inv.stock_quantity = movement.stock_after
 
         movement.status = MovementStatus.POSTED.value
-        movement.approved_by = approved_by
+        movement.approved_by = resolved_actor
         movement.approved_at = datetime.now(timezone.utc)
 
         # Financial posting
@@ -287,14 +303,16 @@ class InventoryAccountingService:
                 source_type=JournalSourceType.MANUAL.value,
                 source_id=f"inv_adjustment_{movement.id}",
                 currency="AED",
-                created_by=approved_by,
+                created_by=resolved_actor,
             )
             posted_journal = LedgerService.post_entry(
                 db=db,
                 business_id=business_id,
                 entry_id=journal.id,
-                posted_by=approved_by,
+                posted_by=resolved_actor,
                 rationale=f"Approved physical inventory variance for {movement.product.sku}",
+                actor_role=resolved_role,
+                is_system_origin=True,
             )
             movement.journal_entry_id = posted_journal.id
 

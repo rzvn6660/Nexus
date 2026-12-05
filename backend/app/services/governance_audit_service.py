@@ -123,15 +123,14 @@ class GovernanceAuditService:
                 {"lock_key": f"gov_audit:{business_id}"},
             )
 
-        # Determine next revision and predecessor hash
+        # Determine next revision and predecessor hash (serialized via pg_advisory_xact_lock above;
+        # avoid FOR UPDATE so append-only runtime roles without UPDATE privilege can append cleanly)
         stmt = (
             select(GovernanceAuditEvent)
             .where(GovernanceAuditEvent.business_id == business_id)
             .order_by(GovernanceAuditEvent.revision.desc())
             .limit(1)
         )
-        if db.bind and db.bind.dialect.name == "postgresql":
-            stmt = stmt.with_for_update()
 
         latest = db.execute(stmt).scalar_one_or_none()
 

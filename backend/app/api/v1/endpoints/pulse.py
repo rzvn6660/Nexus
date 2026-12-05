@@ -1,15 +1,14 @@
 """FastAPI endpoints for NEXUS Pulse: Management Intelligence & Automated Reporting."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analytics.pulse.service import PulseService
 from app.api.deps import get_db_session
 from app.api.v1.endpoints.analytics import get_analytics_business_id
-from app.core.auth import get_optional_current_user
+from app.core.auth import get_current_user, get_optional_current_user
 from app.models.tenant import UserIdentity
 from app.schemas.pulse import (
     DeliveryChannel,
@@ -22,11 +21,14 @@ from app.schemas.pulse import (
     PulseGenerateReportRequest,
     PulseRecipientItem,
     PulseRecipientOptRequest,
+    PulseReportApproveRequest,
     PulseReportDetail,
+    PulseReportSharingStatusRequest,
     PulseScheduleCreateRequest,
     PulseScheduleResponse,
     PulseScheduleUpdateRequest,
     PulseTestDispatchRequest,
+    PulseWhatsAppShareResponse,
 )
 
 router = APIRouter()
@@ -168,6 +170,73 @@ def download_pulse_report_pdf(
         if "access denied" in err_msg or "permission" in err_msg:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(ex))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ex))
+
+
+@router.post("/reports/{report_id}/approve", response_model=PulseReportDetail, summary="Owner sign-off and approval for report card")
+def approve_pulse_report(
+    report_id: str,
+    payload: PulseReportApproveRequest | None = None,
+    current_user: UserIdentity | None = Depends(get_optional_current_user),
+    biz_id: str | None = Depends(get_analytics_business_id),
+    db: Session = Depends(get_db_session),
+):
+    valid_biz_id = _require_biz_id(biz_id)
+    approver = (payload.approved_by if payload and payload.approved_by else None) or (current_user.email if current_user else "Owner")
+    notes = payload.notes if payload else None
+    try:
+        return PulseService.approve_report(db, valid_biz_id, report_id, approved_by=approver, notes=notes)
+    except FileNotFoundError as ex:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ex))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ex))
+
+
+@router.post("/reports/{report_id}/sharing-status", response_model=PulseReportDetail, summary="Update report sharing state")
+def update_pulse_sharing_status(
+    report_id: str,
+    payload: PulseReportSharingStatusRequest,
+    biz_id: str | None = Depends(get_analytics_business_id),
+    db: Session = Depends(get_db_session),
+):
+    valid_biz_id = _require_biz_id(biz_id)
+    try:
+        return PulseService.update_sharing_status(
+            session=db,
+            business_id=valid_biz_id,
+            report_id=report_id,
+            status=payload.status,
+            channel=payload.channel,
+            recipient_name=payload.recipient_name,
+            recipient_destination=payload.recipient_destination,
+            notes=payload.notes,
+        )
+    except FileNotFoundError as ex:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ex))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ex))
+
+
+@router.get("/reports/{report_id}/whatsapp-share", response_model=PulseWhatsAppShareResponse, summary="Get zero-cost WhatsApp share links")
+def get_pulse_whatsapp_share(
+    report_id: str,
+    destination: str | None = Query(None, description="Recipient phone number (e.g. +14155551234)"),
+    recipient_name: str | None = Query(None, description="Recipient contact name"),
+    biz_id: str | None = Depends(get_analytics_business_id),
+    db: Session = Depends(get_db_session),
+):
+    valid_biz_id = _require_biz_id(biz_id)
+    try:
+        return PulseService.get_whatsapp_share_details(
+            session=db,
+            business_id=valid_biz_id,
+            report_id=report_id,
+            destination=destination,
+            recipient_name=recipient_name,
+        )
+    except FileNotFoundError as ex:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ex))
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ex))
 
 
 @router.get("/public/reports/{token}", response_model=PulseReportDetail, summary="Token-authorized public report view")
@@ -392,5 +461,6 @@ def disconnect_pulse_channel(
 )
 def verify_pulse_destination(
     payload: PulseDestinationVerifyRequest,
+    _current_user: UserIdentity = Depends(get_current_user),
 ):
     return PulseService.verify_destination(payload.channel, payload.destination)

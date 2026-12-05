@@ -245,6 +245,8 @@ class ForecastTrackingService:
         new_assumptions: Dict[str, Any],
     ) -> FinanceForecastRevision:
         """Preserve historical forecast snapshot and register a new revision without overwriting history."""
+        if not revised_by or not revised_by.strip():
+            raise ForecastTrackingError("Authenticated reviser identity is mandatory for forecast revisions.")
         forecast = db.execute(
             select(FinancialForecast).where(
                 FinancialForecast.id == original_forecast_id,
@@ -280,7 +282,7 @@ class ForecastTrackingService:
             original_forecast_id=original_forecast_id,
             revision_number=prior_rev_count + 1,
             revision_reason=revision_reason,
-            revised_by=revised_by,
+            revised_by=revised_by.strip(),
             prior_assumptions=forecast.assumptions_payload,
             new_assumptions=new_assumptions,
             prior_snapshot={"items": snapshot_items, "name": forecast.name, "scenario": forecast.scenario_name},

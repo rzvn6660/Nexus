@@ -33,7 +33,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import uuid4
 import zoneinfo
 
-from openpyxl import load_workbook
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -463,6 +462,8 @@ class MerchantOnboardingService:
             # Excel workbook parsing via openpyxl
             used_encoding = "excel-binary"
             try:
+                from openpyxl import load_workbook
+
                 wb = load_workbook(io.BytesIO(content_bytes), read_only=True, data_only=True)
                 ws = wb.active
                 if ws is None:
@@ -1302,9 +1303,9 @@ class MerchantOnboardingService:
                 )
             ).scalar_one_or_none()
             if batch and batch.authorization_record and "active_challenge" in batch.authorization_record:
-                payload = batch.authorization_record["active_challenge"]
+                payload_from_db = batch.authorization_record["active_challenge"]
                 challenge = {
-                    "payload": payload,
+                    "payload": payload_from_db,
                     "challenge_digest": batch.authorization_record.get("challenge_digest"),
                     "expires_at": batch.authorization_record.get("expires_at"),
                 }
@@ -1320,7 +1321,10 @@ class MerchantOnboardingService:
                 )
                 challenge = _ACTIVE_CHALLENGES[batch_id]
 
-        payload = challenge["payload"]
+        raw_payload = challenge.get("payload")
+        if not isinstance(raw_payload, dict):
+            raise ValueError("Authorization challenge payload is missing or invalid.")
+        payload: Dict[str, Any] = raw_payload
 
         # Validate that challenge tenant matches request
         if payload.get("business_id") != business_id:
@@ -1329,7 +1333,10 @@ class MerchantOnboardingService:
             raise ValueError("Challenge owner_user_id mismatch.")
 
         # Check expiration
-        exp_dt = datetime.fromisoformat(payload["expires_at"])
+        expires_at_raw = payload.get("expires_at")
+        if not isinstance(expires_at_raw, str) or not expires_at_raw:
+            raise ValueError("Authorization challenge expiration is missing.")
+        exp_dt = datetime.fromisoformat(expires_at_raw)
         if datetime.now(timezone.utc) > exp_dt:
             raise ValueError("Authorization challenge has expired. Please request a new challenge.")
 
@@ -1385,6 +1392,27 @@ class MerchantOnboardingService:
         if not batch:
             raise ValueError(f"Batch '{batch_id}' not found for business workspace.")
 
+        # Enforce single-use cryptographic nonce replay defense before idempotent status return
+        verified_challenge: Optional[Dict[str, Any]] = None
+        verified_signature: Optional[str] = None
+        verified_nonce: Optional[str] = None
+        if signature_hex is not None or challenge_payload is not None:
+            if signature_hex is None or challenge_payload is None or not signature_hex or not challenge_payload:
+                raise ValueError("Both signature_hex and challenge_payload are required for cryptographic authorization.")
+            replay_nonce = challenge_payload.get("nonce")
+            if not isinstance(replay_nonce, str) or not replay_nonce:
+                raise ValueError("Challenge nonce is missing.")
+            existing_db_nonce = db.execute(
+                select(MerchantImportApprovalNonce).where(
+                    MerchantImportApprovalNonce.nonce == replay_nonce
+                )
+            ).scalar_one_or_none()
+            if existing_db_nonce or replay_nonce in _CONSUMED_NONCES:
+                raise ValueError("Challenge nonce has expired or already been consumed (replay attack detected).")
+            verified_challenge = challenge_payload
+            verified_signature = signature_hex
+            verified_nonce = replay_nonce
+
         if batch.status == "IMPORTED":
             # Idempotency: batch was already executed
             return ImportExecutionResponse(
@@ -1403,63 +1431,49 @@ class MerchantOnboardingService:
             raise ValueError(f"Batch cannot be imported: current status is '{batch.status}'.")
 
         # Cryptographic Verification (Phase 7 & Phase 8)
-        if signature_hex is not None or challenge_payload is not None:
-            if not signature_hex or not challenge_payload:
-                raise ValueError("Both signature_hex and challenge_payload are required for cryptographic authorization.")
-
-            if challenge_payload.get("batch_id") != batch_id:
+        if verified_challenge is not None and verified_signature is not None and verified_nonce is not None:
+            if verified_challenge.get("batch_id") != batch_id:
                 raise ValueError("Cryptographic challenge batch_id mismatch.")
-            if challenge_payload.get("business_id") != business_id:
+            if verified_challenge.get("business_id") != business_id:
                 raise ValueError("Cryptographic challenge business_id mismatch.")
-            if challenge_payload.get("owner_user_id") != owner_user_id:
+            if verified_challenge.get("owner_user_id") != owner_user_id:
                 raise ValueError("Cryptographic challenge owner_user_id mismatch.")
-            if challenge_payload.get("source_sha256") != batch.source_sha256:
+            if verified_challenge.get("source_sha256") != batch.source_sha256:
                 raise ValueError("Cryptographic challenge source_sha256 mismatch against batch.")
-            if challenge_payload.get("rows_valid") != batch.rows_valid:
+            if verified_challenge.get("rows_valid") != batch.rows_valid:
                 raise ValueError("Cryptographic challenge rows_valid mismatch against batch.")
-            if challenge_payload.get("financial_total") != str(batch.financial_total_amount or "0.00"):
+            if verified_challenge.get("financial_total") != str(batch.financial_total_amount or "0.00"):
                 raise ValueError("Cryptographic challenge financial_total mismatch against batch.")
-            if challenge_payload.get("target_domain") != batch.target_domain:
+            if verified_challenge.get("target_domain") != batch.target_domain:
                 raise ValueError("Cryptographic challenge target_domain mismatch against batch.")
 
             # Expiration check
-            exp_str = challenge_payload.get("expires_at")
-            if not exp_str or datetime.fromisoformat(exp_str) < datetime.now(timezone.utc):
+            exp_str = verified_challenge.get("expires_at")
+            if not isinstance(exp_str, str) or not exp_str or datetime.fromisoformat(exp_str) < datetime.now(timezone.utc):
                 raise ValueError("Cryptographic authorization challenge has expired.")
 
-            # Persistent Replay Prevention (Database Nonce Verification - Phase 8)
-            nonce = challenge_payload.get("nonce")
-            if not nonce:
-                raise ValueError("Challenge nonce is missing.")
-
-            existing_db_nonce = db.execute(
-                select(MerchantImportApprovalNonce).where(
-                    MerchantImportApprovalNonce.nonce == nonce
-                )
-            ).scalar_one_or_none()
-            if existing_db_nonce or nonce in _CONSUMED_NONCES:
-                raise ValueError("Challenge nonce has expired or already been consumed (replay attack detected).")
+            nonce = verified_nonce
 
             # State tampering check (mapping and preview)
             rec = batch.reconciliation_summary or {}
             current_mapping_dict = rec.get("column_mapping", {})
             current_mapping_str = json.dumps(current_mapping_dict, sort_keys=True, separators=(",", ":"))
             current_mapping_hash = hashlib.sha256(current_mapping_str.encode("utf-8")).hexdigest()
-            if challenge_payload.get("mapping_hash") != current_mapping_hash:
+            if verified_challenge.get("mapping_hash") != current_mapping_hash:
                 raise ValueError("Batch mapping configuration has been altered since challenge was issued.")
 
             current_rec_clean = {k: v for k, v in rec.items() if k not in ("column_mapping", "created_entity_ids", "updated_entity_snapshots", "imported_entity_ids")}
             current_rec_str = json.dumps(current_rec_clean, sort_keys=True, separators=(",", ":"))
             current_preview_hash = hashlib.sha256(current_rec_str.encode("utf-8")).hexdigest()
-            if challenge_payload.get("preview_hash") != current_preview_hash:
+            if verified_challenge.get("preview_hash") != current_preview_hash:
                 raise ValueError("Batch reconciliation preview has been altered since challenge was issued.")
 
             # Cryptographic signature verification using SigningKeyManager
-            canonical_payload_json = json.dumps(challenge_payload, sort_keys=True, separators=(",", ":"))
+            canonical_payload_json = json.dumps(verified_challenge, sort_keys=True, separators=(",", ":"))
             expected_digest = hashlib.sha256(canonical_payload_json.encode("utf-8")).hexdigest()
             key = cls.get_tenant_signing_key(business_id, organization_id)
 
-            if not SigningKeyManager.verify_signature(key, expected_digest, signature_hex):
+            if not SigningKeyManager.verify_signature(key, expected_digest, verified_signature):
                 raise ValueError("Invalid cryptographic signature: verification failed.")
 
             # Atomic database insertion of consumed nonce record
@@ -1469,7 +1483,7 @@ class MerchantOnboardingService:
                 batch_id=batch.id,
                 owner_user_id=owner_user_id,
                 challenge_digest=expected_digest,
-                signature_hex=signature_hex,
+                signature_hex=verified_signature,
                 expires_at=datetime.fromisoformat(exp_str),
                 key_id=key_id or SigningKeyManager.get_key_id(business_id),
             )

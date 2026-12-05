@@ -250,10 +250,14 @@ class ContinuousIntelligenceScheduler:
         Returns:
             Dictionary containing execution statistics (businesses_scanned, total_reconciled, errors).
         """
-        # 1. Fetch active businesses ordered deterministically
+        # 1. Fetch active (non-archived, non-soft-deleted) businesses ordered deterministically
         businesses = (
             db.execute(
                 select(Business)
+                .where(
+                    Business.deleted_at.is_(None),
+                    Business.status != "archived",
+                )
                 .order_by(desc(Business.created_at))
                 .limit(max_businesses)
             )

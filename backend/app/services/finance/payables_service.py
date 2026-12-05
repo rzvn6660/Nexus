@@ -4,7 +4,7 @@ Manages trade creditors, vendor bills, duplicate invoice detection, bill disburs
 supplier credit notes, AP aging analysis, and general ledger journal posting.
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from sqlalchemy import select, and_, func
@@ -22,6 +22,10 @@ from app.models.finance.payables import (
 )
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
 from app.services.finance.ledger_service import LedgerService, LedgerError
+from app.services.finance.maker_checker_service import (
+    MakerCheckerService,
+    record_financial_audit_event,
+)
 
 
 class PayablesError(Exception):
@@ -131,6 +135,7 @@ class PayablesService:
         tax_policy_reference: Optional[str] = None,
         is_tax_recoverable: bool = True,
         document_reference: Optional[str] = None,
+        created_by: Optional[str] = None,
     ) -> VendorBill:
         """Create a new vendor bill in DRAFT status with duplicate detection."""
         supplier = db.get(Supplier, supplier_id)
@@ -173,6 +178,7 @@ class PayablesService:
             tax_policy_reference=tax_policy_reference,
             is_tax_recoverable=is_tax_recoverable,
             document_reference=document_reference,
+            created_by=created_by,
         )
         db.add(bill)
         db.flush()
@@ -219,7 +225,10 @@ class PayablesService:
         db: Session,
         business_id: str,
         bill_id: str,
-        posted_by: Optional[str] = "payables_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        allow_emergency_override: bool = False,
+        emergency_reason: Optional[str] = None,
     ) -> VendorBill:
         """
         Approve vendor bill and post recognition voucher to General Ledger:
@@ -227,11 +236,30 @@ class PayablesService:
         Dr Sales Tax / VAT Input Recoverable (2220) for tax_amount
         Cr Trade Accounts Payable (2010) for total_amount
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_payables_service",
+            error_cls=PayablesError,
+        )
         bill = db.get(VendorBill, bill_id)
         if not bill or bill.business_id != business_id:
             raise PayablesError(f"Vendor bill '{bill_id}' not found.")
         if bill.status != BillStatus.DRAFT.value:
             raise PayablesError(f"Vendor bill in status '{bill.status}' cannot be approved.")
+
+        is_self_approved = MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=bill.created_by,
+            record_description=f"VendorBill {bill.bill_number}",
+            target_entity="VendorBill",
+            target_id=bill.id,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+        )
 
         # Tax Evidence & Policy Validation for Recoverable Input Tax
         if bill.tax_amount > Decimal("0.0000") and bill.is_tax_recoverable:
@@ -298,17 +326,23 @@ class PayablesService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ap_bill_{bill.id}",
             currency=bill.currency,
-            created_by=posted_by,
+            created_by=bill.created_by,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Approved vendor bill {bill.bill_number} for {bill.total_amount}",
+            actor_role=resolved_role,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
         )
 
         bill.status = BillStatus.APPROVED.value
+        bill.approved_by = resolved_actor
+        bill.approved_at = datetime.now(timezone.utc)
+        bill.is_self_approved = is_self_approved
         bill.journal_entry_id = posted_journal.id
         db.flush()
         return bill
@@ -324,13 +358,20 @@ class PayablesService:
         payment_method: str = "BANK_TRANSFER",
         reference: Optional[str] = None,
         payment_number: Optional[str] = None,
-        posted_by: Optional[str] = "payables_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> BillPayment:
         """
         Record a supplier disbursement / settlement:
         Dr Trade Accounts Payable (2010)
         Cr Operating Bank Account (1020)
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_payables_service",
+            error_cls=PayablesError,
+        )
         bill = db.get(VendorBill, bill_id)
         if not bill or bill.business_id != business_id:
             raise PayablesError(f"Vendor bill '{bill_id}' not found.")
@@ -402,16 +443,329 @@ class PayablesService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ap_payment_{payment.id}",
             currency=bill.currency,
-            created_by=posted_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Settled supplier payment {payment_number} of {amt} for bill {bill.bill_number}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
         payment.journal_entry_id = posted_journal.id
+        db.flush()
+        return payment
+
+    @classmethod
+    def create_bill_payment_draft(
+        cls,
+        db: Session,
+        business_id: str,
+        bill_id: str,
+        amount: Decimal,
+        payment_date: date,
+        payment_method: str = "BANK_TRANSFER",
+        reference: Optional[str] = None,
+        payment_number: Optional[str] = None,
+        created_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+    ) -> BillPayment:
+        """Stage a supplier payment in DRAFT status without posting to GL or reducing bill balance."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=created_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=PayablesError,
+        )
+        bill = db.get(VendorBill, bill_id)
+        if not bill or bill.business_id != business_id:
+            raise PayablesError(f"Vendor bill '{bill_id}' not found.")
+        if bill.status not in (BillStatus.APPROVED.value, BillStatus.PARTIALLY_PAID.value):
+            raise PayablesError(f"Vendor bill in status '{bill.status}' cannot receive payments.")
+
+        amt = Decimal(str(amount)).quantize(Decimal("0.0001"))
+        if amt <= Decimal("0.0000"):
+            raise PayablesError("Disbursement amount must be strictly positive.")
+        if amt > bill.balance_due:
+            raise PayablesError(f"Payment {amt} exceeds outstanding bill balance {bill.balance_due}.")
+
+        if not payment_number:
+            payment_number = cls.generate_next_payment_number(db, business_id, payment_date.year)
+        existing = db.execute(
+            select(BillPayment).where(
+                and_(BillPayment.business_id == business_id, BillPayment.payment_number == payment_number)
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise PayablesError(f"Duplicate bill payment number '{payment_number}'.")
+
+        payment = BillPayment(
+            business_id=business_id,
+            bill_id=bill.id,
+            payment_number=payment_number,
+            payment_date=payment_date,
+            amount=amt,
+            payment_method=payment_method,
+            reference=reference,
+            status="DRAFT",
+            created_by=resolved_actor,
+        )
+        db.add(payment)
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="BILL_PAYMENT_DRAFT_CREATED",
+            target_entity="BillPayment",
+            target_id=payment.id,
+            change_summary={"payment_number": payment_number, "amount": str(amt), "status": "DRAFT"},
+            rationale=f"Staged payment {payment_number} for bill {bill.bill_number}",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def update_bill_payment_draft(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        amount: Optional[Decimal] = None,
+        reference: Optional[str] = None,
+        actor_id: Optional[str] = None,
+        actor_role: Optional[str] = None,
+    ) -> BillPayment:
+        """Modify a BillPayment only while in DRAFT; blocks post-submission/post-approval edits."""
+        payment = db.get(BillPayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise PayablesError(f"Bill payment '{payment_id}' not found.")
+        MakerCheckerService.assert_editable_draft(payment.status, f"BillPayment {payment.payment_number}")
+
+        if amount is not None:
+            amt = Decimal(str(amount)).quantize(Decimal("0.0001"))
+            if amt <= Decimal("0.0000") or amt > payment.bill.balance_due:
+                raise PayablesError("Invalid updated payment amount.")
+            payment.amount = amt
+        if reference is not None:
+            payment.reference = reference
+
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=actor_id,
+            actor_role=actor_role,
+            default_system_actor="system_payables_service",
+            error_cls=PayablesError,
+        )
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="BILL_PAYMENT_DRAFT_UPDATED",
+            target_entity="BillPayment",
+            target_id=payment.id,
+            change_summary={"amount": str(payment.amount), "reference": payment.reference},
+            rationale=f"Updated draft payment {payment.payment_number}",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def submit_bill_payment(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        submitted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+    ) -> BillPayment:
+        """Submit a DRAFT bill payment for dual-control authorization."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=submitted_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=PayablesError,
+        )
+        payment = db.get(BillPayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise PayablesError(f"Bill payment '{payment_id}' not found.")
+        if payment.status != "DRAFT":
+            raise PayablesError(f"Bill payment in status '{payment.status}' cannot be submitted.")
+        payment.status = "PENDING_APPROVAL"
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="BILL_PAYMENT_SUBMITTED",
+            target_entity="BillPayment",
+            target_id=payment.id,
+            change_summary={"status": "PENDING_APPROVAL", "amount": str(payment.amount)},
+            rationale=f"Submitted payment {payment.payment_number} for authorization",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def authorize_bill_payment(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        authorized_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        allow_emergency_override: bool = False,
+        emergency_reason: Optional[str] = None,
+    ) -> BillPayment:
+        """Authorize a staged bill payment under Maker/Checker SoD and post settlement to GL."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=authorized_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=PayablesError,
+        )
+        payment = db.get(BillPayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise PayablesError(f"Bill payment '{payment_id}' not found.")
+        if payment.status not in ("DRAFT", "PENDING_APPROVAL"):
+            raise PayablesError(f"Bill payment in status '{payment.status}' cannot be authorized.")
+
+        bill = payment.bill
+        if bill.status not in (BillStatus.APPROVED.value, BillStatus.PARTIALLY_PAID.value):
+            raise PayablesError(f"Vendor bill in status '{bill.status}' cannot receive payments.")
+        if payment.amount > bill.balance_due:
+            raise PayablesError(f"Payment {payment.amount} exceeds outstanding bill balance {bill.balance_due}.")
+
+        is_self_approved = MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=payment.created_by,
+            record_description=f"BillPayment {payment.payment_number}",
+            target_entity="BillPayment",
+            target_id=payment.id,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+        )
+
+        bank_code = cls.ACCOUNT_BANK if payment.payment_method == "BANK_TRANSFER" else cls.ACCOUNT_CASH
+        bank_acc = ChartOfAccountsService.get_account_by_code(db, business_id, bank_code)
+        ap_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AP)
+        if not (bank_acc and ap_acc):
+            ChartOfAccountsService.seed_default_chart_of_accounts(db, business_id, currency=bill.currency)
+            bank_acc = ChartOfAccountsService.get_account_by_code(db, business_id, bank_code)
+            ap_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AP)
+
+        gl_lines = [
+            {
+                "account_id": ap_acc.id,
+                "debit_amount": payment.amount,
+                "credit_amount": Decimal("0.0000"),
+                "description": f"AP Settlement {payment.payment_number} for {bill.bill_number}",
+            },
+            {
+                "account_id": bank_acc.id,
+                "debit_amount": Decimal("0.0000"),
+                "credit_amount": payment.amount,
+                "description": f"Disbursement {payment.payment_number} for {bill.bill_number}",
+            },
+        ]
+        journal = LedgerService.create_journal_entry(
+            db=db,
+            business_id=business_id,
+            entry_date=payment.payment_date,
+            accounting_date=payment.payment_date,
+            description=f"AP Supplier Payment: {payment.payment_number} ({bill.bill_number})",
+            lines=gl_lines,
+            source_type=JournalSourceType.MANUAL.value,
+            source_id=f"ap_payment_{payment.id}",
+            currency=bill.currency,
+            created_by=payment.created_by,
+        )
+        posted_journal = LedgerService.post_entry(
+            db=db,
+            business_id=business_id,
+            entry_id=journal.id,
+            posted_by=resolved_actor,
+            rationale=f"Authorized supplier payment {payment.payment_number} of {payment.amount}",
+            actor_role=resolved_role,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+        )
+
+        bill.amount_paid += payment.amount
+        bill.balance_due = max(Decimal("0.0000"), bill.total_amount - bill.amount_paid)
+        bill.status = BillStatus.PAID.value if bill.balance_due == Decimal("0.0000") else BillStatus.PARTIALLY_PAID.value
+
+        payment.status = "POSTED"
+        payment.authorized_by = resolved_actor
+        payment.authorized_at = datetime.now(timezone.utc)
+        payment.is_self_approved = is_self_approved
+        payment.journal_entry_id = posted_journal.id
+
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="BILL_PAYMENT_AUTHORIZED",
+            target_entity="BillPayment",
+            target_id=payment.id,
+            change_summary={
+                "payment_number": payment.payment_number,
+                "amount": str(payment.amount),
+                "journal_entry_id": posted_journal.id,
+                "is_self_approved": is_self_approved,
+            },
+            rationale=f"Authorized disbursement {payment.payment_number}",
+        )
+        db.flush()
+        return payment
+
+    @classmethod
+    def reject_bill_payment(
+        cls,
+        db: Session,
+        business_id: str,
+        payment_id: str,
+        *,
+        rejected_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        rejection_reason: str,
+    ) -> BillPayment:
+        """Reject a staged bill payment with mandatory rationale."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=rejected_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=PayablesError,
+        )
+        if not rejection_reason or len(rejection_reason.strip()) < 5:
+            raise PayablesError("Rejection reason (minimum 5 characters) is required.")
+        payment = db.get(BillPayment, payment_id)
+        if not payment or payment.business_id != business_id:
+            raise PayablesError(f"Bill payment '{payment_id}' not found.")
+        if payment.status not in ("DRAFT", "PENDING_APPROVAL"):
+            raise PayablesError(f"Bill payment in status '{payment.status}' cannot be rejected.")
+        payment.status = "REJECTED"
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="BILL_PAYMENT_REJECTED",
+            target_entity="BillPayment",
+            target_id=payment.id,
+            change_summary={"status": "REJECTED", "reason": rejection_reason.strip()[:500]},
+            rationale=rejection_reason.strip()[:500],
+        )
         db.flush()
         return payment
 
@@ -429,7 +783,8 @@ class PayablesService:
         subtotal: Optional[Decimal] = None,
         tax_amount: Optional[Decimal] = None,
         currency: str = "AED",
-        posted_by: Optional[str] = "payables_service",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> SupplierCreditNote:
         """
         Record and post a supplier credit note:
@@ -437,6 +792,12 @@ class PayablesService:
         Cr Expense / Purchase Returns
         Cr VAT Input Recoverable (2220)
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_payables_service",
+            error_cls=PayablesError,
+        )
         supplier = db.get(Supplier, supplier_id)
         if not supplier or supplier.business_id != business_id:
             raise PayablesError(f"Supplier '{supplier_id}' not found.")
@@ -503,14 +864,16 @@ class PayablesService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ap_supplier_cn_{cn.id}",
             currency=currency,
-            created_by=posted_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Recognized supplier credit note {credit_note_number}: {reason}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
         cn.journal_entry_id = posted_journal.id
 

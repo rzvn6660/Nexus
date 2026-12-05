@@ -24,6 +24,7 @@ class ReportFrequency(str, Enum):
 
 
 class ReportType(str, Enum):
+    DAILY_BUSINESS = "DAILY_BUSINESS"
     MONTHLY_EXECUTIVE = "MONTHLY_EXECUTIVE"
     WEEKLY_MANAGEMENT = "WEEKLY_MANAGEMENT"
     CUSTOM = "CUSTOM"
@@ -41,6 +42,8 @@ class DeliveryStatus(str, Enum):
     DELIVERED = "DELIVERED"
     FAILED = "FAILED"
     MOCKED = "MOCKED"
+    OPENED_FOR_SHARING = "OPENED_FOR_SHARING"
+    CONFIRMED_SENT = "CONFIRMED_SENT"
 
 
 class RecipientOptStatus(str, Enum):
@@ -109,6 +112,15 @@ class PulseKPIPayload(BaseModel):
     revenue_trend: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class PlainLanguageGuidance(BaseModel):
+    """Plain-language guidance for non-technical business owners."""
+    title: str
+    what_happened: str
+    what_it_means: str
+    why_it_matters: str
+    suggested_action: str
+
+
 class PulseReportDetail(BaseModel):
     """Full detail of a generated executive report."""
     id: str
@@ -130,6 +142,12 @@ class PulseReportDetail(BaseModel):
     token_expires_at: str
     created_at: str
     deliveries_count: int = 0
+    approval_status: str = "DRAFT"  # DRAFT, PENDING_APPROVAL, APPROVED
+    approved_at: str | None = None
+    approved_by: str | None = None
+    sharing_status: str = "GENERATED"  # GENERATED, APPROVED, OPENED_FOR_SHARING, CONFIRMED_SENT
+    sharing_history: list[dict[str, Any]] = Field(default_factory=list)
+    plain_language_narrative: dict[str, PlainLanguageGuidance] = Field(default_factory=dict)
 
 
 class PulseReportListItem(BaseModel):
@@ -145,6 +163,8 @@ class PulseReportListItem(BaseModel):
     access_token: str
     token_expires_at: str
     deliveries_count: int = 0
+    approval_status: str = "DRAFT"
+    sharing_status: str = "GENERATED"
 
 
 class PulseRecipientConfig(BaseModel):
@@ -225,6 +245,32 @@ class PulseGenerateReportRequest(BaseModel):
     idempotency_key: str | None = None
 
 
+class PulseReportApproveRequest(BaseModel):
+    """Owner sign-off and approval request for a generated report."""
+    approved_by: str = "Owner"
+    notes: str | None = None
+
+
+class PulseReportSharingStatusRequest(BaseModel):
+    """Transition sharing state (e.g., OPENED_FOR_SHARING, CONFIRMED_SENT)."""
+    status: str  # OPENED_FOR_SHARING, CONFIRMED_SENT
+    channel: DeliveryChannel = DeliveryChannel.WHATSAPP
+    recipient_name: str | None = None
+    recipient_destination: str | None = None
+    notes: str | None = None
+
+
+class PulseWhatsAppShareResponse(BaseModel):
+    """Zero-cost manual WhatsApp sharing link and payload response."""
+    report_id: str
+    recipient_destination: str | None = None
+    recipient_name: str | None = None
+    formatted_summary: str
+    whatsapp_url: str
+    web_whatsapp_url: str
+    instructions: list[str] = Field(default_factory=list)
+
+
 class PulseTestDispatchRequest(BaseModel):
     """Request to send a test report to an authorized test destination."""
     report_id: str
@@ -278,6 +324,7 @@ class PulseDashboardOverview(BaseModel):
     period_end: str
     comparison_period_start: str | None
     comparison_period_end: str | None
+    currency: str = "AED"
     kpi_payload: PulseKPIPayload
     insights: list[PulseInsightItem]
     active_alerts_count: int
@@ -287,6 +334,16 @@ class PulseDashboardOverview(BaseModel):
     watermark_status: str
     is_actionable: bool
     data_freshness_hours: float | None
+    quality_gate_status: str = "UNAVAILABLE"
+    quality_gate_score: float | None = None
+    quality_gate_blocking_reasons: list[str] = Field(default_factory=list)
+    quality_gate_warnings: list[str] = Field(default_factory=list)
+    ledger_integrity_status: str = "UNAVAILABLE"
+    ledger_posted_entries_count: int = 0
+    ingestion_health: dict[str, Any] = Field(default_factory=dict)
+    intelligence_findings: dict[str, Any] = Field(default_factory=dict)
+    security_and_backup_status: dict[str, Any] = Field(default_factory=dict)
+    cross_pillar_alerts: list[dict[str, Any]] = Field(default_factory=list)
 
 
 # ==============================================================================

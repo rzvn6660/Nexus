@@ -265,6 +265,7 @@ def ingest_dataset_to_core(
         business_id=dataset.business_id,
         target_entity=payload.target_entity,
         column_overrides=payload.column_overrides,
+        actor_user=current_user,
     )
 
 

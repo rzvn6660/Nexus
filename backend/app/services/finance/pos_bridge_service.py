@@ -20,9 +20,12 @@ from app.models.finance.account import Account
 from app.models.finance.journal import (
     JournalEntry,
     JournalEntryStatus,
+    JournalLine,
     JournalSourceType,
 )
+from app.models.finance.opening_balances import OpeningBalanceBatch, OpeningBalanceStatus
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
+from app.services.finance.ledger_integrity import verify_business_ledger_chain
 from app.services.finance.ledger_service import LedgerService, LedgerError
 
 
@@ -372,6 +375,12 @@ class POSBridgeService:
         ]
 
         try:
+            maker_id = getattr(expense, "created_by", None) or posted_by
+            approver_id = getattr(expense, "approved_by", None) or posted_by
+            is_auto_bridge = getattr(expense, "created_by", None) is None and posted_by in (
+                "expense_bridge",
+                "bulk_bridge_sync",
+            )
             entry = LedgerService.create_journal_entry(
                 db=db,
                 business_id=business_id,
@@ -382,15 +391,16 @@ class POSBridgeService:
                 source_type=JournalSourceType.EXPENSE.value,
                 source_id=source_ref,
                 memo=f"Operational expense ID {expense.id} (Recurring: {expense.recurring})",
-                created_by=posted_by,
+                created_by=maker_id,
             )
 
             entry = LedgerService.post_entry(
                 db=db,
                 business_id=business_id,
                 entry_id=entry.id,
-                posted_by=posted_by,
+                posted_by=approver_id,
                 rationale=f"Automated sync of operational expense {expense.id}",
+                is_system_origin=is_auto_bridge,
             )
             db.flush()
         except IntegrityError:
@@ -482,11 +492,10 @@ class POSBridgeService:
             .where(Expense.business_id == business_id)
         ).scalar() or Decimal("0.00")
 
-        # Sum posted GL lines for sales and expenses
+        # Sum posted GL lines for sales
         acc_sales = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_SALES)
         gl_sales_subtotal = Decimal("0.00")
         if acc_sales:
-            from app.models.finance.journal import JournalLine
             gl_sales_subtotal = db.execute(
                 select(func.coalesce(func.sum(JournalLine.credit_amount), Decimal("0.0000")))
                 .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
@@ -499,9 +508,87 @@ class POSBridgeService:
                 )
             ).scalar() or Decimal("0.0000")
 
+        coa_accounts_count = int(
+            db.execute(select(func.count(Account.id)).where(Account.business_id == business_id)).scalar() or 0
+        )
+        posted_journal_entries_count = int(
+            db.execute(
+                select(func.count(JournalEntry.id)).where(
+                    and_(
+                        JournalEntry.business_id == business_id,
+                        JournalEntry.status.in_(
+                            [JournalEntryStatus.POSTED.value, JournalEntryStatus.REVERSED.value]
+                        ),
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        chain_result = verify_business_ledger_chain(db, business_id)
+        ledger_chain_status = str(chain_result.get("status", "EMPTY"))
+        opening_balance_cutover_posted = bool(
+            db.execute(
+                select(OpeningBalanceBatch.id).where(
+                    and_(
+                        OpeningBalanceBatch.business_id == business_id,
+                        OpeningBalanceBatch.status == OpeningBalanceStatus.POSTED.value,
+                        OpeningBalanceBatch.journal_entry_id.is_not(None),
+                    )
+                )
+            ).first()
+        )
+        sales_variance = (Decimal(str(op_sales_total)) - Decimal(str(gl_sales_subtotal))).quantize(
+            Decimal("0.01")
+        )
+
+        if coa_accounts_count == 0 or posted_journal_entries_count == 0 or ledger_chain_status == "EMPTY":
+            reconciliation_status = "UNINITIALIZED_PRE_028_GL"
+            reconciliation_healthy = False
+            requires_owner_cutover = True
+            explanation = (
+                f"Uninitialized General Ledger ({coa_accounts_count} accounts, "
+                f"{posted_journal_entries_count} posted journals, chain={ledger_chain_status}). "
+                f"Operational totals (sales={op_sales_total}, expenses={op_expenses_total}) "
+                "have no verified GL ledger chain; owner-authorized COA and opening-balance cutover required."
+            )
+        elif ledger_chain_status != "VALID":
+            reconciliation_status = "LEDGER_INTEGRITY_FAILED"
+            reconciliation_healthy = False
+            requires_owner_cutover = False
+            explanation = f"Ledger chain integrity check failed (status={ledger_chain_status})."
+        elif abs(sales_variance) <= Decimal("0.01"):
+            reconciliation_status = "RECONCILED"
+            reconciliation_healthy = True
+            requires_owner_cutover = False
+            explanation = "Operational completed sales reconcile with posted GL sales revenue and a valid ledger chain."
+        elif opening_balance_cutover_posted and gl_sales_subtotal == Decimal("0.00"):
+            reconciliation_status = "CUTOVER_OPENING_BALANCE_INITIALIZED"
+            reconciliation_healthy = True
+            requires_owner_cutover = False
+            explanation = (
+                "GL initialized via owner-approved Opening Balance cutover with a valid ledger chain; "
+                "pre-cutover operational sales are bridged via Opening Balances rather than per-sale GL vouchers."
+            )
+        else:
+            reconciliation_status = "VARIANCE_DETECTED"
+            reconciliation_healthy = False
+            requires_owner_cutover = False
+            explanation = (
+                f"Operational completed sales ({op_sales_total}) differ from posted GL sales credits "
+                f"({gl_sales_subtotal}) by {sales_variance}."
+            )
+
         return {
             "operational_completed_sales_total": str(op_sales_total),
             "operational_expenses_total": str(op_expenses_total),
             "gl_sales_credit_total": str(gl_sales_subtotal),
-            "reconciliation_healthy": True,
+            "sales_variance": str(sales_variance),
+            "coa_accounts_count": coa_accounts_count,
+            "posted_journal_entries_count": posted_journal_entries_count,
+            "ledger_chain_status": ledger_chain_status,
+            "opening_balance_cutover_posted": opening_balance_cutover_posted,
+            "requires_owner_cutover": requires_owner_cutover,
+            "reconciliation_status": reconciliation_status,
+            "reconciliation_healthy": reconciliation_healthy,
+            "explanation": explanation,
         }

@@ -214,7 +214,12 @@ class CFODecisionEngine:
 
         # 2. Staleness check
         if dec.created_at:
-            age_days = (datetime.now(timezone.utc) - dec.created_at).days
+            created_at_utc = (
+                dec.created_at
+                if dec.created_at.tzinfo is not None
+                else dec.created_at.replace(tzinfo=timezone.utc)
+            )
+            age_days = (datetime.now(timezone.utc) - created_at_utc).days
             if age_days > cls.RECOMMENDATION_VALIDITY_DAYS and not force_stale:
                 raise CFODecisionError(
                     f"Decision recommendation '{decision_id}' is STALE ({age_days} days old > {cls.RECOMMENDATION_VALIDITY_DAYS} days). "
@@ -266,7 +271,8 @@ class CFODecisionEngine:
 
         dec.approval_status = "REJECTED"
         dec.rejection_reason = rejection_reason.strip()
-        dec.outcome_tracked = f"Rejected by {rejector_name or 'Owner'}: {rejection_reason.strip()}"
+        actor_label = rejector_name.strip() if rejector_name and rejector_name.strip() else "system_governance"
+        dec.outcome_tracked = f"Rejected by {actor_label}: {rejection_reason.strip()}"
         db.flush()
         return dec
 
@@ -338,13 +344,17 @@ class CFODecisionEngine:
         business_id: str,
         decision_id: str,
         outcome_notes: str,
+        implemented_by: Optional[str] = None,
     ) -> CFODecisionRecommendation:
         """Backwards-compatible wrapper calling `implement_decision`."""
+        actor = (implemented_by if implemented_by is not None else "system_outcome_tracker").strip()
+        if not actor:
+            raise CFODecisionError("Implementer identity cannot be blank.")
         return cls.implement_decision(
             db=db,
             business_id=business_id,
             decision_id=decision_id,
-            implemented_by="Owner-Operator",
+            implemented_by=actor,
             implementation_notes=outcome_notes,
         )
 

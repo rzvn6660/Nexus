@@ -111,13 +111,36 @@ class PulseNotificationDispatcher:
         Dispatch notification payload to specified recipient and log the outcome.
         Enforces tenant opt-in verification.
         """
-        # 1. Check Recipient Opt-Out State
+        # 1. Check Recipient Opt-In / Opt-Out State
         opt_stmt = select(PulseRecipientPreference).where(
             PulseRecipientPreference.business_id == payload.business_id,
             PulseRecipientPreference.channel == channel.value,
             PulseRecipientPreference.destination == payload.recipient_destination,
         )
         pref = session.execute(opt_stmt).scalar_one_or_none()
+        from app.core.config import settings
+        if settings.LIVE_PILOT_MODE and settings.LIVE_PILOT_REQUIRE_EXPLICIT_PULSE_OPT_IN:
+            if pref is None or pref.opt_status != "OPTED_IN":
+                logger.warning(
+                    "LIVE PILOT DISPATCH BLOCKED: recipient %s lacks explicit OPTED_IN approval on %s for business %s",
+                    payload.recipient_destination,
+                    channel.value,
+                    payload.business_id,
+                )
+                result = DeliveryResult(
+                    channel=channel,
+                    status=DeliveryStatus.FAILED,
+                    recipient_destination=payload.recipient_destination,
+                    error_message=(
+                        f"Live pilot policy blocks unapproved Pulse delivery: recipient "
+                        f"{payload.recipient_destination} must be explicitly OPTED_IN on {channel.value}."
+                    ),
+                    dispatched_at=datetime.now(UTC),
+                    metadata={"pilot_explicit_opt_in_required": True},
+                )
+                self._record_delivery_log(session, payload, result)
+                return result
+
         if pref and pref.opt_status == "OPTED_OUT":
             logger.warning(
                 "Dispatch blocked: recipient %s has opted out of %s notifications for business %s",

@@ -4,23 +4,27 @@ Pydantic schemas for the 8 core executive questions, predictive trends,
 customer retention-to-finance bridges, and evidence reliability assessments.
 """
 
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
 class ExecutiveMetric(BaseModel):
-    """Standardized KPI card with data classification and directional delta."""
+    """Standardized KPI card with data classification, directional delta, and explainability."""
     key: str
     label: str
     value: str
-    numeric_value: Optional[float] = None
+    numeric_value: float | None = None
     unit: str = "AED"
-    change_pct: Optional[float] = None
+    change_pct: float | None = None
     trend_direction: str = "FLAT"  # UP, DOWN, FLAT
-    data_classification: str = "ACTUAL"  # ACTUAL, ESTIMATE, FORECAST, SYNTHETIC
-    status: str = "NORMAL"  # NORMAL, WARNING, CRITICAL, POSITIVE
+    data_classification: str = "ACTUAL"  # ACTUAL, ESTIMATE, FORECAST, TARGET, ASSUMPTION, UNAVAILABLE, SYNTHETIC
+    status: str = "NORMAL"  # NORMAL, WARNING, CRITICAL, POSITIVE, UNAVAILABLE
+    calculation_period: str | None = None
+    source_dataset: str | None = None
+    calculation_method: str | None = None
+    explanation: str | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CustomerAttentionItem(BaseModel):
@@ -38,20 +42,21 @@ class CustomerAttentionItem(BaseModel):
     is_repeat_buyer: bool
     why_at_risk: str
     proposed_retention_action: str
-    margin_aware_clv: Optional[float] = None
+    margin_aware_clv: float | None = None
     cost_data_status: str = "COSTED"  # COSTED, MISSING_COST
 
 
 class RevenueDriverDecomposition(BaseModel):
     """Decomposition of revenue movement into volume, frequency, and basket size effects."""
-    volume_effect_pct: float
-    cadence_frequency_effect_pct: float
-    aov_pricing_effect_pct: float
+    volume_effect_pct: float | None = None
+    cadence_frequency_effect_pct: float | None = None
+    aov_pricing_effect_pct: float | None = None
     repeat_revenue_contribution: float
     new_revenue_contribution: float
     repeat_revenue_share: float
-    top_contributing_categories: List[Dict[str, Any]]
+    top_contributing_categories: list[dict[str, Any]]
     explanation: str
+    data_sufficiency: str = "COMPLETE"  # COMPLETE, PARTIAL, UNAVAILABLE
 
 
 class EmergingRiskItem(BaseModel):
@@ -92,10 +97,10 @@ class EvidenceReliabilityAssessment(BaseModel):
     quality_gate_score: float
     data_sufficiency: str  # COMPLETE, PARTIAL, INSUFFICIENT
     confidence_score: float
-    lineage_provenance_hash: Optional[str] = None
+    lineage_provenance_hash: str | None = None
     model_version: str = "Phase5-v1.0"
-    missing_inputs: List[str] = Field(default_factory=list)
-    known_limitations: List[str] = Field(default_factory=list)
+    missing_inputs: list[str] = Field(default_factory=list)
+    known_limitations: list[str] = Field(default_factory=list)
     synthetic_mode_active: bool = False
     causal_methodology_caveat: str = (
         "Observational associations reflect empirical historical patterns. "
@@ -111,25 +116,25 @@ class UnifiedExecutiveOverviewResponse(BaseModel):
     currency: str = "AED"
 
     # 1. How is the business performing?
-    q1_performance: Dict[str, ExecutiveMetric]
+    q1_performance: dict[str, ExecutiveMetric]
 
     # 2. What is changing?
-    q2_changes: Dict[str, Any]
+    q2_changes: dict[str, Any]
 
     # 3. Which customers need attention?
-    q3_customers_needing_attention: List[CustomerAttentionItem]
+    q3_customers_needing_attention: list[CustomerAttentionItem]
 
     # 4. What is driving revenue movement?
     q4_revenue_drivers: RevenueDriverDecomposition
 
     # 5. What financial risks are emerging?
-    q5_emerging_risks: List[EmergingRiskItem]
+    q5_emerging_risks: list[EmergingRiskItem]
 
     # 6. What should management investigate?
-    q6_investigation_targets: List[InvestigationTargetItem]
+    q6_investigation_targets: list[InvestigationTargetItem]
 
     # 7. Which actions require approval?
-    q7_actions_requiring_approval: List[PendingExecutiveAction]
+    q7_actions_requiring_approval: list[PendingExecutiveAction]
 
     # 8. How reliable is the available evidence?
     q8_evidence_reliability: EvidenceReliabilityAssessment
@@ -140,7 +145,7 @@ class PredictiveTrendPoint(BaseModel):
     period_name: str
     period_start: str
     period_end: str
-    actual_value: Optional[float] = None
+    actual_value: float | None = None
     predicted_value: float
     confidence_lower: float
     confidence_upper: float
@@ -151,14 +156,14 @@ class PredictiveTrendsResponse(BaseModel):
     """Multi-period predictive trends, confidence bands, seasonality, and accuracy."""
     business_id: str
     trend_type: str
-    time_series: List[PredictiveTrendPoint]
+    time_series: list[PredictiveTrendPoint]
     seasonality_detected: bool
-    seasonality_index: Optional[float] = None
+    seasonality_index: float | None = None
     seasonality_explanation: str
-    driver_decomposition: Dict[str, Any]
-    forecast_accuracy_benchmark: Optional[Dict[str, Any]] = None
+    driver_decomposition: dict[str, Any]
+    forecast_accuracy_benchmark: dict[str, Any] | None = None
     data_sufficiency: str
-    known_limitations: List[str]
+    known_limitations: list[str]
 
 
 class CustomerSegmentPerformance(BaseModel):
@@ -182,10 +187,10 @@ class CustomerPerformanceResponse(BaseModel):
     one_time_buyers_count: int
     repeat_buyer_rate_pct: float
     repeat_revenue_share_pct: float
-    segments: List[CustomerSegmentPerformance]
-    clv_summary: Dict[str, Any]
+    segments: list[CustomerSegmentPerformance]
+    clv_summary: dict[str, Any]
     cost_data_status: str
-    methodology_caveats: List[str]
+    methodology_caveats: list[str]
 
 
 class RetentionFinancialBridgeResponse(BaseModel):
@@ -196,6 +201,6 @@ class RetentionFinancialBridgeResponse(BaseModel):
     recoverable_revenue_potential: float
     estimated_intervention_cost: float
     net_projected_financial_impact: float
-    realized_intervention_outcomes: List[Dict[str, Any]]
-    cohort_comparison: Dict[str, Any]
+    realized_intervention_outcomes: list[dict[str, Any]]
+    cohort_comparison: dict[str, Any]
     causality_disclosure: str

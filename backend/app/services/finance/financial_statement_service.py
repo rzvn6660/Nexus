@@ -204,48 +204,49 @@ class FinancialStatementService:
         total_expense_inception = Decimal("0.0000")
 
         for line in tb.line_items:
-            net_debit = line.net_debit
-            net_credit = line.net_credit
+            # Signed balances relative to polarity ensure balanced Trial Balance always produces a balanced Balance Sheet
+            net_dr = line.net_debit - line.net_credit
+            net_cr = line.net_credit - line.net_debit
 
             if line.account_type == AccountType.ASSET.value:
                 if line.account_code in cls.CASH_ACCOUNT_CODES:
-                    current_assets["Cash and Cash Equivalents"] = current_assets.get("Cash and Cash Equivalents", Decimal("0.0000")) + net_debit
+                    current_assets["Cash and Cash Equivalents"] = current_assets.get("Cash and Cash Equivalents", Decimal("0.0000")) + net_dr
                 elif line.account_code == "1100":
-                    current_assets["Trade Accounts Receivable"] = net_debit
+                    current_assets["Trade Accounts Receivable"] = net_dr
                 elif line.account_code == "1210":
-                    current_assets["Merchandise Inventory Asset"] = net_debit
+                    current_assets["Merchandise Inventory Asset"] = net_dr
                 elif line.account_code == "1399":
-                    current_assets["Suspense - Uncosted Inventory Holds"] = net_debit
+                    current_assets["Suspense - Uncosted Inventory Holds"] = net_dr
                 elif line.account_code == "1500":
-                    fixed_assets[line.account_name] = net_debit
+                    fixed_assets[line.account_name] = net_dr
                 elif line.account_code == "1700":
-                    accum_dep += net_credit
+                    accum_dep += net_cr
                 else:
-                    current_assets[line.account_name] = net_debit
+                    current_assets[line.account_name] = net_dr
 
             elif line.account_type == AccountType.LIABILITY.value:
                 if line.account_code == "2010":
-                    current_liabilities["Trade Accounts Payable"] = net_credit
+                    current_liabilities["Trade Accounts Payable"] = net_cr
                 elif line.account_code == "2210":
-                    current_liabilities["Sales Tax / VAT Output Payable"] = net_credit
+                    current_liabilities["Sales Tax / VAT Output Payable"] = net_cr
                 elif line.account_code == "2500":
-                    long_term_liabilities[line.account_name] = net_credit
+                    long_term_liabilities[line.account_name] = net_cr
                 else:
-                    current_liabilities[line.account_name] = net_credit
+                    current_liabilities[line.account_name] = net_cr
 
             elif line.account_type == AccountType.EQUITY.value:
                 if line.account_code == "3200":
-                    retained_earnings += net_credit
+                    retained_earnings += net_cr
                 elif line.account_code == "3300":
-                    # Drawings is contra-equity (Debit)
-                    capital_accounts["Owner Drawings"] = -net_debit
+                    # Drawings is contra-equity (Debit reduces equity, Credit increases)
+                    capital_accounts["Owner Drawings"] = -net_dr
                 else:
-                    capital_accounts[line.account_name] = net_credit
+                    capital_accounts[line.account_name] = net_cr
 
             elif line.account_type == AccountType.REVENUE.value:
-                total_revenue_inception += net_credit
+                total_revenue_inception += net_cr
             elif line.account_type == AccountType.EXPENSE.value:
-                total_expense_inception += net_debit
+                total_expense_inception += net_dr
 
         # Calculate Inception-to-Date Net Income (Earnings)
         current_period_earnings = (total_revenue_inception - total_expense_inception).quantize(Decimal("0.0001"))

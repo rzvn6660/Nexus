@@ -8,14 +8,21 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     Index,
     JSON,
     String,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
+
+
+class AuditImmutabilityError(PermissionError):
+    """Raised when an UPDATE or DELETE is attempted on append-only FinancialAuditEvent."""
+    pass
 
 
 class FinancialAuditEvent(Base, TimestampMixin):
@@ -60,6 +67,18 @@ class FinancialAuditEvent(Base, TimestampMixin):
     rationale: Mapped[Optional[str]] = mapped_column(
         String(500), nullable=True, doc="Business justification text string"
     )
+    audit_sequence: Mapped[Optional[int]] = mapped_column(
+        BigInteger, nullable=True, doc="Monotonic per-business audit event sequence number"
+    )
+    prev_event_hash: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, doc="SHA-256 hash of previous audit event for tenant"
+    )
+    event_hash: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, doc="RFC 8785 canonical SHA-256 hash of this audit event"
+    )
+    canonical_payload: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JSON, nullable=True, doc="Deterministic JCS payload snapshot"
+    )
 
     __table_args__ = (
         Index("ix_finance_audit_biz_category", "business_id", "event_category"),
@@ -72,3 +91,17 @@ class FinancialAuditEvent(Base, TimestampMixin):
 
     def __repr__(self) -> str:
         return f"<FinancialAuditEvent({self.event_category}, entity={self.target_entity}:{self.target_id}, actor={self.actor_id})>"
+
+
+@event.listens_for(FinancialAuditEvent, "before_update")
+def _prevent_financial_audit_update(mapper: Any, connection: Any, target: Any) -> None:
+    raise AuditImmutabilityError(
+        "finance_audit_events is strictly append-only. UPDATE operations are prohibited."
+    )
+
+
+@event.listens_for(FinancialAuditEvent, "before_delete")
+def _prevent_financial_audit_delete(mapper: Any, connection: Any, target: Any) -> None:
+    raise AuditImmutabilityError(
+        "finance_audit_events is strictly append-only. DELETE operations are prohibited."
+    )

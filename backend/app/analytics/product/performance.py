@@ -34,6 +34,9 @@ class ProductAnalyticsService:
         
         Never computes an opaque 'best product' score.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         # Duration in days for velocity
         days = 1.0
         if context.date_from and context.date_to:
@@ -162,6 +165,9 @@ class ProductAnalyticsService:
         Evaluate category performance and contribution.
         Supports sorting by 'revenue', 'profit', 'units', or 'orders'.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         stmt = (
             select(
                 Product.category.label("category"),

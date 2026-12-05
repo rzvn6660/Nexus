@@ -32,6 +32,9 @@ class VarianceDiagnosticAnalyzer:
         Dissect revenue change between current and baseline comparison period
         into top positive and negative contributing entities.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         if not context.has_comparison:
             raise InvalidContextError(
                 "Variance analysis requires comparison_date_from and comparison_date_to."

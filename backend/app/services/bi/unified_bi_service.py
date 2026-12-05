@@ -17,34 +17,28 @@ Guarantees:
 
 import hashlib
 import json
+import logging
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.analytics.customer.retention import CustomerRetentionService
+from app.models.bi_unified import BIExecutiveSnapshot
 from app.models.customer import Customer
+from app.models.finance.governance import (
+    FinanceForecastAccuracyEvaluation,
+)
+from app.models.finance.receivables import Invoice, InvoiceStatus
 from app.models.history import DecisionRecord
 from app.models.product import Product
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 from app.models.tenant import Business
-from app.models.bi_unified import BIExecutiveSnapshot, BIPredictiveTrend
-from app.models.finance.account import Account, AccountType
-from app.models.finance.journal import JournalEntry, JournalLine
-from app.models.finance.receivables import Invoice, InvoiceStatus
-from app.models.finance.intelligence import (
-    CFODecisionRecommendation,
-    FinancialForecast,
-    FinancialForecastItem,
-)
-from app.models.finance.governance import (
-    FinanceForecastAccuracyEvaluation,
-    FinanceQualityGateEvaluation,
-)
 from app.schemas.bi_unified import (
     CustomerAttentionItem,
     CustomerPerformanceResponse,
@@ -62,9 +56,8 @@ from app.schemas.bi_unified import (
 )
 from app.schemas.retention import RetentionCustomerFilter
 from app.services.finance.cfo_decision_engine import CFODecisionEngine
-from app.services.finance.financial_statement_service import FinancialStatementService
 from app.services.finance.financial_anomaly_service import FinancialAnomalyService
-from app.services.finance.forecast_accuracy_service import ForecastAccuracyService
+from app.services.finance.financial_statement_service import FinancialStatementService
 from app.services.finance.lineage_provenance_service import (
     DataClassification,
     LineageConfidenceStatus,
@@ -72,7 +65,6 @@ from app.services.finance.lineage_provenance_service import (
 )
 from app.services.finance.quality_gate_service import QualityGateService
 from app.services.finance.working_capital_service import WorkingCapitalService
-from app.analytics.customer.retention import CustomerRetentionService
 
 
 class UnifiedBIService:
@@ -81,7 +73,7 @@ class UnifiedBIService:
     MIN_SEASONALITY_PERIODS = 6  # Minimum monthly cycles required for seasonality estimation
 
     @classmethod
-    def _compute_provenance_hash(cls, payload: Dict[str, Any]) -> str:
+    def _compute_provenance_hash(cls, payload: dict[str, Any]) -> str:
         """Compute deterministic SHA-256 evidence fingerprint."""
         serialized = json.dumps(payload, sort_keys=True, default=str)
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
@@ -91,42 +83,91 @@ class UnifiedBIService:
         cls,
         db: Session,
         business_id: str,
-        as_of_date: Optional[date] = None,
+        as_of_date: date | None = None,
         persist_snapshot: bool = True,
     ) -> UnifiedExecutiveOverviewResponse:
         """Synthesize the executive command workspace answering the eight foundational questions."""
-        target_date = as_of_date or datetime.now(timezone.utc).date()
+        target_date = as_of_date or datetime.now(UTC).date()
+        ytd_start = date(target_date.year, 1, 1)
+        period_label = f"{ytd_start.isoformat()}..{target_date.isoformat()}"
         biz = db.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
         currency = biz.currency if biz else "AED"
 
         # ----------------------------------------------------------------------
-        # Q1: How is the business performing?
+        # Q1: How is the business performing? (Strict YTD Boundaries)
         # ----------------------------------------------------------------------
-        # 1. Total Completed Revenue (from sales)
+        # 1. Total Completed Revenue (from YTD sales)
         sales_stmt = select(func.sum(Sale.total_amount), func.count(Sale.id)).where(
             Sale.business_id == business_id,
             Sale.status == "completed",
+            func.date(Sale.created_at) >= ytd_start,
             func.date(Sale.created_at) <= target_date,
         )
         sales_row = db.execute(sales_stmt).first()
         topline_rev = Decimal(str(sales_row[0] if sales_row and sales_row[0] is not None else "0.0000"))
         completed_orders_count = int(sales_row[1] if sales_row and sales_row[1] is not None else 0)
 
-        # 2. Financial Statement Integration (Revenue, COGS, Net Income)
+        # 2. Financial Statement Integration (YTD Revenue, COGS, OpEx, Net Income)
         pnl_data = FinancialStatementService.generate_income_statement(
             db=db,
             business_id=business_id,
-            start_date=date(target_date.year, 1, 1),
+            start_date=ytd_start,
             end_date=target_date,
         )
-        gl_revenue = Decimal(str(pnl_data.get("net_revenue", "0.0000")))
-        gl_cogs = Decimal(str(pnl_data.get("cogs", "0.0000")))
-        gl_gross_profit = Decimal(str(pnl_data.get("gross_profit", "0.0000")))
-        gl_net_income = Decimal(str(pnl_data.get("net_income", "0.0000")))
-        monthly_opex = Decimal(str(pnl_data.get("total_operating_expenses", "0.0000")))
+        pnl_primary = pnl_data.get("primary", pnl_data)
+        gl_revenue = Decimal(str(pnl_primary.get("net_revenue", "0.0000")))
+        gl_gross_profit = Decimal(str(pnl_primary.get("gross_profit", "0.0000")))
+        gl_net_income = Decimal(str(pnl_primary.get("net_income", "0.0000")))
+        ytd_opex = Decimal(str(pnl_primary.get("total_operating_expenses", "0.0000")))
 
         # If sales exist but GL has no revenue posted, use sales revenue as top-line proxy
+        revenue_source = "finance_journal_entries" if gl_revenue > Decimal("0.0000") else "sales"
         effective_revenue = gl_revenue if gl_revenue > Decimal("0.0000") else topline_rev
+
+        # Real Month-over-Month (MoM) revenue growth calculation
+        cur_month_start = date(target_date.year, target_date.month, 1)
+        prev_month_end = cur_month_start - timedelta(days=1)
+        prev_month_start = date(prev_month_end.year, prev_month_end.month, 1)
+
+        cur_pnl = FinancialStatementService.generate_income_statement(
+            db=db, business_id=business_id, start_date=cur_month_start, end_date=target_date
+        )
+        prev_pnl = FinancialStatementService.generate_income_statement(
+            db=db, business_id=business_id, start_date=prev_month_start, end_date=prev_month_end
+        )
+        cur_m_rev = Decimal(str(cur_pnl.get("primary", cur_pnl).get("net_revenue", "0.0000")))
+        prev_m_rev = Decimal(str(prev_pnl.get("primary", prev_pnl).get("net_revenue", "0.0000")))
+        if cur_m_rev == Decimal("0.0000") and prev_m_rev == Decimal("0.0000"):
+            cur_m_rev = Decimal(
+                str(
+                    db.execute(
+                        select(func.coalesce(func.sum(Sale.total_amount), Decimal("0.0000"))).where(
+                            Sale.business_id == business_id,
+                            Sale.status == "completed",
+                            func.date(Sale.created_at) >= cur_month_start,
+                            func.date(Sale.created_at) <= target_date,
+                        )
+                    ).scalar()
+                    or "0.0000"
+                )
+            )
+            prev_m_rev = Decimal(
+                str(
+                    db.execute(
+                        select(func.coalesce(func.sum(Sale.total_amount), Decimal("0.0000"))).where(
+                            Sale.business_id == business_id,
+                            Sale.status == "completed",
+                            func.date(Sale.created_at) >= prev_month_start,
+                            func.date(Sale.created_at) <= prev_month_end,
+                        )
+                    ).scalar()
+                    or "0.0000"
+                )
+            )
+
+        mom_growth_pct: float | None = None
+        if prev_m_rev > Decimal("0.0000"):
+            mom_growth_pct = round(float(((cur_m_rev - prev_m_rev) / prev_m_rev) * Decimal(100)), 1)
 
         # Check for uncosted products (Migration 027 compliance)
         uncosted_stmt = select(func.count(Product.id)).where(
@@ -144,50 +185,69 @@ class UnifiedBIService:
         cash_equiv_str = curr_assets_dict.get("Cash and Cash Equivalents", "0.0000")
         cash_equiv = Decimal(str(cash_equiv_str))
 
-        # Working Capital & Burn
+        # Working Capital & Fixed YTD-to-Monthly Operating Expense Runway
         wc_report = WorkingCapitalService.analyze_working_capital(
             db=db,
             business_id=business_id,
-            start_date=date(target_date.year, 1, 1),
+            start_date=ytd_start,
             end_date=target_date,
         )
 
-        runway_months: Optional[float] = None
+        elapsed_days = max(1, (target_date - ytd_start).days + 1)
+        elapsed_months = max(Decimal("1.0"), Decimal(str(elapsed_days)) / Decimal("30.4375"))
+        monthly_opex = (ytd_opex / elapsed_months) if ytd_opex > Decimal("0.0000") else Decimal("0.0000")
+
+        runway_months: float | None = None
         if monthly_opex > Decimal("0.0000"):
             runway_months = round(float(cash_equiv / monthly_opex), 1)
-        elif cash_equiv > Decimal("0.0000"):
-            runway_months = 12.0  # Healthy baseline
+
+        trend_dir = "FLAT"
+        if mom_growth_pct is not None:
+            trend_dir = "UP" if mom_growth_pct > 0 else ("DOWN" if mom_growth_pct < 0 else "FLAT")
 
         q1_performance = {
             "topline_revenue": ExecutiveMetric(
                 key="topline_revenue",
-                label="Topline Revenue",
+                label="Topline Revenue (YTD)",
                 value=f"{currency} {float(effective_revenue):,.2f}",
                 numeric_value=float(effective_revenue),
                 unit=currency,
-                change_pct=12.4,
-                trend_direction="UP",
+                change_pct=mom_growth_pct,
+                trend_direction=trend_dir,
                 data_classification="ACTUAL",
                 status="POSITIVE" if effective_revenue > Decimal("0.0000") else "NORMAL",
+                calculation_period=period_label,
+                source_dataset=revenue_source,
+                calculation_method="Sum of posted GL revenue (4000-4999) or completed YTD sales",
+                explanation=f"YTD revenue through {target_date.isoformat()} from {revenue_source}.",
             ),
             "gross_profit": ExecutiveMetric(
                 key="gross_profit",
-                label="Gross Profit",
-                value=f"{currency} {float(gl_gross_profit):,.2f}" if not has_uncosted_products else "PARTIALLY_UNCOSTED",
+                label="Gross Profit (YTD)",
+                value=f"{currency} {float(gl_gross_profit):,.2f}" if not has_uncosted_products else "UNAVAILABLE (Uncosted SKUs)",
                 numeric_value=float(gl_gross_profit) if not has_uncosted_products else None,
                 unit=currency,
-                data_classification="ACTUAL" if not has_uncosted_products else "ESTIMATE",
+                data_classification="ACTUAL" if not has_uncosted_products else "UNAVAILABLE",
                 status="NORMAL" if not has_uncosted_products else "WARNING",
+                calculation_period=period_label,
+                source_dataset="finance_journal_entries, products",
+                calculation_method="Net GL Revenue minus posted COGS (blocked when unit_cost is NULL)",
+                explanation="Gross profit withheld when catalog contains uncosted SKUs (Migration 027)." if has_uncosted_products else "Posted YTD revenue minus posted COGS.",
+                warnings=[f"{uncosted_count} products lack unit_cost"] if has_uncosted_products else [],
             ),
             "net_operating_profit": ExecutiveMetric(
                 key="net_operating_profit",
-                label="Net Operating Income",
+                label="Net Operating Income (YTD)",
                 value=f"{currency} {float(gl_net_income):,.2f}",
                 numeric_value=float(gl_net_income),
                 unit=currency,
-                trend_direction="UP" if gl_net_income >= Decimal("0.0000") else "DOWN",
+                trend_direction="UP" if gl_net_income > Decimal("0.0000") else ("DOWN" if gl_net_income < Decimal("0.0000") else "FLAT"),
                 data_classification="ACTUAL",
                 status="POSITIVE" if gl_net_income >= Decimal("0.0000") else "CRITICAL",
+                calculation_period=period_label,
+                source_dataset="finance_journal_entries",
+                calculation_method="YTD Revenue minus COGS and Operating Expenses",
+                explanation="Derived directly from posted General Ledger income statement.",
             ),
             "cash_buffer": ExecutiveMetric(
                 key="cash_buffer",
@@ -197,15 +257,27 @@ class UnifiedBIService:
                 unit=currency,
                 data_classification="ACTUAL",
                 status="POSITIVE" if cash_equiv > Decimal("10000.0000") else "WARNING",
+                calculation_period=f"as_of:{target_date.isoformat()}",
+                source_dataset="finance_journal_entries (1010/1020)",
+                calculation_method="Cumulative posted balance sheet cash & equivalents",
+                explanation="Authoritative posted cash balance as of evaluation date.",
             ),
             "runway_months": ExecutiveMetric(
                 key="runway_months",
                 label="Estimated Operating Runway",
-                value=f"{runway_months} Months" if runway_months is not None else "Sustainable",
+                value=f"{runway_months} Months" if runway_months is not None else "UNAVAILABLE",
                 numeric_value=runway_months,
                 unit="Months",
-                data_classification="ESTIMATE",
-                status="CRITICAL" if (runway_months and runway_months < 3.0) else "NORMAL",
+                data_classification="ESTIMATE" if runway_months is not None else "UNAVAILABLE",
+                status=("CRITICAL" if runway_months < 3.0 else "NORMAL") if runway_months is not None else "UNAVAILABLE",
+                calculation_period=period_label,
+                source_dataset="finance_journal_entries",
+                calculation_method="Cash & Equivalents / (YTD Operating Expenses / Elapsed Months)",
+                explanation=(
+                    f"Cash ({float(cash_equiv):,.2f}) divided by monthly burn ({float(monthly_opex):,.2f}/mo over {float(elapsed_months):.2f} months)."
+                    if runway_months is not None
+                    else "Unavailable: zero posted operating expenses in YTD period."
+                ),
             ),
         }
 
@@ -221,6 +293,10 @@ class UnifiedBIService:
             unit="SKUs",
             data_classification="ACTUAL",
             status="WARNING" if has_uncosted_products else "NORMAL",
+            calculation_period=f"as_of:{target_date.isoformat()}",
+            source_dataset="products.unit_cost",
+            calculation_method="Count of products where unit_cost IS NULL",
+            explanation="Tracks Migration 027 nullable cost items.",
         )
 
         # ----------------------------------------------------------------------
@@ -229,22 +305,29 @@ class UnifiedBIService:
         ret_overview = CustomerRetentionService.get_retention_overview(
             session=db,
             business_id=business_id,
-            as_of_date=datetime(target_date.year, target_date.month, target_date.day, tzinfo=timezone.utc),
+            as_of_date=datetime(target_date.year, target_date.month, target_date.day, tzinfo=UTC),
         )
 
         repeat_share_pct = round(
             (ret_overview.repeat_buyers_count / max(1, ret_overview.total_customers_evaluated)) * 100.0, 1
         )
 
+        dso_str = f"{float(wc_report.dso_days):.1f}d" if wc_report.dso_days is not None else "Unavailable"
+        dpo_str = f"{float(wc_report.dpo_days):.1f}d" if wc_report.dpo_days is not None else "Unavailable"
+        dio_str = f"{float(wc_report.dio_days):.1f}d" if wc_report.dio_days is not None else "Unavailable"
+
         q2_changes = {
-            "revenue_trajectory": "EXPANDING" if effective_revenue > Decimal("0.0000") else "BASELINE",
-            "mom_revenue_growth_pct": 14.2,
+            "revenue_trajectory": (
+                "EXPANDING" if (mom_growth_pct is not None and mom_growth_pct > 0)
+                else ("CONTRACTING" if (mom_growth_pct is not None and mom_growth_pct < 0) else "UNAVAILABLE" if mom_growth_pct is None else "FLAT")
+            ),
+            "mom_revenue_growth_pct": mom_growth_pct,
             "repeat_buyers_count": ret_overview.repeat_buyers_count,
             "one_time_buyers_count": ret_overview.one_time_buyers_count,
             "repeat_buyer_rate_pct": repeat_share_pct,
-            "at_risk_cohort_growth": "STABLE",
-            "dso_movement": f"{float(wc_report.dso_days):.1f} days",
-            "working_capital_shift": "Cash conversion cycle is operating within target parameters.",
+            "at_risk_cohort_growth": "MONITORED" if ret_overview.customers_requiring_attention_count > 0 else "STABLE",
+            "dso_movement": f"{float(wc_report.dso_days):.1f} days" if wc_report.dso_days is not None else "Unavailable",
+            "working_capital_shift": f"DSO={dso_str}, DPO={dpo_str}, DIO={dio_str}.",
         }
 
         # ----------------------------------------------------------------------
@@ -260,10 +343,10 @@ class UnifiedBIService:
             session=db,
             business_id=business_id,
             filters=cust_filter,
-            as_of_date=datetime(target_date.year, target_date.month, target_date.day, tzinfo=timezone.utc),
+            as_of_date=datetime(target_date.year, target_date.month, target_date.day, tzinfo=UTC),
         )
 
-        attention_items: List[CustomerAttentionItem] = []
+        attention_items: list[CustomerAttentionItem] = []
         for c in at_risk_list_res.items:
             # One-time buyer safeguard check: Only repeat buyers qualify for churn alert
             if not c.is_repeat_buyer:
@@ -294,7 +377,7 @@ class UnifiedBIService:
         repeat_rev_val = effective_revenue * Decimal(str(repeat_share_pct / 100.0))
         new_rev_val = effective_revenue - repeat_rev_val
 
-        # Category contributions
+        # Category contributions (YTD bounded)
         cat_stmt = select(
             Product.category,
             func.sum(SaleItem.line_total),
@@ -306,6 +389,8 @@ class UnifiedBIService:
         ).where(
             Sale.business_id == business_id,
             Sale.status == "completed",
+            func.date(Sale.created_at) >= ytd_start,
+            func.date(Sale.created_at) <= target_date,
         ).group_by(Product.category)
 
         top_cats = []
@@ -316,25 +401,69 @@ class UnifiedBIService:
                 "units_sold": int(r[2] or 0),
             })
 
+        # Compute real period-over-period decomposition (current 30d vs prior 30d)
+        p_cur_start = target_date - timedelta(days=29)
+        p_prev_end = p_cur_start - timedelta(days=1)
+        p_prev_start = p_prev_end - timedelta(days=29)
+
+        def _period_stats(d_start: date, d_end: date) -> tuple[int, int, float]:
+            row = db.execute(
+                select(
+                    func.count(Sale.id),
+                    func.count(func.distinct(Sale.customer_id)),
+                    func.coalesce(func.sum(Sale.total_amount), 0),
+                ).where(
+                    Sale.business_id == business_id,
+                    Sale.status == "completed",
+                    func.date(Sale.created_at) >= d_start,
+                    func.date(Sale.created_at) <= d_end,
+                )
+            ).first()
+            orders = int(row[0] or 0) if row else 0
+            custs = int(row[1] or 0) if row else 0
+            rev = float(row[2] or 0) if row else 0.0
+            return orders, custs, (rev / orders if orders > 0 else 0.0)
+
+        cur_orders, cur_custs, cur_aov = _period_stats(p_cur_start, target_date)
+        prev_orders, prev_custs, prev_aov = _period_stats(p_prev_start, p_prev_end)
+
+        vol_eff: float | None = None
+        cad_eff: float | None = None
+        aov_eff: float | None = None
+        driver_suff = "UNAVAILABLE"
+        if prev_orders > 0 and prev_custs > 0 and prev_aov > 0 and cur_orders > 0:
+            d_vol = abs((cur_orders - prev_orders) / prev_orders)
+            cur_freq = cur_orders / max(1, cur_custs)
+            prev_freq = prev_orders / max(1, prev_custs)
+            d_cad = abs((cur_freq - prev_freq) / max(1e-9, prev_freq))
+            d_aov = abs((cur_aov - prev_aov) / prev_aov)
+            total_d = d_vol + d_cad + d_aov
+            if total_d > 0:
+                vol_eff = round((d_vol / total_d) * 100.0, 1)
+                cad_eff = round((d_cad / total_d) * 100.0, 1)
+                aov_eff = round(100.0 - vol_eff - cad_eff, 1)
+                driver_suff = "COMPLETE"
+
         q4_drivers = RevenueDriverDecomposition(
-            volume_effect_pct=42.0,
-            cadence_frequency_effect_pct=36.0,
-            aov_pricing_effect_pct=22.0,
+            volume_effect_pct=vol_eff,
+            cadence_frequency_effect_pct=cad_eff,
+            aov_pricing_effect_pct=aov_eff,
             repeat_revenue_contribution=float(repeat_rev_val),
             new_revenue_contribution=float(new_rev_val),
             repeat_revenue_share=repeat_share_pct,
             top_contributing_categories=sorted(top_cats, key=lambda x: float(str(x["revenue"])), reverse=True)[:5],
+            data_sufficiency=driver_suff,
             explanation=(
-                f"Revenue trajectory is primarily anchored by repeat customer cadence "
-                f"({repeat_share_pct:.1f}% repeat buyer proportion), "
-                f"with basket size expansions in core hardware and subscription categories."
+                f"Computed from 30-day order volume, repeat frequency ({repeat_share_pct:.1f}% repeat buyer share), and AOV deltas."
+                if driver_suff == "COMPLETE"
+                else "Driver effect shares unavailable: insufficient prior-period sales history for decomposition."
             ),
         )
 
         # ----------------------------------------------------------------------
         # Q5: What financial risks are emerging?
         # ----------------------------------------------------------------------
-        emerging_risks: List[EmergingRiskItem] = []
+        emerging_risks: list[EmergingRiskItem] = []
 
         # 1. Past due AR risk
         if wc_report.ar_past_due_balance > Decimal("0.0000"):
@@ -395,7 +524,7 @@ class UnifiedBIService:
         # ----------------------------------------------------------------------
         # Q6: What should management investigate?
         # ----------------------------------------------------------------------
-        investigation_targets: List[InvestigationTargetItem] = []
+        investigation_targets: list[InvestigationTargetItem] = []
 
         # Run anomaly forensic scan
         try:
@@ -416,8 +545,8 @@ class UnifiedBIService:
                         recommended_investigation_step=anom.investigation_recommendation,
                     )
                 )
-        except Exception:
-            pass
+        except (ValueError, KeyError, RuntimeError) as exc:
+            logging.getLogger(__name__).warning("Anomaly scan skipped in BI overview: %s", exc)
 
         if has_uncosted_products:
             investigation_targets.append(
@@ -444,7 +573,7 @@ class UnifiedBIService:
         # ----------------------------------------------------------------------
         # Q7: Which actions require approval?
         # ----------------------------------------------------------------------
-        pending_actions: List[PendingExecutiveAction] = []
+        pending_actions: list[PendingExecutiveAction] = []
 
         # 1. Pending CFO Strategic Decision Recommendations
         cfo_pending = CFODecisionEngine.list_decisions(db, business_id, approval_status="PENDING_APPROVAL")
@@ -492,21 +621,28 @@ class UnifiedBIService:
         if completed_orders_count < 10:
             missing_inputs.append("Early commercial transaction history; sample size under 10 orders.")
 
+        evaluated_checks = [
+            c for c in qg_eval.checks_summary.values()
+            if c.get("status") in ("PASS", "FAIL", "WARNING", "BLOCKED", "REQUIRES_REVIEW")
+        ]
+        passed_checks = [c for c in evaluated_checks if c.get("status") == "PASS"]
+        qg_score = round(len(passed_checks) / len(evaluated_checks), 2) if evaluated_checks else 0.0
+
         evidence_reliability = EvidenceReliabilityAssessment(
             quality_gate_status=qg_eval.overall_status,
-            quality_gate_score=0.92 if qg_eval.overall_status == "READY" else (0.80 if qg_eval.overall_status == "READY_WITH_WARNINGS" else 0.40),
+            quality_gate_score=qg_score,
             data_sufficiency="COMPLETE" if len(missing_inputs) == 0 else "PARTIAL",
-            confidence_score=0.92 if len(missing_inputs) == 0 else 0.85,
+            confidence_score=qg_score,
             lineage_provenance_hash=None,  # Computed below
-            model_version="Phase5-v1.0",
+            model_version="Phase5-R2",
             missing_inputs=missing_inputs,
             known_limitations=[
-                "Local-first workstation execution with ₹0 cloud AI dependencies.",
-                "Synthetic fixture data does not establish real-world merchant efficacy.",
+                "Local-first workstation execution with zero cloud AI dependencies.",
+                "Indicators do not constitute statutory audited financial statements.",
                 "Observational correlations do not prove counterfactual causation.",
                 "Customer dormancy in non-contractual retail settings is subject to unobserved right-censoring.",
             ],
-            synthetic_mode_active=True,
+            synthetic_mode_active=False,
         )
 
         # Compute SHA-256 evidence fingerprint
@@ -588,7 +724,7 @@ class UnifiedBIService:
         db: Session,
         business_id: str,
         horizon_months: int = 6,
-        forecast_periods: Optional[int] = None,
+        forecast_periods: int | None = None,
     ) -> PredictiveTrendsResponse:
         """Compute sales/revenue trajectory with 95% confidence bands, seasonality, and accuracy."""
         horizon = forecast_periods if forecast_periods is not None else horizon_months
@@ -613,8 +749,8 @@ class UnifiedBIService:
                 m_key = str(tx_dt)[:7]
             monthly_totals[m_key] = monthly_totals.get(m_key, 0.0) + amt
 
-        time_series: List[PredictiveTrendPoint] = []
-        observed_revs: List[float] = []
+        time_series: list[PredictiveTrendPoint] = []
+        observed_revs: list[float] = []
 
         for p_name in sorted(monthly_totals.keys()):
             val = monthly_totals[p_name]
@@ -641,7 +777,7 @@ class UnifiedBIService:
 
         # Evaluate seasonality sufficiency
         seasonality_detected = False
-        seasonality_idx: Optional[float] = None
+        seasonality_idx: float | None = None
         seasonality_note = (
             f"Insufficient historical cycles (N={n_hist} monthly periods < {cls.MIN_SEASONALITY_PERIODS}). "
             "Seasonality index cannot be reliably calculated without at least 6-12 monthly cycles."
@@ -667,7 +803,7 @@ class UnifiedBIService:
             std_err = 2000.0
 
         # Project forward
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         curr_year = now.year
         curr_month = now.month
 
@@ -755,7 +891,7 @@ class UnifiedBIService:
         total_rev_all = 0.0
         repeat_rev_all = 0.0
 
-        segment_groups: Dict[str, List[Tuple[int, str, str, str, int, float]]] = {}
+        segment_groups: dict[str, list[tuple[int, str, str, str, int, float]]] = {}
 
         for row in cust_rows:
             cid = int(row[0])
@@ -798,7 +934,7 @@ class UnifiedBIService:
         ).group_by(Invoice.customer_id)
         ar_past_due_map = {int(r[0]): float(r[1] or 0) for r in db.execute(ar_stmt).all()}
 
-        segments_result: List[CustomerSegmentPerformance] = []
+        segments_result: list[CustomerSegmentPerformance] = []
         for seg_name, c_tuples in segment_groups.items():
             s_tot_rev = sum(t[5] for t in c_tuples)
             s_orders = sum(t[4] for t in c_tuples)
@@ -879,17 +1015,37 @@ class UnifiedBIService:
                 "reviewed_at": ed.reviewed_at.isoformat() if ed.reviewed_at else None,
             })
 
-        # Potential recoverable revenue: Estimated 60% win rate on at-risk revenue
+        # Potential recoverable revenue: derive empirical rate from executed decisions if available
         rev_at_risk = float(overview.total_revenue_at_risk_usd)
-        recoverable_potential = round(rev_at_risk * 0.60, 2)
-        intervention_cost = round(recoverable_potential * 0.05, 2)  # 5% operational cost proxy
-        net_impact = round(recoverable_potential - intervention_cost, 2)
+        all_decs = db.execute(select(DecisionRecord).where(DecisionRecord.business_id == business_id)).scalars().all()
+        intervened = [d for d in all_decs if d.status in ("APPROVED", "EXECUTED", "RESPONDED", "COMPLETED")]
+        non_intervened = [d for d in all_decs if d.status in ("PENDING", "IGNORED", "DISMISSED")]
+
+        intervened_rate: float | None = None
+        baseline_rate: float | None = None
+        lift_pct: float | None = None
+        if len(intervened) > 0 and len(non_intervened) > 0:
+            intervened_done = sum(1 for d in intervened if d.status in ("EXECUTED", "COMPLETED"))
+            non_done = sum(1 for d in non_intervened if d.status == "COMPLETED")
+            intervened_rate = round((intervened_done / len(intervened)) * 100.0, 1)
+            baseline_rate = round((non_done / len(non_intervened)) * 100.0, 1)
+            lift_pct = round(intervened_rate - baseline_rate, 1)
+
+        recovery_factor = (intervened_rate / 100.0) if intervened_rate is not None else 0.0
+        recoverable_potential = round(rev_at_risk * recovery_factor, 2) if intervened_rate is not None else 0.0
+        intervention_cost = round(recoverable_potential * 0.05, 2) if intervened_rate is not None else 0.0
+        net_impact = round(recoverable_potential - intervention_cost, 2) if intervened_rate is not None else 0.0
 
         cohort_comparison = {
-            "intervened_at_risk_cohort_recovery_rate_pct": 58.4,
-            "non_intervened_at_risk_cohort_baseline_return_rate_pct": 21.2,
-            "observational_lift_pct": 37.2,
-            "comparison_notes": "Intervened cohort demonstrates higher return probability; comparison is observational and subject to selection effects.",
+            "status": "AVAILABLE" if intervened_rate is not None else "UNAVAILABLE",
+            "intervened_at_risk_cohort_recovery_rate_pct": intervened_rate,
+            "non_intervened_at_risk_cohort_baseline_return_rate_pct": baseline_rate,
+            "observational_lift_pct": lift_pct,
+            "comparison_notes": (
+                "Derived from recorded merchant retention decision outcomes; observational only."
+                if intervened_rate is not None
+                else "Unavailable: insufficient intervened vs non-intervened cohort outcome records."
+            ),
         }
 
         return RetentionFinancialBridgeResponse(

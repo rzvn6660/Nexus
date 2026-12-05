@@ -49,6 +49,12 @@ def _verify_business_access(
             detail=f"Business '{business_id}' not found.",
         )
 
+    if biz.deleted_at is not None or (biz.status or "").lower() == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Business '{business_id}' is archived or soft-deleted.",
+        )
+
     membership = db.execute(
         select(OrganizationMembership).where(
             OrganizationMembership.user_id == user.id,
@@ -170,6 +176,22 @@ def register_connector_credentials(
     db: Session = Depends(get_db_session),
 ) -> ConnectorCredentialSummary:
     _verify_business_access(req.business_id, current_user, db, require_admin=True)
+
+    from app.core.config import settings
+    provider_low = (req.provider or "").strip().lower()
+    if (
+        settings.LIVE_PILOT_MODE
+        and not settings.LIVE_PILOT_ALLOW_PRODUCTION_CONNECTORS
+        and not provider_low.startswith("synthetic")
+        and not provider_low.startswith("pulse_")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Production connector activation ('{req.provider}') is prohibited during the "
+                "controlled CSV-first live pilot (LIVE_PILOT_ALLOW_PRODUCTION_CONNECTORS=False)."
+            ),
+        )
 
     cred = SourceSyncService.register_tenant_credentials(
         session=db,

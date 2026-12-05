@@ -50,6 +50,9 @@ class InventoryStockAnalyzer:
         """
         Evaluate current inventory snapshot across all active products.
         """
+        if not business_id:
+            raise ValueError("InventoryStockAnalyzer requires non-empty business_id for database query execution")
+
         stmt = (
             select(
                 Product.id.label("product_id"),

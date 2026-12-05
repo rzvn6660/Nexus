@@ -60,6 +60,10 @@ class FinancialBudget(Base, TimestampMixin):
     approved_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     lines: Mapped[List["FinancialBudgetLine"]] = relationship(
         "FinancialBudgetLine",
@@ -468,6 +472,10 @@ class CFODecisionRecommendation(Base, TimestampMixin):
     approved_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     approved_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
     )
     financial_objective: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     source_metrics: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

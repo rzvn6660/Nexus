@@ -59,12 +59,13 @@ class MerchantAuthorizationService:
         actor: UserIdentity,
         business_id: str,
         action: str = "manage merchant authorizations",
+        allow_archived: bool = False,
     ) -> OrganizationMembership:
         """
         Verify that actor belongs to the organization owning business_id AND
         holds an authorized compliance or managerial role.
         """
-        biz = verify_user_business_access(db, actor, business_id, action=action)
+        biz = verify_user_business_access(db, actor, business_id, action=action, allow_archived=allow_archived)
 
         membership = db.execute(
             select(OrganizationMembership).where(
@@ -445,7 +446,13 @@ class MerchantAuthorizationService:
         Works even if the business is soft-deleted or archived.
         Strictly enforces tenant isolation: actor must belong to the business's organization.
         """
-        cls.verify_actor_compliance_role(db, actor, business_id, action="retrieve historical authorization evidence")
+        cls.verify_actor_compliance_role(
+            db,
+            actor,
+            business_id,
+            action="retrieve historical authorization evidence",
+            allow_archived=True,
+        )
         records = db.execute(
             select(MerchantAuthorizationRecord)
             .where(MerchantAuthorizationRecord.business_id == business_id)

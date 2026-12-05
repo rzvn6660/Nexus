@@ -29,6 +29,37 @@ from app.services.auth_service import AuthService
 bearer_security = HTTPBearer(auto_error=False)
 logger = get_logger(__name__)
 
+VALID_MEMBERSHIP_ROLES: tuple[str, ...] = (
+    "owner",
+    "admin",
+    "member",
+    "viewer",
+    "compliance_officer",
+)
+
+FINANCE_READ_ROLES: tuple[str, ...] = VALID_MEMBERSHIP_ROLES
+FINANCE_OPERATION_ROLES: tuple[str, ...] = ("owner", "admin")
+FINANCE_APPROVAL_ROLES: tuple[str, ...] = ("owner", "admin")
+FINANCE_OWNER_ROLES: tuple[str, ...] = ("owner",)
+
+
+def get_user_active_organization_ids(db: Session, user_id: str) -> list[str]:
+    """
+    Return IDs of active organizations where the user holds an active authorized role (owner, admin, member).
+    Rejects inactive, revoked, disabled, unknown, or empty membership roles.
+    """
+    return list(
+        db.execute(
+            select(OrganizationMembership.organization_id)
+            .join(Organization, OrganizationMembership.organization_id == Organization.id)
+            .where(
+                OrganizationMembership.user_id == user_id,
+                Organization.status == "active",
+                OrganizationMembership.role.in_(VALID_MEMBERSHIP_ROLES),
+            )
+        ).scalars().all()
+    )
+
 
 @dataclass
 class TenantContext:
@@ -158,14 +189,19 @@ def get_auth_context(
     - Never accepts organization_id or business_id blindly from client
     """
     # Check requested business_id from header or query param
-    target_business_id = x_business_id or request.query_params.get("business_id")
+    target_business_id = (
+        x_business_id if isinstance(x_business_id, str) and x_business_id else None
+    ) or request.query_params.get("business_id")
 
-    # Fetch user memberships
+    # Fetch user memberships in active organizations with active authorized roles
     stmt = (
         select(OrganizationMembership, Organization)
         .join(Organization, OrganizationMembership.organization_id == Organization.id)
-        .where(OrganizationMembership.user_id == current_user.id)
-        .where(Organization.status == "active")
+        .where(
+            OrganizationMembership.user_id == current_user.id,
+            Organization.status == "active",
+            OrganizationMembership.role.in_(VALID_MEMBERSHIP_ROLES),
+        )
     )
     results = db.execute(stmt).all()
 
@@ -197,6 +233,13 @@ def get_auth_context(
                 detail="Access denied: You do not have permission to access this business workspace.",
             )
 
+        # Phase 1K.5: Prevent archived or soft-deleted businesses from participating in active workflows
+        if biz.deleted_at is not None or (biz.status or "").lower() == "archived":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access denied: Business workspace '{target_business_id}' is archived or deleted.",
+            )
+
         membership, org = memberships_by_org[biz.organization_id]
         return TenantContext(
             user=current_user,
@@ -205,19 +248,23 @@ def get_auth_context(
             role=membership.role,
         )
 
-    # If no specific business requested, pick user's primary/first available business
+    # If no specific business requested, pick user's primary/first available active business
     biz_stmt = (
         select(Business)
         .where(Business.organization_id.in_(user_org_ids))
         .where(Business.status == "active")
+        .where(Business.deleted_at.is_(None))
         .order_by(Business.created_at.asc())
     )
     primary_biz = db.execute(biz_stmt).scalars().first()
 
     if not primary_biz:
-        # Fallback to any business under user's orgs (e.g. during onboarding)
+        # Fallback to any non-archived, non-deleted business under user's orgs (e.g. during onboarding)
         primary_biz = db.execute(
-            select(Business).where(Business.organization_id.in_(user_org_ids))
+            select(Business)
+            .where(Business.organization_id.in_(user_org_ids))
+            .where(Business.deleted_at.is_(None))
+            .where(Business.status != "archived")
         ).scalars().first()
 
     if not primary_biz:
@@ -281,6 +328,7 @@ def verify_user_business_access(
     user: UserIdentity | None,
     business_id: str,
     action: str = "access",
+    allow_archived: bool = False,
 ) -> Business:
     """
     Strictly verify that the user is authenticated and belongs to the organization
@@ -293,6 +341,12 @@ def verify_user_business_access(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is deactivated.",
+        )
+
     biz = db.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
     if not biz:
         raise HTTPException(
@@ -300,11 +354,7 @@ def verify_user_business_access(
             detail=f"Business workspace '{business_id}' does not exist.",
         )
 
-    user_org_ids = db.execute(
-        select(OrganizationMembership.organization_id).where(
-            OrganizationMembership.user_id == user.id
-        )
-    ).scalars().all()
+    user_org_ids = get_user_active_organization_ids(db, user.id)
 
     if biz.organization_id not in user_org_ids:
         logger.warning(
@@ -316,7 +366,173 @@ def verify_user_business_access(
             detail="Access denied: You do not have permission to access this business workspace.",
         )
 
+    if not allow_archived and (biz.deleted_at is not None or (biz.status or "").lower() == "archived"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: Business workspace '{business_id}' is archived or deleted.",
+        )
+
     return biz
+
+
+def verify_path_business_access(
+    business_id: str,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> Business:
+    """
+    FastAPI path dependency: validates caller authentication and tenant IDOR access
+    for endpoints accepting {business_id} in their route path.
+    """
+    return verify_user_business_access(db, current_user, business_id, action="access finance records for")
+
+
+@dataclass(frozen=True)
+class FinanceAuthContext:
+    """Verified caller identity, normalized membership role, and target business workspace."""
+
+    user: UserIdentity
+    organization_id: str
+    business: Business
+    role: str
+
+    @property
+    def actor_id(self) -> str:
+        return self.user.id
+
+    @property
+    def business_id(self) -> str:
+        return self.business.id
+
+    @property
+    def is_read_only(self) -> bool:
+        return self.role not in FINANCE_OPERATION_ROLES
+
+
+def verify_user_business_role(
+    db: Session,
+    user: UserIdentity | None,
+    business_id: str,
+    allowed_roles: tuple[str, ...],
+    action: str = "access financial records for",
+    allow_archived: bool = False,
+) -> FinanceAuthContext:
+    """
+    Enforce authentication, tenant/business boundary, and membership RBAC for Finance endpoints.
+
+    Fails closed when:
+    - caller principal or actor_id is missing (HTTP 401),
+    - tenant/business boundary check fails (HTTP 403/404),
+    - caller lacks an active OrganizationMembership matching `allowed_roles` (HTTP 403).
+    """
+    biz = verify_user_business_access(
+        db, user, business_id, action=action, allow_archived=allow_archived
+    )
+    if not user or not (user.id or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated user identity is required for financial operations.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    membership = (
+        db.execute(
+            select(OrganizationMembership)
+            .join(Organization, OrganizationMembership.organization_id == Organization.id)
+            .where(
+                OrganizationMembership.user_id == user.id,
+                OrganizationMembership.organization_id == biz.organization_id,
+                Organization.status == "active",
+            )
+        )
+        .scalars()
+        .first()
+    )
+
+    normalized_role = (membership.role or "").strip().lower() if membership else ""
+    if normalized_role not in VALID_MEMBERSHIP_ROLES or normalized_role not in allowed_roles:
+        logger.warning(
+            "SECURITY: RBAC denial — user_id=%s role='%s' attempted to %s business_id=%s (required=%s)",
+            user.id,
+            normalized_role or "none",
+            action,
+            business_id,
+            ",".join(allowed_roles),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Insufficient permissions: role '{normalized_role or 'none'}' cannot {action}. "
+                f"Required role: {', '.join(allowed_roles)}."
+            ),
+        )
+
+    return FinanceAuthContext(
+        user=user,
+        organization_id=biz.organization_id,
+        business=biz,
+        role=normalized_role,
+    )
+
+
+def require_finance_read(
+    business_id: str,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> FinanceAuthContext:
+    """FastAPI dependency permitting read-only Finance & BI access to active org members."""
+    return verify_user_business_role(
+        db=db,
+        user=current_user,
+        business_id=business_id,
+        allowed_roles=FINANCE_READ_ROLES,
+        action="read financial records for",
+    )
+
+
+def require_finance_operator(
+    business_id: str,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> FinanceAuthContext:
+    """FastAPI dependency restricting operational financial writes/postings to owner or admin."""
+    return verify_user_business_role(
+        db=db,
+        user=current_user,
+        business_id=business_id,
+        allowed_roles=FINANCE_OPERATION_ROLES,
+        action="modify or post financial records for",
+    )
+
+
+def require_finance_approver(
+    business_id: str,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> FinanceAuthContext:
+    """FastAPI dependency restricting financial approvals, settlements, and period locks to owner or admin."""
+    return verify_user_business_role(
+        db=db,
+        user=current_user,
+        business_id=business_id,
+        allowed_roles=FINANCE_APPROVAL_ROLES,
+        action="approve or finalize financial actions for",
+    )
+
+
+def require_finance_owner(
+    business_id: str,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> FinanceAuthContext:
+    """FastAPI dependency restricting high-risk executive governance (period reopen, CFO sign-off) to owner."""
+    return verify_user_business_role(
+        db=db,
+        user=current_user,
+        business_id=business_id,
+        allowed_roles=FINANCE_OWNER_ROLES,
+        action="execute owner-level financial governance for",
+    )
 
 
 def verify_user_document_access(

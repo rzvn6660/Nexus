@@ -1,8 +1,9 @@
 """Expense ORM model tracking operational overhead and business expenditures."""
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
-from sqlalchemy import String, Date, Boolean, Numeric, CheckConstraint, Index
+from typing import Optional
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin
 
@@ -31,6 +32,37 @@ class Expense(Base, TimestampMixin):
     )
     recurring: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False, doc="True if predictable recurring operational overhead"
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default="DRAFT", server_default="POSTED", nullable=False, index=True
+    )
+    tax_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), default=Decimal("0.0000"), server_default="0.0000", nullable=False
+    )
+    tax_jurisdiction: Mapped[str] = mapped_column(
+        String(32), default="AE", server_default="AE", nullable=False
+    )
+    tax_policy_reference: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_tax_recoverable: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    payment_method: Mapped[str] = mapped_column(
+        String(32), default="BANK_TRANSFER", server_default="BANK_TRANSFER", nullable=False
+    )
+    document_reference: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    journal_entry_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     __table_args__ = (

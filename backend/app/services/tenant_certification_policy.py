@@ -15,6 +15,7 @@ with a unified, server-side policy engine that enforces:
 
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from enum import Enum
 from typing import ClassVar
@@ -372,36 +373,210 @@ class TenantCertificationPolicy:
                     return True
         return False
 
+    # Valid authorization reference regex and prohibited placeholder tokens
+    AUTHORIZATION_REF_REGEX: ClassVar[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_\-\./:]{8,128}$")
+    FORBIDDEN_AUTH_REF_TOKENS: ClassVar[set[str]] = {
+        "sandbox",
+        "synthetic",
+        "pilot",
+        "demo",
+        "mock",
+        "test",
+        "fixture",
+        "rehearsal",
+        "dummy",
+        "placeholder",
+        "fake",
+        "temp",
+        "sample",
+        "example",
+        "null",
+        "none",
+        "undefined",
+        "change-me",
+    }
+    FORBIDDEN_DPA_REF_TOKENS: ClassVar[set[str]] = {
+        "placeholder",
+        "dummy",
+        "test",
+        "demo",
+        "sample",
+        "pending",
+        "none",
+        "null",
+        "undefined",
+        "change-me",
+        "fake",
+        "tbd",
+        "n/a",
+        "na",
+    }
+
+    @classmethod
+    def is_valid_written_authorization_ref(cls, ref: str | None) -> bool:
+        """Validate whether a written authorization reference meets security criteria.
+
+        Criteria:
+        1. Non-empty string between 8 and 128 characters.
+        2. Matches valid identifier format: alphanumeric, hyphens, underscores, dots, colons, slashes.
+        3. Contains no prohibited synthetic, sandbox, or placeholder substrings.
+        """
+        if not ref or not str(ref).strip():
+            return False
+        clean = str(ref).strip()
+        if not cls.AUTHORIZATION_REF_REGEX.match(clean):
+            return False
+        clean_low = clean.lower()
+        if any(token in clean_low for token in cls.FORBIDDEN_AUTH_REF_TOKENS):
+            return False
+        return True
+
+    @classmethod
+    def check_merchant_import_authorization(
+        cls,
+        business_id: str,
+        session: Session | None = None,
+        authorization_ref: str | None = None,
+        target_entity: str | None = None,
+    ) -> tuple[bool, str]:
+        """
+        Comprehensive server-side check verifying written merchant authorization against
+        a persisted, auditable MerchantAuthorizationRecord in the database.
+
+        Rejects missing, expired, revoked, mismatched, placeholder, or unverified authorization.
+        """
+        if not cls.is_real_operational_merchant(business_id, session=session):
+            return True, "Authorized: Non-operational or registered sandbox merchant."
+
+        if session is None:
+            return False, "Authorization denied: Database session required to verify persisted authorization record."
+
+        from app.models.authorization import MerchantAuthorizationRecord
+
+        # 1. Require explicit written_authorization_ref on real operational merchants
+        if not authorization_ref or not str(authorization_ref).strip():
+            return (
+                False,
+                f"Import authorization denied: Real operational merchant tenant '{business_id}' requires verified written "
+                "merchant authorization before ingesting or processing actual business data. None provided.",
+            )
+
+        clean_ref = str(authorization_ref).strip()
+        if not cls.is_valid_written_authorization_ref(clean_ref):
+            return (
+                False,
+                f"Import authorization denied: Written authorization reference '{clean_ref}' "
+                "fails format or contains prohibited placeholder tokens. Real operational merchants require verified written merchant authorization.",
+            )
+
+        record = session.execute(
+            select(MerchantAuthorizationRecord).where(
+                MerchantAuthorizationRecord.business_id == business_id,
+                MerchantAuthorizationRecord.authorization_ref == clean_ref,
+            )
+        ).scalar_one_or_none()
+        if not record:
+            return (
+                False,
+                f"Import authorization denied: Real operational merchant '{business_id}' requires verified written "
+                f"merchant authorization. No persisted authorization record found for reference '{clean_ref}' under merchant tenant '{business_id}'.",
+            )
+
+        # 2. Strict validation of persisted record attributes
+        if record.business_id != business_id:
+            return (
+                False,
+                f"Authorization denied: Record business_id mismatch ({record.business_id} != {business_id}).",
+            )
+
+        if record.status != "ACTIVE":
+            return (
+                False,
+                f"Authorization denied: Record status is '{record.status}' (ACTIVE status required).",
+            )
+
+        if record.revoked_at is not None:
+            rev_time = record.revoked_at.isoformat() if hasattr(record.revoked_at, "isoformat") else str(record.revoked_at)
+            return (
+                False,
+                f"Authorization denied: Authorization was revoked at {rev_time} "
+                f"(reason: {record.revoked_reason or 'unspecified'}).",
+            )
+
+        now_utc = datetime.now(UTC)
+        if record.expires_at is not None:
+            exp_utc = record.expires_at if record.expires_at.tzinfo is not None else record.expires_at.replace(tzinfo=UTC)
+            if exp_utc <= now_utc:
+                return (
+                    False,
+                    f"Authorization denied: Authorization expired at {exp_utc.isoformat()}.",
+                )
+
+        if not record.verified_by or not str(record.verified_by).strip():
+            return (
+                False,
+                "Authorization denied: Record has not been independently verified by a compliance officer.",
+            )
+
+        clean_verifier = str(record.verified_by).strip().lower()
+        if any(tok in clean_verifier for tok in cls.FORBIDDEN_AUTH_REF_TOKENS):
+            return (
+                False,
+                f"Authorization denied: Verifier identity contains prohibited token: '{record.verified_by}'.",
+            )
+
+        if not record.verified_at:
+            return (
+                False,
+                "Authorization denied: Record is missing independent verification timestamp.",
+            )
+
+        if not record.agreement_dpa_ref or not str(record.agreement_dpa_ref).strip():
+            return (
+                False,
+                "Authorization denied: Record is missing required Data Processing Agreement / master agreement reference.",
+            )
+
+        clean_dpa = str(record.agreement_dpa_ref).strip().lower()
+        if any(tok in clean_dpa for tok in cls.FORBIDDEN_DPA_REF_TOKENS):
+            return (
+                False,
+                f"Authorization denied: Agreement/DPA reference '{record.agreement_dpa_ref}' contains prohibited placeholder token.",
+            )
+
+        if target_entity:
+            norm_target = str(target_entity).strip().lower()
+            scopes = [str(s).strip().lower() for s in (record.scope or [])]
+            if "*" not in scopes and norm_target not in scopes:
+                return (
+                    False,
+                    f"Authorization denied: Target entity '{target_entity}' is outside permitted authorization scope {record.scope}.",
+                )
+
+        return (
+            True,
+            f"Authorized: Valid active authorization verified for merchant '{business_id}' (ref: {record.authorization_ref}).",
+        )
+
     @classmethod
     def verify_merchant_import_authorization(
         cls,
         business_id: str,
         session: Session | None = None,
         authorization_ref: str | None = None,
+        target_entity: str | None = None,
     ) -> bool:
         """
         Verify whether an import has verified written merchant authorization.
-        For real operational merchants: requires non-sandbox written authorization ref or metadata.
-        Sandbox tokens cannot authorize real operational merchants.
+        Returns True if authorized, False otherwise.
         """
-        if not cls.is_real_operational_merchant(business_id, session=session):
-            return True
-        if authorization_ref and str(authorization_ref).strip():
-            # A sandbox-scoped or synthetic authorization ref cannot authorize a real merchant
-            ref_low = str(authorization_ref).lower()
-            return not any(t in ref_low for t in ["sandbox", "synthetic", "pilot", "demo", "mock", "test"])
-        if session is not None:
-            biz = session.execute(
-                select(Business).where(Business.id == business_id)
-            ).scalar_one_or_none()
-            biz_meta = getattr(biz, "metadata_json", None) or {}
-            if isinstance(biz_meta, dict):
-                if biz_meta.get("written_authorization_verified") in (True, "true", "True", 1):
-                    return True
-                ref = biz_meta.get("written_authorization_ref")
-                if ref and "sandbox" not in str(ref).lower():
-                    return True
-        return False
+        is_auth, _ = cls.check_merchant_import_authorization(
+            business_id=business_id,
+            session=session,
+            authorization_ref=authorization_ref,
+            target_entity=target_entity,
+        )
+        return is_auth
 
     @classmethod
     def assert_merchant_import_authorized(
@@ -409,13 +584,17 @@ class TenantCertificationPolicy:
         business_id: str,
         session: Session | None = None,
         authorization_ref: str | None = None,
+        target_entity: str | None = None,
     ) -> None:
         """Assert that written merchant authorization exists before ingesting actual business data."""
-        if not cls.verify_merchant_import_authorization(business_id, session=session, authorization_ref=authorization_ref):
-            raise PermissionError(
-                f"Import authorization denied: Real merchant tenant '{business_id}' requires verified written "
-                "merchant authorization before ingesting or processing actual business data. Sandbox tokens are rejected."
-            )
+        is_auth, reason = cls.check_merchant_import_authorization(
+            business_id=business_id,
+            session=session,
+            authorization_ref=authorization_ref,
+            target_entity=target_entity,
+        )
+        if not is_auth:
+            raise PermissionError(reason)
 
     @classmethod
     def assert_cannot_certify_period_close_on_synthetic_data(

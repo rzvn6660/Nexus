@@ -54,6 +54,9 @@ class ProductVelocityCalculator:
           - Medium: >= medium_threshold and < high_threshold
           - High: >= high_threshold
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         days = 30.0
         if context.date_from and context.date_to:
             diff = (context.date_to - context.date_from).total_seconds() / 86400.0

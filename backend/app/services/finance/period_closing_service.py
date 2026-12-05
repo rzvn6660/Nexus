@@ -13,17 +13,31 @@ from sqlalchemy import select, and_, func
 from sqlalchemy.orm import Session
 
 from app.models.finance.audit import FinancialAuditEvent
+from app.models.finance.bank_reconciliation import (
+    BankReconciliationStatus,
+    BankStatementTransaction,
+)
 from app.models.finance.journal import (
     JournalEntry,
     JournalEntryStatus,
     JournalLine,
 )
+from app.models.finance.opening_balances import (
+    OpeningBalanceBatch,
+    OpeningBalanceStatus,
+)
 from app.models.finance.period import AccountingPeriod
 from app.models.finance.receivables import Invoice, InvoiceStatus
 from app.models.finance.payables import VendorBill, BillStatus
+from app.models.finance.tax_and_fx import FxRevaluationRun
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
 from app.services.finance.fixed_asset_service import FixedAssetService
 from app.services.finance.inventory_accounting_service import InventoryAccountingService
+from app.services.finance.ledger_service import LedgerService
+from app.services.finance.maker_checker_service import (
+    MakerCheckerService,
+    record_financial_audit_event,
+)
 from app.services.finance.payables_service import PayablesService
 from app.services.finance.receivables_service import ReceivablesService
 from app.services.finance.trial_balance_service import TrialBalanceService
@@ -178,6 +192,79 @@ class PeriodClosingService:
             "details": f"Costed Variance: {inv_rec['reconciliation_variance']}, Uncosted SKUs: {inv_rec['uncosted_sku_count']}, Suspense Holds in 1399: AED {suspense_gl}",
         })
 
+        # Check 7: Opening Balances & FX Revaluation Pending Drafts
+        pending_ob = int(
+            db.execute(
+                select(func.count(OpeningBalanceBatch.id)).where(
+                    and_(
+                        OpeningBalanceBatch.business_id == business_id,
+                        OpeningBalanceBatch.period_id == period_id,
+                        OpeningBalanceBatch.status.in_([
+                            OpeningBalanceStatus.DRAFT.value,
+                            OpeningBalanceStatus.SUBMITTED.value,
+                        ]),
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        pending_fx = int(
+            db.execute(
+                select(func.count(FxRevaluationRun.id)).where(
+                    and_(
+                        FxRevaluationRun.business_id == business_id,
+                        FxRevaluationRun.period_id == period_id,
+                        FxRevaluationRun.status == "DRAFT",
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        ob_fx_ok = (pending_ob == 0 and pending_fx == 0)
+        checks.append({
+            "check_name": "Opening Balances & FX Revaluation Finalization",
+            "passed": ob_fx_ok,
+            "details": f"Pending Opening Balance Batches: {pending_ob}, Pending FX Revaluation Drafts: {pending_fx}",
+        })
+        if not ob_fx_ok:
+            is_ready = False
+
+        # Check 8: Bank Statement Reconciliation Status in Period
+        pending_bank_adj = int(
+            db.execute(
+                select(func.count(BankStatementTransaction.id)).where(
+                    and_(
+                        BankStatementTransaction.business_id == business_id,
+                        BankStatementTransaction.transaction_date >= period.start_date,
+                        BankStatementTransaction.transaction_date <= period.end_date,
+                        BankStatementTransaction.reconciliation_status == BankReconciliationStatus.ADJUSTMENT_DRAFTED.value,
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        unmatched_bank = int(
+            db.execute(
+                select(func.count(BankStatementTransaction.id)).where(
+                    and_(
+                        BankStatementTransaction.business_id == business_id,
+                        BankStatementTransaction.transaction_date >= period.start_date,
+                        BankStatementTransaction.transaction_date <= period.end_date,
+                        BankStatementTransaction.reconciliation_status == BankReconciliationStatus.UNMATCHED.value,
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        bank_ok = (pending_bank_adj == 0)
+        checks.append({
+            "check_name": "Bank Statement Reconciliation & Pending Adjustments",
+            "passed": bank_ok,
+            "details": f"Pending Adjustment Drafts: {pending_bank_adj}, Unmatched Bank Statement Lines: {unmatched_bank}",
+        })
+        if not bank_ok:
+            is_ready = False
+
         return {
             "business_id": business_id,
             "period_id": period_id,
@@ -193,13 +280,20 @@ class PeriodClosingService:
         db: Session,
         business_id: str,
         period_id: str,
-        closed_by: str = "cfo_controller",
+        closed_by: Optional[str] = None,
         force: bool = False,
+        actor_role: Optional[str] = None,
     ) -> AccountingPeriod:
         """
         Close and lock accounting period. Unauthorized postings into this period will be rejected.
         Generates cryptographic manifest hash of all posted journals within the period.
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=closed_by,
+            actor_role=actor_role,
+            default_system_actor="system_period_closing",
+            error_cls=PeriodCloseError,
+        )
         period = db.get(AccountingPeriod, period_id)
         if not period or period.business_id != business_id:
             raise PeriodCloseError(f"Accounting period '{period_id}' not found.")
@@ -232,13 +326,13 @@ class PeriodClosingService:
 
         period.is_closed = True
         period.closed_at = datetime.now(timezone.utc)
-        period.closed_by = closed_by
+        period.closed_by = resolved_actor
 
         # Record financial audit event
         audit = FinancialAuditEvent(
             business_id=business_id,
-            actor_id=closed_by,
-            actor_role="controller",
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
             event_category="PERIOD_CLOSE",
             target_entity="AccountingPeriod",
             target_id=period.id,
@@ -263,10 +357,19 @@ class PeriodClosingService:
         period_id: str,
         reopened_by: str,
         justification: str,
+        actor_role: Optional[str] = "owner",
     ) -> AccountingPeriod:
         """
         Reopen a closed period through an authorized, audited governance process.
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=reopened_by,
+            actor_role=actor_role,
+            default_system_actor="",
+            error_cls=PeriodCloseError,
+        )
+        if not resolved_actor:
+            raise PeriodCloseError("Authenticated actor identity is required to reopen a closed period.")
         if not justification or len(justification.strip()) < 10:
             raise PeriodCloseError("Detailed justification (min 10 characters) is strictly required to reopen a closed period.")
 
@@ -276,23 +379,37 @@ class PeriodClosingService:
         if not period.is_closed:
             raise PeriodCloseError(f"Period '{period.period_code}' is currently open.")
 
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=period.closed_by,
+            record_description=f"AccountingPeriod {period.period_code}",
+            target_entity="AccountingPeriod",
+            target_id=period.id,
+        )
+
+        reopen_ts = datetime.now(timezone.utc)
         period.is_closed = False
         period.closed_at = None
         period.closed_by = None
+        period.reopened_by = resolved_actor
+        period.reopened_at = reopen_ts
 
-        audit = FinancialAuditEvent(
+        record_financial_audit_event(
+            db,
             business_id=business_id,
-            actor_id=reopened_by,
-            actor_role="owner",
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
             event_category="PERIOD_REOPEN",
             target_entity="AccountingPeriod",
             target_id=period.id,
             change_summary={
                 "period_code": period.period_code,
-                "reopened_at": datetime.now(timezone.utc).isoformat(),
+                "reopened_at": reopen_ts.isoformat(),
             },
             rationale=justification.strip(),
         )
-        db.add(audit)
         db.flush()
         return period

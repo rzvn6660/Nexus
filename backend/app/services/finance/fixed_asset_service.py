@@ -124,8 +124,9 @@ class FixedAssetService:
         db: Session,
         business_id: str,
         asset_id: str,
-        capitalized_by: str = "asset_manager",
+        capitalized_by: Optional[str] = None,
         payment_source_account: str = "1020",
+        actor_role: Optional[str] = None,
     ) -> FixedAsset:
         """
         Capitalize asset, post initial acquisition journal to General Ledger:
@@ -133,6 +134,12 @@ class FixedAssetService:
         Cr Operating Bank (1020) or Accounts Payable (2010)
         And deterministically generate monthly straight-line depreciation schedule.
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=capitalized_by,
+            actor_role=actor_role,
+            default_system_actor="system_asset_service",
+            error_cls=FixedAssetError,
+        )
         asset = db.get(FixedAsset, asset_id)
         if not asset or asset.business_id != business_id:
             raise FixedAssetError(f"Asset '{asset_id}' not found.")
@@ -170,19 +177,21 @@ class FixedAssetService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"fixed_asset_{asset.id}",
             currency="AED",
-            created_by=capitalized_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=capitalized_by,
+            posted_by=resolved_actor,
             rationale=f"Capitalized fixed asset {asset.asset_tag}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
 
         asset.status = AssetStatus.CAPITALIZED.value
         asset.capitalized_at = datetime.now(timezone.utc)
-        asset.capitalized_by = capitalized_by
+        asset.capitalized_by = resolved_actor
         asset.acquisition_journal_entry_id = posted_journal.id
 
         # 2. Generate deterministic monthly depreciation schedule
@@ -230,13 +239,20 @@ class FixedAssetService:
         business_id: str,
         asset_id: str,
         period_number: int,
-        posted_by: str = "depreciation_runner",
+        posted_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> DepreciationSchedule:
         """
         Post a specific scheduled monthly depreciation entry to General Ledger:
         Dr Depreciation Expense (6700)
         Cr Accumulated Depreciation (1700)
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_depreciation_runner",
+            error_cls=FixedAssetError,
+        )
         sched = db.execute(
             select(DepreciationSchedule).where(
                 and_(
@@ -280,14 +296,16 @@ class FixedAssetService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"dep_sched_{sched.id}",
             currency="AED",
-            created_by=posted_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=posted_by,
+            posted_by=resolved_actor,
             rationale=f"Depreciation run for {asset.asset_tag} period {sched.period_number}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
 
         sched.is_posted = True
@@ -307,12 +325,19 @@ class FixedAssetService:
         asset_id: str,
         disposal_date: date,
         proceeds: Decimal = Decimal("0.0000"),
-        disposed_by: str = "asset_manager",
+        disposed_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> FixedAsset:
         """
         Dispose of fixed asset, recognize proceeds, remove historical cost and accum dep from GL,
         and recognize Gain / Loss on Disposal.
         """
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=disposed_by,
+            actor_role=actor_role,
+            default_system_actor="system_asset_service",
+            error_cls=FixedAssetError,
+        )
         asset = db.get(FixedAsset, asset_id)
         if not asset or asset.business_id != business_id:
             raise FixedAssetError(f"Asset '{asset_id}' not found.")
@@ -389,14 +414,16 @@ class FixedAssetService:
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"fa_disposal_{asset.id}",
             currency="AED",
-            created_by=disposed_by,
+            created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
             db=db,
             business_id=business_id,
             entry_id=journal.id,
-            posted_by=disposed_by,
+            posted_by=resolved_actor,
             rationale=f"Deregistered asset {asset.asset_tag}; Gain/Loss: {gain_loss}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
 
         asset.status = AssetStatus.DISPOSED.value

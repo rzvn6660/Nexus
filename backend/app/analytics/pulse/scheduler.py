@@ -109,9 +109,12 @@ class PulseScheduler:
 
         stmt = (
             select(PulseReportSchedule)
+            .join(Business, Business.id == PulseReportSchedule.business_id)
             .where(
                 PulseReportSchedule.is_enabled.is_(True),
                 PulseReportSchedule.next_run_at <= now_utc,
+                Business.deleted_at.is_(None),
+                Business.status != "archived",
             )
             .order_by(PulseReportSchedule.next_run_at.asc())
         )

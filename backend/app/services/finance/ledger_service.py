@@ -22,6 +22,17 @@ from app.models.finance.journal import (
     JournalSourceType,
 )
 from app.models.finance.period import AccountingPeriod
+from app.models.tenant import Business
+from app.services.finance.ledger_integrity import (
+    compute_journal_hash_v1,
+    compute_journal_hash_v2,
+    sign_entry_hash,
+)
+from app.services.finance.maker_checker_service import (
+    MakerCheckerService,
+    SYSTEM_EXEMPT_SOURCE_TYPES,
+    record_financial_audit_event,
+)
 from app.services.finance.period_service import (
     AccountingPeriodService,
     PeriodClosedError,
@@ -54,31 +65,29 @@ class LedgerService:
     """
 
     @staticmethod
+    def resolve_actor_identity(
+        actor_id: Optional[str],
+        actor_role: Optional[str],
+        default_system_actor: str,
+        error_cls: type[Exception] = LedgerError,
+    ) -> Tuple[str, str]:
+        """Validate and normalize actor identity and role without impersonating human roles."""
+        if actor_id is not None:
+            clean_id = actor_id.strip()
+            if not clean_id:
+                raise error_cls("Actor identity cannot be blank.")
+        else:
+            clean_id = default_system_actor
+
+        clean_role = (actor_role or "").strip().lower() or "system"
+        return clean_id, clean_role
+
+    @staticmethod
     def _compute_entry_hash(entry: JournalEntry, prev_hash: Optional[str]) -> str:
-        """
-        Compute an RFC 8785 canonical SHA-256 hash across the entry header and lines.
-        Creates an immutable, tamper-evident hash chain.
-        """
-        payload = {
-            "business_id": entry.business_id,
-            "entry_number": entry.entry_number,
-            "accounting_date": entry.accounting_date.isoformat(),
-            "currency": entry.currency,
-            "total_debit": str(entry.total_debit),
-            "total_credit": str(entry.total_credit),
-            "prev_hash": prev_hash or "GENESIS",
-            "lines": [
-                {
-                    "line_number": line.line_number,
-                    "account_id": line.account_id,
-                    "debit_amount": str(line.debit_amount),
-                    "credit_amount": str(line.credit_amount),
-                }
-                for line in sorted(entry.lines, key=lambda l: l.line_number)
-            ],
-        }
-        canonical_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+        """Compute canonical SHA-256 hash (V2 RFC 8785 when chain_sequence & posted_at exist, else V1)."""
+        if entry.hash_version == 2 and entry.chain_sequence is not None and entry.posted_at is not None:
+            return compute_journal_hash_v2(entry, prev_hash or "GENESIS", entry.chain_sequence)
+        return compute_journal_hash_v1(entry, prev_hash)
 
     @classmethod
     def generate_next_entry_number(cls, db: Session, business_id: str, year: int, offset: int = 0) -> str:
@@ -353,11 +362,22 @@ class LedgerService:
         entry_id: str,
         posted_by: Optional[str] = None,
         rationale: Optional[str] = None,
+        actor_role: Optional[str] = None,
+        allow_emergency_override: bool = False,
+        emergency_reason: Optional[str] = None,
+        is_system_origin: Optional[bool] = None,
     ) -> JournalEntry:
         """
         Commit a journal entry to the General Ledger as permanent financial truth.
-        Verifies balance, period state, updates hash chain, and writes audit event.
+        Enforces Maker/Checker SoD, acquires tenant lock, assigns V2 RFC 8785 hash + HMAC signature,
+        and writes a chained FinancialAuditEvent.
         """
+        resolved_actor, resolved_role = cls.resolve_actor_identity(
+            actor_id=posted_by,
+            actor_role=actor_role,
+            default_system_actor="system_ledger_service",
+            error_cls=LedgerError,
+        )
         entry = cls.get_entry_by_id(db, business_id, entry_id)
         if not entry:
             raise LedgerError(f"Journal entry '{entry_id}' not found.")
@@ -369,7 +389,32 @@ class LedgerService:
         # Execute full pre-flight validation
         cls.validate_entry(db, business_id, entry_id)
 
-        # Retrieve preceding posted entry for cryptographic hash chaining
+        # Acquire tenant-level lock on PostgreSQL before reading chain head or checking SoD
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(
+                select(Business.id).where(Business.id == business_id).with_for_update()
+            ).scalar_one_or_none()
+
+        system_origin = (
+            is_system_origin
+            if is_system_origin is not None
+            else (entry.source_type in SYSTEM_EXEMPT_SOURCE_TYPES or resolved_actor.startswith("system_"))
+        )
+        is_self_approved = MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=entry.created_by,
+            record_description=f"Journal {entry.entry_number}",
+            target_entity="JournalEntry",
+            target_id=entry.id,
+            allow_emergency_override=allow_emergency_override,
+            emergency_reason=emergency_reason,
+            is_system_origin=system_origin,
+        )
+
+        # Retrieve preceding posted entry for monotonic chain_sequence and hash chaining
         prev_entry = db.execute(
             select(JournalEntry)
             .where(
@@ -378,22 +423,37 @@ class LedgerService:
                     JournalEntry.status.in_([JournalEntryStatus.POSTED.value, JournalEntryStatus.REVERSED.value]),
                 )
             )
-            .order_by(JournalEntry.posted_at.desc(), JournalEntry.created_at.desc())
+            .order_by(
+                JournalEntry.chain_sequence.desc().nullslast(),
+                JournalEntry.posted_at.desc(),
+                JournalEntry.created_at.desc(),
+            )
+            .limit(1)
         ).scalars().first()
 
-        prev_hash = prev_entry.entry_hash if prev_entry else "GENESIS"
-        entry.prev_hash = prev_hash
-        entry.entry_hash = cls._compute_entry_hash(entry, prev_hash)
+        next_seq = (prev_entry.chain_sequence or 0) + 1 if prev_entry else 1
+        prev_hash = prev_entry.entry_hash if prev_entry and prev_entry.entry_hash else "GENESIS"
 
+        entry.chain_sequence = next_seq
+        entry.prev_hash = prev_hash
+        entry.hash_version = 2
         entry.status = JournalEntryStatus.POSTED.value
         entry.posted_at = datetime.now(timezone.utc)
-        entry.posted_by = posted_by
+        entry.posted_by = resolved_actor
+        entry.is_self_approved = is_self_approved
+        entry.entry_hash = compute_journal_hash_v2(entry, prev_hash, next_seq)
 
-        # Record financial audit event
-        audit = FinancialAuditEvent(
+        sig_hex, key_id, sig_alg = sign_entry_hash(db, business_id, entry.entry_hash)
+        entry.signature_hex = sig_hex
+        entry.signature_key_id = key_id
+        entry.signature_algorithm = sig_alg
+
+        # Record chained financial audit event
+        record_financial_audit_event(
+            db,
             business_id=business_id,
-            actor_id=posted_by or "system",
-            actor_role="owner",
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
             event_category="JOURNAL_POST",
             target_entity="JournalEntry",
             target_id=entry.id,
@@ -402,12 +462,15 @@ class LedgerService:
                 "accounting_date": entry.accounting_date.isoformat(),
                 "total_debit": str(entry.total_debit),
                 "total_credit": str(entry.total_credit),
+                "chain_sequence": entry.chain_sequence,
+                "hash_version": entry.hash_version,
                 "entry_hash": entry.entry_hash,
                 "prev_hash": entry.prev_hash,
+                "signature_key_id": entry.signature_key_id,
+                "is_self_approved": entry.is_self_approved,
             },
             rationale=rationale or entry.description,
         )
-        db.add(audit)
         db.flush()
         return entry
 
@@ -420,12 +483,19 @@ class LedgerService:
         reversal_date: Optional[date] = None,
         reason: Optional[str] = None,
         reversed_by: Optional[str] = None,
+        actor_role: Optional[str] = None,
     ) -> Tuple[JournalEntry, JournalEntry]:
         """
         Compensate a POSTED journal entry by creating and posting an equal-and-opposite
         reversal entry. Retains permanent links between the original and reversal entry.
         Returns (original_entry, reversal_entry).
         """
+        resolved_actor, resolved_role = cls.resolve_actor_identity(
+            actor_id=reversed_by,
+            actor_role=actor_role,
+            default_system_actor="system_ledger_service",
+            error_cls=LedgerError,
+        )
         original = cls.get_entry_by_id(db, business_id, entry_id)
         if not original:
             raise LedgerError(f"Journal entry '{entry_id}' not found.")
@@ -458,28 +528,33 @@ class LedgerService:
             source_type=JournalSourceType.REVERSAL.value,
             source_id=original.id,
             memo=f"Reverses entry {original.entry_number} (ID: {original.id})",
-            created_by=reversed_by,
+            created_by=resolved_actor,
         )
+
+        # Link reversal_of_id BEFORE posting so V2 canonical hash covers it
+        reversal_entry.reversal_of_id = original.id
 
         # Post the reversal entry
         reversal_entry = cls.post_entry(
             db=db,
             business_id=business_id,
             entry_id=reversal_entry.id,
-            posted_by=reversed_by,
+            posted_by=resolved_actor,
             rationale=f"Automated reversal of {original.entry_number}",
+            actor_role=resolved_role,
+            is_system_origin=True,
         )
 
         # Cross-link original entry
         original.status = JournalEntryStatus.REVERSED.value
         original.reversed_by_id = reversal_entry.id
-        reversal_entry.reversal_of_id = original.id
 
         # Record audit log
-        audit = FinancialAuditEvent(
+        record_financial_audit_event(
+            db,
             business_id=business_id,
-            actor_id=reversed_by or "system",
-            actor_role="owner",
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
             event_category="JOURNAL_REVERSAL",
             target_entity="JournalEntry",
             target_id=original.id,
@@ -490,7 +565,6 @@ class LedgerService:
             },
             rationale=reason or f"Reversed via {reversal_entry.entry_number}",
         )
-        db.add(audit)
         db.flush()
 
         return original, reversal_entry

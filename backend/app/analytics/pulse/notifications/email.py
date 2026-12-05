@@ -57,8 +57,7 @@ class EmailNotificationAdapter(BaseNotificationAdapter):
         use_mailpit_env = os.environ.get("USE_MAILPIT", "false").lower() in ("true", "1", "yes")
         return bool(
             use_mailpit_env
-            or host in ("mailpit", "127.0.0.1", "localhost")
-            or self.smtp_port in (1025, 2525)
+            or ((host in ("mailpit", "127.0.0.1", "localhost", "nexus_mailpit_local") or "mailpit" in host) and self.smtp_port in (1025, 2525))
         )
 
     @property
@@ -110,7 +109,7 @@ class EmailNotificationAdapter(BaseNotificationAdapter):
                     part["Content-Disposition"] = f'attachment; filename="{filename}"'
                     msg.attach(part)
 
-                with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=15) as server:
+                with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=3) as server:
                     if not self.is_mailpit and self.smtp_user and self.smtp_password:
                         server.starttls()
                         server.login(self.smtp_user or "", self.smtp_password or "")

@@ -60,6 +60,23 @@ from app.models.finance.governance import (
     FinanceForecastAccuracyEvaluation,
     FinanceQualityGateEvaluation,
 )
+from app.models.finance.opening_balances import (
+    OpeningBalanceBatch,
+    OpeningBalanceLine,
+    OpeningBalanceStatus,
+)
+from app.models.finance.bank_reconciliation import (
+    FinanceBankAccount,
+    BankStatementImport,
+    BankStatementTransaction,
+    BankReconciliationAudit,
+    BankReconciliationStatus,
+)
+from app.models.finance.tax_and_fx import (
+    TaxPolicy,
+    FxExchangeRate,
+    FxRevaluationRun,
+)
 
 __all__ = [
     # Phase 4A Core Ledger
@@ -124,4 +141,16 @@ __all__ = [
     "FinanceForecastRevision",
     "FinanceForecastAccuracyEvaluation",
     "FinanceQualityGateEvaluation",
+    # R5 Essential Accounting
+    "OpeningBalanceBatch",
+    "OpeningBalanceLine",
+    "OpeningBalanceStatus",
+    "FinanceBankAccount",
+    "BankStatementImport",
+    "BankStatementTransaction",
+    "BankReconciliationAudit",
+    "BankReconciliationStatus",
+    "TaxPolicy",
+    "FxExchangeRate",
+    "FxRevaluationRun",
 ]

@@ -393,6 +393,18 @@ class PostgreSQLOnboardingService:
         if not SAFE_IDENTIFIER_REGEX.match(table_name) or not SAFE_IDENTIFIER_REGEX.match(schema_name):
             raise ValueError(f"Invalid table or schema name identifier: {schema_name}.{table_name}")
 
+        # Phase 1K.5: Prevent archived or soft-deleted businesses from accepting data ingestion
+        from app.models.tenant import Business as TenantBusiness
+        target_biz = db.execute(
+            select(TenantBusiness).where(TenantBusiness.id == business_id)
+        ).scalar_one_or_none()
+        if target_biz is not None and (
+            target_biz.deleted_at is not None or (target_biz.status or "").lower() == "archived"
+        ):
+            raise PermissionError(
+                f"Data ingestion blocked: business '{business_id}' is archived or soft-deleted."
+            )
+
         # Import Authorization Verification: Ensure written merchant authorization before processing real merchant data
         auth_ref = column_mapping.get("written_authorization_ref")
         try:
@@ -615,6 +627,14 @@ class PostgreSQLOnboardingService:
                     except Exception as wm_exc:  # noqa: BLE001
                         logger.debug("PostgreSQL onboarding watermark lifecycle notice: %s", wm_exc)
 
+                # Phase 1K.5: Pre-commit authorization re-verification to prevent concurrent revocation race
+                from app.services.tenant_certification_policy import TenantCertificationPolicy
+                TenantCertificationPolicy.assert_merchant_import_authorized(
+                    business_id=business_id,
+                    session=db,
+                    authorization_ref=auth_ref,
+                )
+
                 db.commit()
 
             return {
@@ -629,6 +649,9 @@ class PostgreSQLOnboardingService:
                 "rejected_records": rejected_records[:20],
                 "readiness_status": "VERIFIED" if inserted_count > 0 else "DIAGNOSTIC_ONLY",
             }
+        except PermissionError:
+            db.rollback()
+            raise
         except Exception as exc:
             db.rollback()
             logger.error(f"PostgreSQL ingestion failed: {exc}")

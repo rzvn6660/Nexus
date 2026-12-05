@@ -6,10 +6,9 @@ PDF compilation, multi-channel dispatch, and audit logging.
 
 import os
 from datetime import UTC, date, datetime, timedelta
+from enum import Enum
 from typing import Any
 from uuid import uuid4
-
-from fastapi import HTTPException, status
 
 from app.analytics.pulse.insights import PulseInsightEngine
 from app.analytics.pulse.kpi_catalogue import PulseKPICatalogueEngine
@@ -17,24 +16,32 @@ from app.analytics.pulse.notifications.base import NotificationPayload
 from app.analytics.pulse.notifications.dispatcher import PulseNotificationDispatcher
 from app.analytics.pulse.pdf_generator import PulsePDFGenerator
 from app.analytics.pulse.scheduler import PulseScheduler
+from app.core.kms import KMSError
 from app.core.logging import get_logger
-from app.models.connector import TenantConnectorCredential
+from app.models.connector import (
+    ConnectorSyncCheckpoint,
+    ConnectorWebhookInbox,
+    TenantConnectorCredential,
+)
+from app.models.finance.intelligence import CFODecisionRecommendation
+from app.models.history import DecisionRecord
+from app.models.manifest import ManifestSubmission, TenantTrustedKey
 from app.models.pulse import (
     PulseDeliveryLog,
     PulseGeneratedReport,
     PulseRecipientPreference,
     PulseReportSchedule,
 )
-from app.models.tenant import Business
+from app.models.tenant import Business, IngestionJob
 from app.schemas.pulse import (
     DeliveryChannel,
     DeliveryStatus,
     KPICategory,
+    PlainLanguageGuidance,
     PulseChannelConfigureRequest,
     PulseChannelStatusItem,
     PulseDashboardOverview,
     PulseDeliveryLogItem,
-    PulseDestinationVerifyRequest,
     PulseDestinationVerifyResponse,
     PulseInsightItem,
     PulseKPIPayload,
@@ -47,13 +54,15 @@ from app.schemas.pulse import (
     PulseScheduleResponse,
     PulseScheduleUpdateRequest,
     PulseTestDispatchRequest,
+    PulseWhatsAppShareResponse,
     RecipientOptStatus,
     ReportFrequency,
     ReportType,
 )
 from app.services.source_sync_service import SourceSyncService
-from app.services.watermark_service import WatermarkService
+from fastapi import HTTPException, status
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 logger = get_logger(__name__)
@@ -76,7 +85,10 @@ class PulseService:
         """Produce the aggregated executive intelligence dashboard telemetry."""
         # 1. Resolve tenant data readiness and normalize time boundaries
         from app.services.tenant_readiness_service import TenantReadinessService
-        readiness = TenantReadinessService.get_tenant_readiness(session=session, business_id=business_id)
+
+        readiness = TenantReadinessService.get_tenant_readiness(
+            session=session, business_id=business_id
+        )
 
         now_utc = datetime.now(UTC)
         if date_to is None and readiness.latest_observed_date:
@@ -110,7 +122,9 @@ class PulseService:
         )
 
         # 2. Resolve business name and generate insights
-        biz = session.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
         biz_name = biz.name if biz else "Merchant Workspace"
 
         period_label = f"{p_start.strftime('%b %d, %Y')} to {p_end.strftime('%b %d, %Y')}"
@@ -133,17 +147,39 @@ class PulseService:
         # Extract churn & retention indicators
         churn = kpis.churn
         crit_val = churn.get("critical_risk_customers")
-        crit_count = int(crit_val.value) if crit_val and isinstance(crit_val.value, (int, float)) else 0
+        crit_count = (
+            int(crit_val.value) if crit_val and isinstance(crit_val.value, (int, float)) else 0
+        )
         rev_risk_val = churn.get("revenue_at_risk")
-        rev_at_risk = float(rev_risk_val.value) if rev_risk_val and isinstance(rev_risk_val.value, (int, float)) else 0.0
+        rev_at_risk = (
+            float(rev_risk_val.value)
+            if rev_risk_val and isinstance(rev_risk_val.value, (int, float))
+            else 0.0
+        )
 
         ret = kpis.retention
         pend_val = ret.get("retention_actions_pending")
-        pend_count = int(pend_val.value) if pend_val and isinstance(pend_val.value, (int, float)) else 0
+        pend_count = (
+            int(pend_val.value) if pend_val and isinstance(pend_val.value, (int, float)) else 0
+        )
 
         # Check alert count
         scheduler = PulseScheduler()
         active_alerts = scheduler.check_and_trigger_event_alerts(session, business_id, now_utc)
+        currency = biz.currency if biz else "AED"
+
+        cross_pillar = cls._build_cross_pillar_telemetry(
+            session=session,
+            business_id=business_id,
+            p_start=p_start.date(),
+            p_end=p_end.date(),
+            readiness_status=wm_status,
+            is_actionable=is_actionable,
+            freshness_hours=freshness_hrs,
+            critical_risk_count=crit_count,
+            revenue_at_risk=rev_at_risk,
+            retention_pending_count=pend_count,
+        )
 
         return PulseDashboardOverview(
             as_of_date=now_utc.isoformat(),
@@ -151,16 +187,451 @@ class PulseService:
             period_end=p_end.isoformat(),
             comparison_period_start=c_start.isoformat() if c_start else None,
             comparison_period_end=c_end.isoformat() if c_end else None,
+            currency=currency,
             kpi_payload=kpis,
             insights=insights,
-            active_alerts_count=len(active_alerts),
+            active_alerts_count=max(len(active_alerts), len(cross_pillar["cross_pillar_alerts"])),
             critical_risk_count=crit_count,
             revenue_at_risk_usd=rev_at_risk,
             retention_pending_count=pend_count,
             watermark_status=wm_status,
             is_actionable=is_actionable,
             data_freshness_hours=freshness_hrs,
+            quality_gate_status=cross_pillar["quality_gate_status"],
+            quality_gate_score=cross_pillar["quality_gate_score"],
+            quality_gate_blocking_reasons=cross_pillar["quality_gate_blocking_reasons"],
+            quality_gate_warnings=cross_pillar["quality_gate_warnings"],
+            ledger_integrity_status=cross_pillar["ledger_integrity_status"],
+            ledger_posted_entries_count=cross_pillar["ledger_posted_entries_count"],
+            ingestion_health=cross_pillar["ingestion_health"],
+            intelligence_findings=cross_pillar["intelligence_findings"],
+            security_and_backup_status=cross_pillar["security_and_backup_status"],
+            cross_pillar_alerts=cross_pillar["cross_pillar_alerts"],
         )
+
+    @classmethod
+    def _build_cross_pillar_telemetry(
+        cls,
+        session: Session,
+        business_id: str,
+        p_start: date,
+        p_end: date,
+        readiness_status: str,
+        is_actionable: bool,
+        freshness_hours: float | None,
+        critical_risk_count: int,
+        revenue_at_risk: float,
+        retention_pending_count: int,
+    ) -> dict[str, Any]:
+        """Collect truthful cross-pillar monitoring evidence without disguising unavailable states."""
+        from app.models.finance.bank_reconciliation import (
+            BankReconciliationStatus,
+            BankStatementTransaction,
+        )
+        from app.models.finance.opening_balances import (
+            OpeningBalanceBatch,
+            OpeningBalanceStatus,
+        )
+        from app.models.finance.tax_and_fx import FxRevaluationRun
+        from app.services.finance.financial_anomaly_service import FinancialAnomalyService
+        from app.services.finance.ledger_integrity import verify_business_ledger_chain
+        from app.services.finance.quality_gate_service import QualityGateService
+
+        alerts: list[dict[str, Any]] = []
+
+        # 1. Finance Brain Quality Gate (read-only evaluation)
+        qg_status = "UNAVAILABLE"
+        qg_score: float | None = None
+        qg_blocking: list[str] = []
+        qg_warnings: list[str] = []
+        try:
+            qg = QualityGateService.evaluate_quality_gate(
+                session, business_id, gate_type="PULSE_HEALTH_CHECK", persist=False
+            )
+            qg_status = qg.overall_status
+            checks = qg.checks_summary or {}
+            evaluated = [
+                c
+                for c in checks.values()
+                if isinstance(c, dict) and c.get("status") != "NOT_EVALUATED"
+            ]
+            if evaluated:
+                passed = sum(1 for c in evaluated if c.get("status") == "PASS")
+                qg_score = round(passed / len(evaluated), 4)
+            else:
+                qg_score = None
+            qg_blocking = list(qg.blocking_reasons or [])
+            qg_warnings = list(qg.warnings or [])
+            if qg_status in ("BLOCKED", "INSUFFICIENT_DATA"):
+                alerts.append(
+                    {
+                        "id": "qg-blocked",
+                        "pillar": "FINANCE",
+                        "severity": "CRITICAL",
+                        "title": f"Finance Quality Gate: {qg_status}",
+                        "detail": qg_blocking[0]
+                        if qg_blocking
+                        else "Critical financial control checks did not pass.",
+                        "target_route": "/finance?tab=quality_gates",
+                    }
+                )
+            elif qg_status in ("READY_WITH_WARNINGS", "REQUIRES_REVIEW") or qg_warnings:
+                alerts.append(
+                    {
+                        "id": "qg-warning",
+                        "pillar": "FINANCE",
+                        "severity": "WARNING",
+                        "title": f"Finance Quality Gate Warnings ({len(qg_warnings)})",
+                        "detail": qg_warnings[0]
+                        if qg_warnings
+                        else "Advisory data-quality warnings detected.",
+                        "target_route": "/finance?tab=quality_gates",
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Pulse cross-pillar QualityGate check failed for %s: %s", business_id, exc
+            )
+            alerts.append(
+                {
+                    "id": "qg-unavailable",
+                    "pillar": "FINANCE",
+                    "severity": "WARNING",
+                    "title": "Finance Quality Gate Unavailable",
+                    "detail": str(exc),
+                    "target_route": "/finance?tab=quality_gates",
+                }
+            )
+
+        # 2. Cryptographic Ledger Integrity
+        ledger_info = verify_business_ledger_chain(session, business_id)
+        ledger_status = str(ledger_info["status"])
+        ledger_count = int(ledger_info["posted_entries_count"])
+        if ledger_status == "TAMPERED":
+            alerts.append(
+                {
+                    "id": "ledger-tamper",
+                    "pillar": "SECURITY",
+                    "severity": "CRITICAL",
+                    "title": "Ledger Integrity Verification Failed",
+                    "detail": "; ".join(ledger_info.get("errors", [])[:2])
+                    or "Hash chain mismatch detected.",
+                    "target_route": "/finance?tab=ledger",
+                }
+            )
+
+        # 3. Ingestion, Connector, and Data Freshness Health
+        failed_jobs = (
+            session.execute(
+                select(func.count(IngestionJob.id)).where(
+                    IngestionJob.business_id == business_id,
+                    IngestionJob.status.in_(["FAILED", "REQUIRES_REVIEW"]),
+                )
+            ).scalar()
+            or 0
+        )
+        failed_syncs = (
+            session.execute(
+                select(func.count(ConnectorSyncCheckpoint.id)).where(
+                    ConnectorSyncCheckpoint.business_id == business_id,
+                    ConnectorSyncCheckpoint.status == "FAILED",
+                )
+            ).scalar()
+            or 0
+        )
+        unhealthy_creds = (
+            session.execute(
+                select(func.count(TenantConnectorCredential.id)).where(
+                    TenantConnectorCredential.business_id == business_id,
+                    TenantConnectorCredential.status.in_(["EXPIRED", "REVOKED"]),
+                )
+            ).scalar()
+            or 0
+        )
+        failed_webhooks = (
+            session.execute(
+                select(func.count(ConnectorWebhookInbox.id)).where(
+                    ConnectorWebhookInbox.business_id == business_id,
+                    ConnectorWebhookInbox.status == "FAILED",
+                )
+            ).scalar()
+            or 0
+        )
+        stale_threshold_hrs = 48.0
+        freshness_state = (
+            "UNAVAILABLE"
+            if freshness_hours is None
+            else ("STALE" if freshness_hours > stale_threshold_hrs else "FRESH")
+        )
+        ingestion_status = (
+            "FAILED"
+            if (failed_jobs > 0 or failed_syncs > 0 or failed_webhooks > 0 or unhealthy_creds > 0)
+            else (
+                "STALE"
+                if freshness_state == "STALE"
+                else ("UNAVAILABLE" if freshness_hours is None else "HEALTHY")
+            )
+        )
+        ingestion_health = {
+            "status": ingestion_status,
+            "freshness_state": freshness_state,
+            "freshness_hours": freshness_hours,
+            "watermark_status": readiness_status,
+            "is_actionable": is_actionable,
+            "failed_ingestion_jobs": failed_jobs,
+            "failed_connector_syncs": failed_syncs,
+            "unhealthy_connector_credentials": unhealthy_creds,
+            "failed_webhook_events": failed_webhooks,
+        }
+        unmatched_bank_txns = (
+            session.execute(
+                select(func.count(BankStatementTransaction.id)).where(
+                    BankStatementTransaction.business_id == business_id,
+                    BankStatementTransaction.reconciliation_status
+                    == BankReconciliationStatus.UNMATCHED.value,
+                )
+            ).scalar()
+            or 0
+        )
+        pending_bank_adj = (
+            session.execute(
+                select(func.count(BankStatementTransaction.id)).where(
+                    BankStatementTransaction.business_id == business_id,
+                    BankStatementTransaction.reconciliation_status
+                    == BankReconciliationStatus.ADJUSTMENT_DRAFTED.value,
+                )
+            ).scalar()
+            or 0
+        )
+        pending_ob_batches = (
+            session.execute(
+                select(func.count(OpeningBalanceBatch.id)).where(
+                    OpeningBalanceBatch.business_id == business_id,
+                    OpeningBalanceBatch.status.in_(
+                        [
+                            OpeningBalanceStatus.DRAFT.value,
+                            OpeningBalanceStatus.SUBMITTED.value,
+                        ]
+                    ),
+                )
+            ).scalar()
+            or 0
+        )
+        pending_fx_revals = (
+            session.execute(
+                select(func.count(FxRevaluationRun.id)).where(
+                    FxRevaluationRun.business_id == business_id,
+                    FxRevaluationRun.status == "DRAFT",
+                )
+            ).scalar()
+            or 0
+        )
+        ingestion_health.update(
+            {
+                "unmatched_bank_transactions": unmatched_bank_txns,
+                "pending_bank_adjustments": pending_bank_adj,
+                "pending_opening_balances": pending_ob_batches,
+                "pending_fx_revaluations": pending_fx_revals,
+            }
+        )
+        if unmatched_bank_txns > 0 or pending_bank_adj > 0:
+            alerts.append(
+                {
+                    "id": "bank-reconciliation-pending",
+                    "pillar": "FINANCE",
+                    "severity": "WARNING" if pending_bank_adj > 0 else "INFO",
+                    "title": f"Bank Reconciliation: {unmatched_bank_txns} Unmatched / {pending_bank_adj} Pending Approval",
+                    "detail": "Review imported bank statement lines and confirm pending charge/interest adjustments.",
+                    "target_route": "/finance?tab=bank_reconciliation",
+                }
+            )
+        if pending_ob_batches > 0:
+            alerts.append(
+                {
+                    "id": "opening-balances-pending",
+                    "pillar": "FINANCE",
+                    "severity": "INFO",
+                    "title": f"{pending_ob_batches} Unposted Opening Balance Batch(es)",
+                    "detail": "Submit and approve opening balances to reconcile opening trial balance.",
+                    "target_route": "/finance?tab=opening_balances",
+                }
+            )
+        if pending_fx_revals > 0:
+            alerts.append(
+                {
+                    "id": "fx-revaluation-pending",
+                    "pillar": "FINANCE",
+                    "severity": "INFO",
+                    "title": f"{pending_fx_revals} Pending FX Revaluation Draft(s)",
+                    "detail": "Independent approval required before posting period-end FX gain/loss.",
+                    "target_route": "/finance?tab=tax_fx",
+                }
+            )
+        if ingestion_status == "FAILED":
+            alerts.append(
+                {
+                    "id": "ingestion-failed",
+                    "pillar": "OPERATIONS",
+                    "severity": "CRITICAL",
+                    "title": "Ingestion / Connector Failure Detected",
+                    "detail": f"Failed jobs: {failed_jobs}, sync errors: {failed_syncs}, failed webhooks: {failed_webhooks}, expired credentials: {unhealthy_creds}.",
+                    "target_route": "/connectors"
+                    if (failed_syncs or unhealthy_creds or failed_webhooks)
+                    else "/data",
+                }
+            )
+        elif freshness_state in ("STALE", "UNAVAILABLE") or not is_actionable:
+            alerts.append(
+                {
+                    "id": "freshness-warning",
+                    "pillar": "OPERATIONS",
+                    "severity": "WARNING",
+                    "title": f"Data Freshness {freshness_state}",
+                    "detail": (
+                        f"Latest observed data is {freshness_hours:.1f} hours old."
+                        if freshness_hours is not None
+                        else "No observed commercial transactions available yet for freshness measurement."
+                    ),
+                    "target_route": "/data",
+                }
+            )
+
+        # 4. Intelligence Anomalies & Pending CFO Decisions
+        anomaly_count = 0
+        anomaly_summaries: list[dict[str, Any]] = []
+        try:
+            anom_report = FinancialAnomalyService.run_anomaly_scan(
+                db=session,
+                business_id=business_id,
+                start_date=date(p_end.year, 1, 1),
+                end_date=p_end,
+                persist_alerts=False,
+            )
+            anomaly_count = len(anom_report.alerts)
+            anomaly_summaries = [
+                {
+                    "rule_name": a.rule_name,
+                    "severity": a.severity,
+                    "affected_area": a.affected_area,
+                    "observed_value": str(a.observed_value),
+                }
+                for a in anom_report.alerts[:5]
+            ]
+            if anomaly_count > 0:
+                alerts.append(
+                    {
+                        "id": "intelligence-anomalies",
+                        "pillar": "INTELLIGENCE",
+                        "severity": "CRITICAL"
+                        if any(a.severity == "CRITICAL" for a in anom_report.alerts)
+                        else "WARNING",
+                        "title": f"{anomaly_count} Financial Anomaly Finding(s)",
+                        "detail": anom_report.alerts[0].affected_area,
+                        "target_route": "/finance?tab=anomalies",
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Pulse anomaly summary skipped for %s: %s", business_id, exc)
+
+        pending_cfo_decisions = (
+            session.execute(
+                select(func.count(CFODecisionRecommendation.id)).where(
+                    CFODecisionRecommendation.business_id == business_id,
+                    CFODecisionRecommendation.approval_status == "PENDING_APPROVAL",
+                )
+            ).scalar()
+            or 0
+        )
+        pending_retention_decisions = (
+            session.execute(
+                select(func.count(DecisionRecord.id)).where(
+                    DecisionRecord.business_id == business_id,
+                    DecisionRecord.status == "PENDING",
+                )
+            ).scalar()
+            or 0
+        )
+        intelligence_findings = {
+            "anomaly_count": anomaly_count,
+            "top_anomalies": anomaly_summaries,
+            "pending_cfo_decisions": pending_cfo_decisions,
+            "pending_retention_decisions": pending_retention_decisions,
+            "status": "ATTENTION" if (anomaly_count > 0 or pending_cfo_decisions > 0) else "CLEAR",
+        }
+        if pending_cfo_decisions > 0:
+            alerts.append(
+                {
+                    "id": "pending-cfo-decisions",
+                    "pillar": "INTELLIGENCE",
+                    "severity": "INFO",
+                    "title": f"{pending_cfo_decisions} Pending CFO Recommendation(s)",
+                    "detail": "Executive review and human sign-off required.",
+                    "target_route": "/finance?tab=decisions",
+                }
+            )
+
+        # 5. Retention Warnings
+        if critical_risk_count > 0 or retention_pending_count > 0:
+            alerts.append(
+                {
+                    "id": "retention-risk",
+                    "pillar": "RETENTION",
+                    "severity": "WARNING" if critical_risk_count > 0 else "INFO",
+                    "title": f"Retention Alert: {critical_risk_count} Critical-Risk Customers",
+                    "detail": f"Estimated revenue at risk: {revenue_at_risk:,.2f}; pending proposals: {retention_pending_count}.",
+                    "target_route": "/retention",
+                }
+            )
+
+        # 6. Security & Backup Evidence Status (truthful — never fabricated)
+        active_keys = (
+            session.execute(
+                select(func.count(TenantTrustedKey.id)).where(
+                    TenantTrustedKey.business_id == business_id,
+                    TenantTrustedKey.status == "ACTIVE",
+                )
+            ).scalar()
+            or 0
+        )
+        verified_manifests = (
+            session.execute(
+                select(func.count(ManifestSubmission.id)).where(
+                    ManifestSubmission.business_id == business_id,
+                    ManifestSubmission.verification_status == "verified",
+                )
+            ).scalar()
+            or 0
+        )
+        failed_manifests = (
+            session.execute(
+                select(func.count(ManifestSubmission.id)).where(
+                    ManifestSubmission.business_id == business_id,
+                    ManifestSubmission.verification_status.in_(["failed", "rejected"]),
+                )
+            ).scalar()
+            or 0
+        )
+        security_and_backup_status = {
+            "ledger_integrity_status": ledger_status,
+            "active_trusted_signing_keys": active_keys,
+            "verified_close_manifests": verified_manifests,
+            "failed_or_unverified_manifests": failed_manifests,
+            "backup_verification_status": "UNAVAILABLE",
+            "backup_note": "Local backup job telemetry is not persisted in tenant database; run host backup verification scripts for snapshot status.",
+        }
+
+        return {
+            "quality_gate_status": qg_status,
+            "quality_gate_score": qg_score,
+            "quality_gate_blocking_reasons": qg_blocking,
+            "quality_gate_warnings": qg_warnings,
+            "ledger_integrity_status": ledger_status,
+            "ledger_posted_entries_count": ledger_count,
+            "ingestion_health": ingestion_health,
+            "intelligence_findings": intelligence_findings,
+            "security_and_backup_status": security_and_backup_status,
+            "cross_pillar_alerts": alerts,
+        }
 
     @classmethod
     def generate_report(
@@ -182,7 +653,12 @@ class PulseService:
         """Compile and persist an immutable executive business intelligence report with PDF."""
         now_utc = datetime.now(UTC)
         p_end = cls._normalize_dt(period_end, default=now_utc)
-        p_start = cls._normalize_dt(period_start, default=p_end - timedelta(days=30))
+        if report_type == ReportType.DAILY_BUSINESS:
+            p_start = cls._normalize_dt(period_start, default=p_end - timedelta(days=1))
+        elif report_type == ReportType.WEEKLY_MANAGEMENT:
+            p_start = cls._normalize_dt(period_start, default=p_end - timedelta(days=7))
+        else:
+            p_start = cls._normalize_dt(period_start, default=p_end - timedelta(days=30))
 
         if comparison_period_start and comparison_period_end:
             c_start = cls._normalize_dt(comparison_period_start)
@@ -192,7 +668,9 @@ class PulseService:
             c_end = p_start
             c_start = p_start - w_len
 
-        biz = session.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
         if not biz:
             raise ValueError(f"Business '{business_id}' not found.")
 
@@ -200,27 +678,46 @@ class PulseService:
         if not force_regenerate:
             # Check 1: matching client-supplied idempotency key
             if idempotency_key:
-                candidates = session.execute(
-                    select(PulseGeneratedReport).where(
-                        PulseGeneratedReport.business_id == business_id,
-                        PulseGeneratedReport.created_at >= now_utc - timedelta(hours=24),
-                    ).order_by(desc(PulseGeneratedReport.created_at))
-                ).scalars().all()
+                candidates = (
+                    session.execute(
+                        select(PulseGeneratedReport)
+                        .where(
+                            PulseGeneratedReport.business_id == business_id,
+                            PulseGeneratedReport.created_at >= now_utc - timedelta(hours=24),
+                        )
+                        .order_by(desc(PulseGeneratedReport.created_at))
+                    )
+                    .scalars()
+                    .all()
+                )
                 for cand in candidates:
-                    if cand.data_provenance_json and cand.data_provenance_json.get("idempotency_key") == idempotency_key:
-                        logger.info("PulseService: Returning existing report %s matching idempotency key %s", cand.id, idempotency_key)
+                    if (
+                        cand.data_provenance_json
+                        and cand.data_provenance_json.get("idempotency_key") == idempotency_key
+                    ):
+                        logger.info(
+                            "PulseService: Returning existing report %s matching idempotency key %s",
+                            cand.id,
+                            idempotency_key,
+                        )
                         return cand
 
             # Check 2: identical parameters generated within recent de-duplication window (5 mins)
-            recent_dup = session.execute(
-                select(PulseGeneratedReport).where(
-                    PulseGeneratedReport.business_id == business_id,
-                    PulseGeneratedReport.report_type == report_type.value,
-                    PulseGeneratedReport.period_start == p_start,
-                    PulseGeneratedReport.period_end == p_end,
-                    PulseGeneratedReport.created_at >= now_utc - timedelta(minutes=5),
-                ).order_by(desc(PulseGeneratedReport.created_at))
-            ).scalars().first()
+            recent_dup = (
+                session.execute(
+                    select(PulseGeneratedReport)
+                    .where(
+                        PulseGeneratedReport.business_id == business_id,
+                        PulseGeneratedReport.report_type == report_type.value,
+                        PulseGeneratedReport.period_start == p_start,
+                        PulseGeneratedReport.period_end == p_end,
+                        PulseGeneratedReport.created_at >= now_utc - timedelta(minutes=5),
+                    )
+                    .order_by(desc(PulseGeneratedReport.created_at))
+                )
+                .scalars()
+                .first()
+            )
 
             if recent_dup:
                 logger.info(
@@ -242,11 +739,28 @@ class PulseService:
 
         # 2. Watermark status & provenance via TenantReadinessService (evaluated before text synthesis)
         from app.services.tenant_readiness_service import TenantReadinessService
-        readiness = TenantReadinessService.get_tenant_readiness(session=session, business_id=business_id)
+
+        readiness = TenantReadinessService.get_tenant_readiness(
+            session=session, business_id=business_id
+        )
 
         # 3. Synthesize insights & executive text with explicit provenance
-        period_label = f"{p_start.strftime('%b %d')} - {p_end.strftime('%b %d, %Y')}"
-        title = report_title or f"Executive {report_type.value.replace('_', ' ').title()} ({period_label})"
+        if report_type == ReportType.DAILY_BUSINESS:
+            period_label = f"{p_start.strftime('%b %d, %Y')}"
+            default_title = f"Daily Business Report ({period_label})"
+        elif report_type == ReportType.WEEKLY_MANAGEMENT:
+            period_label = f"{p_start.strftime('%b %d')} - {p_end.strftime('%b %d, %Y')}"
+            default_title = f"Weekly Management Report ({period_label})"
+        elif report_type == ReportType.MONTHLY_EXECUTIVE:
+            period_label = f"{p_start.strftime('%b %d')} - {p_end.strftime('%b %d, %Y')}"
+            default_title = f"Monthly Executive Report ({period_label})"
+        else:
+            period_label = f"{p_start.strftime('%b %d')} - {p_end.strftime('%b %d, %Y')}"
+            default_title = (
+                f"Executive {report_type.value.replace('_', ' ').title()} ({period_label})"
+            )
+
+        title = report_title or default_title
         if readiness.is_synthetic and not title.startswith("[DEMO SYNTHETIC]"):
             title = f"[DEMO SYNTHETIC] {title}"
 
@@ -263,7 +777,18 @@ class PulseService:
             is_synthetic=readiness.is_synthetic,
         )
 
-        # 4. Generate PDF publication
+        # 3B. Plain-Language Guidance for Business Owners
+        plain_lang = PulseInsightEngine.generate_plain_language_narrative(
+            kpi_payload=kpis,
+            business_name=biz.name,
+            period_label=period_label,
+            watermark_status=readiness.readiness_status.value,
+            is_synthetic=readiness.is_synthetic,
+        )
+
+        init_approval = "PENDING_APPROVAL" if schedule_id else "DRAFT"
+
+        # 4. Generate PDF publication (11 distinct sections)
         pdf_bytes, pdf_hash = PulsePDFGenerator.generate_pdf_report(
             report_id=report_id,
             business_name=biz.name,
@@ -273,6 +798,9 @@ class PulseService:
             executive_summary=exec_summary,
             watermark_status=readiness.readiness_status.value,
             currency=biz.currency or "USD",
+            approval_status=init_approval,
+            plain_language_narrative=plain_lang,
+            report_type_label=report_type.value.replace("_", " ").title(),
         )
 
         token_expiry = now_utc + timedelta(days=30)  # Secure link valid 30 days
@@ -301,7 +829,11 @@ class PulseService:
                 "watermark_cutoff": (
                     readiness.effective_complete_through_dt.isoformat()
                     if readiness.effective_complete_through_dt
-                    else (readiness.latest_observed_date.isoformat() if readiness.latest_observed_date else None)
+                    else (
+                        readiness.latest_observed_date.isoformat()
+                        if readiness.latest_observed_date
+                        else None
+                    )
                 ),
                 "readiness_status": readiness.readiness_status.value,
                 "is_synthetic": readiness.is_synthetic,
@@ -309,6 +841,19 @@ class PulseService:
                 "created_by": created_by,
                 "generated_at": now_utc.isoformat(),
                 "idempotency_key": idempotency_key,
+                "approval_status": init_approval,
+                "approved_at": None,
+                "approved_by": None,
+                "sharing_status": "GENERATED",
+                "sharing_history": [
+                    {
+                        "status": "GENERATED",
+                        "channel": "SYSTEM",
+                        "timestamp": now_utc.isoformat(),
+                        "notes": "Report card and PDF compiled",
+                    }
+                ],
+                "plain_language_narrative": {k: v.model_dump() for k, v in plain_lang.items()},
             },
             access_token=access_token,
             token_expires_at=token_expiry,
@@ -333,23 +878,49 @@ class PulseService:
             raise FileNotFoundError(f"Report '{report_id}' does not exist.")
 
         if not business_id and not access_token:
-            raise PermissionError("Authorization required: either business_id or access_token must be provided.")
+            raise PermissionError(
+                "Authorization required: either business_id or access_token must be provided."
+            )
 
         if business_id and report.business_id != business_id:
-            raise PermissionError(f"Access denied: You do not have permission to access report '{report_id}'.")
+            raise PermissionError(
+                f"Access denied: You do not have permission to access report '{report_id}'."
+            )
 
         if access_token:
             if report.access_token != access_token:
                 raise PermissionError("Access denied: Invalid report access token.")
             now_utc = datetime.now(UTC)
             if report.token_expires_at:
-                exp = report.token_expires_at if report.token_expires_at.tzinfo else report.token_expires_at.replace(tzinfo=UTC)
+                exp = (
+                    report.token_expires_at
+                    if report.token_expires_at.tzinfo
+                    else report.token_expires_at.replace(tzinfo=UTC)
+                )
                 if exp < now_utc:
                     raise ValueError("Report access token has expired.")
 
-        deliv_count = session.execute(
-            select(func.count(PulseDeliveryLog.id)).where(PulseDeliveryLog.report_id == report.id)
-        ).scalar() or 0
+        deliv_count = (
+            session.execute(
+                select(func.count(PulseDeliveryLog.id)).where(
+                    PulseDeliveryLog.report_id == report.id
+                )
+            ).scalar()
+            or 0
+        )
+
+        prov = report.data_provenance_json or {}
+        appr_status = prov.get("approval_status", "DRAFT")
+        appr_at = prov.get("approved_at")
+        appr_by = prov.get("approved_by")
+        shar_status = prov.get("sharing_status", "GENERATED")
+        shar_hist = prov.get("sharing_history", [])
+        raw_narrative = prov.get("plain_language_narrative", {})
+        plain_narrative = {}
+        if isinstance(raw_narrative, dict):
+            for k, v in raw_narrative.items():
+                if isinstance(v, dict):
+                    plain_narrative[k] = PlainLanguageGuidance(**v)
 
         return PulseReportDetail(
             id=report.id,
@@ -358,8 +929,12 @@ class PulseService:
             report_type=ReportType(report.report_type),
             period_start=report.period_start.isoformat(),
             period_end=report.period_end.isoformat(),
-            comparison_period_start=report.comparison_period_start.isoformat() if report.comparison_period_start else None,
-            comparison_period_end=report.comparison_period_end.isoformat() if report.comparison_period_end else None,
+            comparison_period_start=report.comparison_period_start.isoformat()
+            if report.comparison_period_start
+            else None,
+            comparison_period_end=report.comparison_period_end.isoformat()
+            if report.comparison_period_end
+            else None,
             kpi_payload=PulseKPIPayload(**report.kpi_payload),
             insights=[PulseInsightItem(**item) for item in report.insights_json],
             executive_summary=report.executive_summary,
@@ -371,6 +946,12 @@ class PulseService:
             token_expires_at=report.token_expires_at.isoformat(),
             created_at=report.created_at.isoformat() if report.created_at else "",
             deliveries_count=deliv_count,
+            approval_status=appr_status,
+            approved_at=appr_at,
+            approved_by=appr_by,
+            sharing_status=shar_status,
+            sharing_history=shar_hist,
+            plain_language_narrative=plain_narrative,
         )
 
     @classmethod
@@ -383,7 +964,11 @@ class PulseService:
             raise FileNotFoundError("Report not found for token.")
         now_utc = datetime.now(UTC)
         if report.token_expires_at:
-            exp = report.token_expires_at if report.token_expires_at.tzinfo else report.token_expires_at.replace(tzinfo=UTC)
+            exp = (
+                report.token_expires_at
+                if report.token_expires_at.tzinfo
+                else report.token_expires_at.replace(tzinfo=UTC)
+            )
             if exp < now_utc:
                 raise ValueError("Report access token has expired.")
         return cls.get_report(session, report_id=report.id, access_token=token)
@@ -406,24 +991,35 @@ class PulseService:
             raise FileNotFoundError(f"Report '{report_id}' does not exist.")
 
         if not business_id and not access_token:
-            raise PermissionError("Authorization required: either business_id or access_token must be provided.")
+            raise PermissionError(
+                "Authorization required: either business_id or access_token must be provided."
+            )
 
         if business_id and report.business_id != business_id:
-            raise PermissionError(f"Access denied: You do not have permission to access report '{report_id}'.")
+            raise PermissionError(
+                f"Access denied: You do not have permission to access report '{report_id}'."
+            )
 
         if access_token:
             if report.access_token != access_token:
                 raise PermissionError("Access denied: Invalid report access token.")
             now_utc = datetime.now(UTC)
             if report.token_expires_at:
-                exp = report.token_expires_at if report.token_expires_at.tzinfo else report.token_expires_at.replace(tzinfo=UTC)
+                exp = (
+                    report.token_expires_at
+                    if report.token_expires_at.tzinfo
+                    else report.token_expires_at.replace(tzinfo=UTC)
+                )
                 if exp < now_utc:
                     raise ValueError("Report access token has expired.")
 
         if not report.pdf_file_bytes:
-            raise FileNotFoundError(f"PDF artifact for report '{report_id}' is missing or not generated.")
+            raise FileNotFoundError(
+                f"PDF artifact for report '{report_id}' is missing or not generated."
+            )
 
         import re
+
         safe_title = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", report.report_title.replace("—", "-"))
         filename = f"NEXUS_Pulse_{safe_title}.pdf"
         return report.pdf_file_bytes, filename
@@ -437,7 +1033,9 @@ class PulseService:
         page_size: int = 20,
     ) -> tuple[list[PulseReportListItem], int]:
         """List generated reports history for tenant."""
-        count_stmt = select(func.count(PulseGeneratedReport.id)).where(PulseGeneratedReport.business_id == business_id)
+        count_stmt = select(func.count(PulseGeneratedReport.id)).where(
+            PulseGeneratedReport.business_id == business_id
+        )
         total = session.execute(count_stmt).scalar() or 0
 
         stmt = (
@@ -451,9 +1049,15 @@ class PulseService:
 
         items = []
         for r in reports:
-            deliv_count = session.execute(
-                select(func.count(PulseDeliveryLog.id)).where(PulseDeliveryLog.report_id == r.id)
-            ).scalar() or 0
+            deliv_count = (
+                session.execute(
+                    select(func.count(PulseDeliveryLog.id)).where(
+                        PulseDeliveryLog.report_id == r.id
+                    )
+                ).scalar()
+                or 0
+            )
+            prov = r.data_provenance_json or {}
             items.append(
                 PulseReportListItem(
                     id=r.id,
@@ -467,9 +1071,295 @@ class PulseService:
                     access_token=r.access_token,
                     token_expires_at=r.token_expires_at.isoformat(),
                     deliveries_count=deliv_count,
+                    approval_status=prov.get("approval_status", "DRAFT"),
+                    sharing_status=prov.get("sharing_status", "GENERATED"),
                 )
             )
         return items, total
+
+    @classmethod
+    def approve_report(
+        cls,
+        session: Session,
+        business_id: str,
+        report_id: str,
+        approved_by: str = "Owner",
+        notes: str | None = None,
+    ) -> PulseReportDetail:
+        """Sign off and approve report card for local sharing."""
+        report = session.execute(
+            select(PulseGeneratedReport).where(
+                PulseGeneratedReport.id == report_id,
+                PulseGeneratedReport.business_id == business_id,
+            )
+        ).scalar_one_or_none()
+        if not report:
+            raise FileNotFoundError(f"Report '{report_id}' not found for business '{business_id}'.")
+
+        now_utc = datetime.now(UTC)
+        prov = dict(report.data_provenance_json or {})
+        prov["approval_status"] = "APPROVED"
+        prov["approved_at"] = now_utc.isoformat()
+        prov["approved_by"] = approved_by
+        if prov.get("sharing_status") in ("GENERATED", "DRAFT"):
+            prov["sharing_status"] = "APPROVED"
+
+        history = list(prov.get("sharing_history") or [])
+        history.append(
+            {
+                "status": "APPROVED",
+                "channel": "SYSTEM",
+                "timestamp": now_utc.isoformat(),
+                "approved_by": approved_by,
+                "notes": notes or "Owner approved report card",
+            }
+        )
+        prov["sharing_history"] = history
+        report.data_provenance_json = prov
+
+        # Re-generate PDF so it embeds the [APPROVED BY OWNER] badge
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
+        biz_name = biz.name if biz else "Merchant"
+        currency = biz.currency if biz else "USD"
+        kpis = PulseKPIPayload(**report.kpi_payload)
+        insights = [PulseInsightItem(**item) for item in report.insights_json]
+        period_label = (
+            f"{report.period_start.strftime('%b %d')} - {report.period_end.strftime('%b %d, %Y')}"
+        )
+
+        pdf_bytes, pdf_hash = PulsePDFGenerator.generate_pdf_report(
+            report_id=report.id,
+            business_name=biz_name,
+            period_label=period_label,
+            kpi_payload=kpis,
+            insights=insights,
+            executive_summary=report.executive_summary,
+            watermark_status=report.watermark_status,
+            currency=currency,
+            approval_status="APPROVED",
+            plain_language_narrative=prov.get("plain_language_narrative"),
+            report_type_label=report.report_type.replace("_", " ").title(),
+        )
+        report.pdf_file_bytes = pdf_bytes
+        report.pdf_sha256 = pdf_hash
+        session.commit()
+
+        # Log governance event via chained audit ledger
+        try:
+            from app.services.governance_audit_service import GovernanceAuditService
+
+            GovernanceAuditService.record_event(
+                db=session,
+                business_id=business_id,
+                organization_id=report.organization_id,
+                event_type="PULSE_REPORT_APPROVED",
+                entity_type="pulse_report",
+                entity_id=report.id,
+                actor_id=approved_by,
+                actor_role="owner",
+                payload_dict={
+                    "report_type": report.report_type,
+                    "report_title": report.report_title,
+                    "pdf_sha256": report.pdf_sha256,
+                },
+                idempotency_key=f"pulse-approve-{report.id}",
+                auto_commit=True,
+            )
+        except (SQLAlchemyError, ValueError, HTTPException) as exc:
+            session.rollback()
+            logger.warning(
+                "Failed to record governance audit event for Pulse report %s: %s",
+                report.id,
+                exc,
+            )
+
+        return cls.get_report(session, report_id=report.id, business_id=business_id)
+
+    @classmethod
+    def update_sharing_status(
+        cls,
+        session: Session,
+        business_id: str,
+        report_id: str,
+        status: str,  # OPENED_FOR_SHARING, CONFIRMED_SENT
+        channel: DeliveryChannel = DeliveryChannel.WHATSAPP,
+        recipient_name: str | None = None,
+        recipient_destination: str | None = None,
+        notes: str | None = None,
+    ) -> PulseReportDetail:
+        """Update sharing status and log audit trail in pulse_delivery_logs."""
+        report = session.execute(
+            select(PulseGeneratedReport).where(
+                PulseGeneratedReport.id == report_id,
+                PulseGeneratedReport.business_id == business_id,
+            )
+        ).scalar_one_or_none()
+        if not report:
+            raise FileNotFoundError(f"Report '{report_id}' not found.")
+
+        now_utc = datetime.now(UTC)
+        channel_str = channel.value if isinstance(channel, Enum) else channel
+        status_str = status.value if isinstance(status, Enum) else status
+        prov = dict(report.data_provenance_json or {})
+        prov["sharing_status"] = status_str
+        history = list(prov.get("sharing_history") or [])
+        history.append(
+            {
+                "status": status_str,
+                "channel": channel_str,
+                "timestamp": now_utc.isoformat(),
+                "recipient_name": recipient_name,
+                "recipient_destination": recipient_destination,
+                "notes": notes,
+            }
+        )
+        prov["sharing_history"] = history
+        report.data_provenance_json = prov
+
+        # Record in pulse_delivery_logs so it appears in the delivery history tab
+        log_status = (
+            DeliveryStatus.CONFIRMED_SENT.value
+            if status_str == "CONFIRMED_SENT"
+            else DeliveryStatus.OPENED_FOR_SHARING.value
+        )
+        deliv_log = PulseDeliveryLog(
+            report_id=report.id,
+            business_id=business_id,
+            organization_id=report.organization_id,
+            channel=channel_str,
+            recipient_destination=recipient_destination or "Owner WhatsApp",
+            recipient_name=recipient_name or "Business Owner",
+            status=log_status,
+            attempts=1,
+            dispatched_at=now_utc if status_str == "CONFIRMED_SENT" else None,
+            delivered_at=now_utc if status_str == "CONFIRMED_SENT" else None,
+            metadata_json={
+                "flow": "zero_cost_manual_whatsapp",
+                "sharing_state": status_str,
+                "notes": notes
+                or (
+                    "Owner manually attached PDF and confirmed sent"
+                    if status_str == "CONFIRMED_SENT"
+                    else "Opened WhatsApp web/app with pre-filled summary"
+                ),
+            },
+        )
+        session.add(deliv_log)
+        session.commit()
+
+        return cls.get_report(session, report_id=report.id, business_id=business_id)
+
+    @classmethod
+    def get_whatsapp_share_details(
+        cls,
+        session: Session,
+        business_id: str,
+        report_id: str,
+        destination: str | None = None,
+        recipient_name: str | None = None,
+    ) -> PulseWhatsAppShareResponse:
+        """
+        Generate zero-cost manual WhatsApp sharing links and structured message text.
+        Transitions sharing state to OPENED_FOR_SHARING.
+        """
+        import re
+        import urllib.parse
+
+        report = session.execute(
+            select(PulseGeneratedReport).where(
+                PulseGeneratedReport.id == report_id,
+                PulseGeneratedReport.business_id == business_id,
+            )
+        ).scalar_one_or_none()
+        if not report:
+            raise FileNotFoundError(f"Report '{report_id}' not found.")
+
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
+        biz_name = biz.name if biz else "Merchant"
+        kpi_data = report.kpi_payload
+        fin = kpi_data.get("financial", {})
+        cust = kpi_data.get("customer", {})
+        churn = kpi_data.get("churn", {})
+
+        tot_rev = fin.get("total_revenue", {}).get("formatted_value", "$0.00")
+        orders = fin.get("total_orders", {}).get("formatted_value", "0")
+        aov = fin.get("average_order_value", {}).get("formatted_value", "$0.00")
+        growth = fin.get("revenue_growth", {}).get("formatted_value", "N/A")
+        active = cust.get("active_customers", {}).get("formatted_value", "0")
+        repeat_r = cust.get("repeat_purchase_rate", {}).get("formatted_value", "0%")
+        crit_risk = churn.get("critical_risk_customers", {}).get("formatted_value", "0")
+        rev_risk = churn.get("revenue_at_risk", {}).get("formatted_value", "$0.00")
+
+        period_label = (
+            f"{report.period_start.strftime('%b %d')} - {report.period_end.strftime('%b %d, %Y')}"
+        )
+
+        # Clean, engaging WhatsApp message text with formatting and emojis
+        msg_lines = [
+            f"📊 *NEXUS Pulse — {biz_name} Report Card*",
+            f"🗓️ *Period:* {period_label}",
+            "────────────────────────",
+            f"💰 *Total Sales:* {tot_rev} ({growth} vs baseline)",
+            f"📦 *Completed Orders:* {orders} (AOV: {aov})",
+            f"👥 *Active Buyers:* {active} (Repeat Rate: {repeat_r})",
+            f"⚠️ *At-Risk Customers:* {crit_risk} accounts ({rev_risk} exposure)",
+            "────────────────────────",
+            "📎 *Report Card PDF:* Please see the attached report file for full breakdown.",
+            "",
+            "_Generated locally on private NEXUS infrastructure. Zero cloud exposure._",
+        ]
+        formatted_summary = "\n".join(msg_lines)
+        encoded_text = urllib.parse.quote(formatted_summary)
+
+        phone_param = ""
+        clean_phone = ""
+        if destination:
+            clean_phone = re.sub(r"[^\d]", "", destination)
+            phone_param = f"&phone={clean_phone}"
+
+        # Links for WhatsApp native app and Web WhatsApp
+        whatsapp_url = f"whatsapp://send?text={encoded_text}{phone_param}"
+        web_whatsapp_url = (
+            f"https://web.whatsapp.com/send?phone={clean_phone}&text={encoded_text}"
+            if clean_phone
+            else f"https://web.whatsapp.com/send?text={encoded_text}"
+        )
+
+        instructions = [
+            "1. Download your report card PDF using the Download PDF button.",
+            "2. Click 'Open in WhatsApp' or 'Open in WhatsApp Web' below to launch WhatsApp with your pre-filled summary.",
+            "3. In WhatsApp, attach the downloaded PDF from your computer and tap Send.",
+            "4. Return to NEXUS and click 'Mark as Sent' to record your delivery in the audit log.",
+        ]
+
+        # Transition state to OPENED_FOR_SHARING if currently GENERATED or APPROVED
+        prov = dict(report.data_provenance_json or {})
+        cur_sharing = prov.get("sharing_status", "GENERATED")
+        if cur_sharing in ("GENERATED", "APPROVED"):
+            cls.update_sharing_status(
+                session=session,
+                business_id=business_id,
+                report_id=report.id,
+                status="OPENED_FOR_SHARING",
+                channel=DeliveryChannel.WHATSAPP,
+                recipient_name=recipient_name,
+                recipient_destination=destination,
+                notes="Opened WhatsApp sharing modal / link",
+            )
+
+        return PulseWhatsAppShareResponse(
+            report_id=report.id,
+            recipient_destination=destination,
+            recipient_name=recipient_name,
+            formatted_summary=formatted_summary,
+            whatsapp_url=whatsapp_url,
+            web_whatsapp_url=web_whatsapp_url,
+            instructions=instructions,
+        )
 
     # --------------------------------------------------------------------------
     # SCHEDULE MANAGEMENT
@@ -484,7 +1374,9 @@ class PulseService:
         created_by: str = "User",
     ) -> PulseScheduleResponse:
         """Create a new reporting automation schedule."""
-        biz = session.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
         if not biz:
             raise ValueError(f"Business '{business_id}' does not exist.")
 
@@ -529,7 +1421,8 @@ class PulseService:
         """Update an existing reporting schedule."""
         sched = session.execute(
             select(PulseReportSchedule).where(
-                PulseReportSchedule.id == schedule_id, PulseReportSchedule.business_id == business_id
+                PulseReportSchedule.id == schedule_id,
+                PulseReportSchedule.business_id == business_id,
             )
         ).scalar_one_or_none()
         if not sched:
@@ -575,7 +1468,8 @@ class PulseService:
         """Cancel and delete a schedule."""
         sched = session.execute(
             select(PulseReportSchedule).where(
-                PulseReportSchedule.id == schedule_id, PulseReportSchedule.business_id == business_id
+                PulseReportSchedule.id == schedule_id,
+                PulseReportSchedule.business_id == business_id,
             )
         ).scalar_one_or_none()
         if not sched:
@@ -616,7 +1510,9 @@ class PulseService:
         if not report:
             raise ValueError(f"Report '{data.report_id}' not found in business '{business_id}'.")
 
-        biz = session.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
         biz_name = biz.name if biz else "Business"
 
         report_url = f"{base_url}/pulse/reports/{report.id}?token={report.access_token}"
@@ -641,13 +1537,19 @@ class PulseService:
         _ = dispatcher.dispatch(session, payload, data.channel)
 
         # Retrieve the newly written log row
-        log_entry = session.execute(
-            select(PulseDeliveryLog).where(
-                PulseDeliveryLog.report_id == report.id,
-                PulseDeliveryLog.channel == data.channel.value,
-                PulseDeliveryLog.recipient_destination == data.destination,
-            ).order_by(desc(PulseDeliveryLog.id))
-        ).scalars().first()
+        log_entry = (
+            session.execute(
+                select(PulseDeliveryLog)
+                .where(
+                    PulseDeliveryLog.report_id == report.id,
+                    PulseDeliveryLog.channel == data.channel.value,
+                    PulseDeliveryLog.recipient_destination == data.destination,
+                )
+                .order_by(desc(PulseDeliveryLog.id))
+            )
+            .scalars()
+            .first()
+        )
 
         if not log_entry:
             raise HTTPException(
@@ -666,7 +1568,9 @@ class PulseService:
         page_size: int = 50,
     ) -> tuple[list[PulseDeliveryLogItem], int]:
         """List delivery history audit trail."""
-        count_stmt = select(func.count(PulseDeliveryLog.id)).where(PulseDeliveryLog.business_id == business_id)
+        count_stmt = select(func.count(PulseDeliveryLog.id)).where(
+            PulseDeliveryLog.business_id == business_id
+        )
         if report_id:
             count_stmt = count_stmt.where(PulseDeliveryLog.report_id == report_id)
         total = session.execute(count_stmt).scalar() or 0
@@ -674,7 +1578,9 @@ class PulseService:
         stmt = select(PulseDeliveryLog).where(PulseDeliveryLog.business_id == business_id)
         if report_id:
             stmt = stmt.where(PulseDeliveryLog.report_id == report_id)
-        stmt = stmt.order_by(desc(PulseDeliveryLog.id)).offset((page - 1) * page_size).limit(page_size)
+        stmt = (
+            stmt.order_by(desc(PulseDeliveryLog.id)).offset((page - 1) * page_size).limit(page_size)
+        )
 
         rows = session.execute(stmt).scalars().all()
         return [cls._to_delivery_log_item(r) for r in rows], total
@@ -702,7 +1608,9 @@ class PulseService:
         if not report:
             raise ValueError(f"Report '{log_entry.report_id}' not found.")
 
-        biz = session.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
         biz_name = biz.name if biz else "Business"
 
         report_url = f"{base_url}/pulse/reports/{report.id}?token={report.access_token}"
@@ -754,7 +1662,9 @@ class PulseService:
         data: PulseRecipientOptRequest,
     ) -> PulseRecipientItem:
         """Register or update recipient opt status."""
-        biz = session.execute(select(Business).where(Business.id == business_id)).scalar_one_or_none()
+        biz = session.execute(
+            select(Business).where(Business.id == business_id)
+        ).scalar_one_or_none()
         if not biz:
             raise ValueError(f"Business '{business_id}' does not exist.")
 
@@ -834,9 +1744,6 @@ class PulseService:
         Inspect connection and readiness status across all 3 notification channels.
         Checks tenant-bound encrypted credentials and active environment settings.
         """
-        from app.analytics.pulse.notifications.email import EmailNotificationAdapter
-        from app.analytics.pulse.notifications.telegram import TelegramNotificationAdapter
-        from app.analytics.pulse.notifications.whatsapp import WhatsAppNotificationAdapter
         from app.core.kms import EnvelopeEncryptionEngine, get_kms_provider
 
         kms = get_kms_provider()
@@ -870,7 +1777,8 @@ class PulseService:
                     "from_email": decrypted.get("from_email"),
                     "use_mailpit": decrypted.get("use_mailpit", False),
                 }
-            except Exception:
+            except (KMSError, ValueError, TypeError) as exc:
+                logger.warning("Failed to decrypt pulse_email credentials for %s: %s", business_id, exc)
                 email_details = {"error": "Failed to decrypt credentials"}
 
         if getattr(email_adapter, "is_mailpit", False):
@@ -918,7 +1826,8 @@ class PulseService:
                 raw_token = decrypted.get("bot_token", "")
                 masked = f"***{raw_token[-6:]}" if len(raw_token) > 6 else "***"
                 tg_details = {"bot_token_masked": masked, "tenant_configured": True}
-            except Exception:
+            except (KMSError, ValueError, TypeError) as exc:
+                logger.warning("Failed to decrypt pulse_telegram credentials for %s: %s", business_id, exc)
                 tg_details = {"error": "Failed to decrypt credentials"}
 
         if is_tg_live:
@@ -965,7 +1874,8 @@ class PulseService:
                     "business_account_id": decrypted.get("business_account_id"),
                     "tenant_configured": True,
                 }
-            except Exception:
+            except (KMSError, ValueError, TypeError) as exc:
+                logger.warning("Failed to decrypt pulse_whatsapp credentials for %s: %s", business_id, exc)
                 wa_details = {"error": "Failed to decrypt credentials"}
 
         if is_wa_live:
@@ -998,16 +1908,18 @@ class PulseService:
         """
         Securely configure channel credentials for this tenant using AES-256-GCM envelope encryption.
         """
-        from app.analytics.pulse.notifications.email import EmailNotificationAdapter
         from app.analytics.pulse.notifications.telegram import TelegramNotificationAdapter
-        from app.analytics.pulse.notifications.whatsapp import WhatsAppNotificationAdapter
 
         provider_name = f"pulse_{data.channel.value.lower()}"
         account_id = f"{data.channel.value.lower()}_{business_id}"
 
         if data.channel == DeliveryChannel.EMAIL:
             if data.use_mailpit:
-                mailpit_host = data.smtp_host.strip() if data.smtp_host else os.environ.get("SMTP_HOST", "nexus_mailpit_local")
+                mailpit_host = (
+                    data.smtp_host.strip()
+                    if data.smtp_host
+                    else os.environ.get("SMTP_HOST", "nexus_mailpit_local")
+                )
                 creds = {
                     "smtp_host": mailpit_host,
                     "smtp_port": data.smtp_port or int(os.environ.get("SMTP_PORT", "1025")),
@@ -1041,7 +1953,9 @@ class PulseService:
             creds = {
                 "phone_number_id": data.whatsapp_phone_number_id.strip(),
                 "api_token": data.whatsapp_api_token.strip(),
-                "business_account_id": data.whatsapp_business_account_id.strip() if data.whatsapp_business_account_id else None,
+                "business_account_id": data.whatsapp_business_account_id.strip()
+                if data.whatsapp_business_account_id
+                else None,
             }
         else:
             raise ValueError(f"Unsupported channel: {data.channel}")
@@ -1139,7 +2053,7 @@ class PulseService:
                     normalized_destination=normalized,
                     metadata={"provider": "whatsapp_e164"},
                 )
-        except Exception as e:
+        except ValueError as e:
             return PulseDestinationVerifyResponse(
                 valid=False,
                 channel=channel,

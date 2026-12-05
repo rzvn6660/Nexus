@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Optional, TYPE_CHECKING
 from uuid import uuid4
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -116,6 +117,10 @@ class InventoryMovement(Base, TimestampMixin):
     )
     approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     journal_entry_id: Mapped[Optional[str]] = mapped_column(
         String(36),
         ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),

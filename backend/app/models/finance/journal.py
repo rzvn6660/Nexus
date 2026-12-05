@@ -11,6 +11,8 @@ from enum import Enum
 from typing import List, Optional, TYPE_CHECKING
 from uuid import uuid4
 from sqlalchemy import (
+    BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -19,6 +21,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     UniqueConstraint,
     event,
@@ -48,6 +51,8 @@ class JournalSourceType(str, Enum):
     POS_REFUND = "POS_REFUND"
     EXPENSE = "EXPENSE"
     OPENING_BALANCE = "OPENING_BALANCE"
+    BANK_ADJUSTMENT = "BANK_ADJUSTMENT"
+    FX_REVALUATION = "FX_REVALUATION"
     REVERSAL = "REVERSAL"
     PERIOD_CLOSE = "PERIOD_CLOSE"
 
@@ -136,6 +141,24 @@ class JournalEntry(Base, TimestampMixin):
     )
     prev_hash: Mapped[Optional[str]] = mapped_column(
         String(64), nullable=True, doc="SHA-256 hash of preceding posted entry (tamper-evident chain)"
+    )
+    chain_sequence: Mapped[Optional[int]] = mapped_column(
+        BigInteger, nullable=True, doc="Monotonic per-business sequence number for posted entries"
+    )
+    hash_version: Mapped[int] = mapped_column(
+        SmallInteger, default=1, server_default="1", nullable=False, doc="Hash specification version (1=legacy, 2=R1 RFC 8785)"
+    )
+    signature_hex: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True, doc="HMAC-SHA256 or Ed25519 signature over entry_hash"
+    )
+    signature_key_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, doc="Key identifier used to sign entry_hash"
+    )
+    signature_algorithm: Mapped[Optional[str]] = mapped_column(
+        String(32), nullable=True, doc="Signature algorithm identifier (e.g. hmac-sha256, ed25519)"
+    )
+    is_self_approved: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False, doc="True if posted under sole-proprietor/system/emergency exception"
     )
 
     # Relationships
