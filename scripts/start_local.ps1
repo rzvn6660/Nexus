@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 # NEXUS — One-Command Zero-Cost Local Operations Startup Script (PowerShell)
 #
 # Launches the complete NEXUS platform locally with ₹0 budget:
@@ -70,12 +70,21 @@ Write-Host "      ✓ Local storage paths verified." -ForegroundColor Green
 
 # 4. Launch Docker Compose Stack
 Write-Host "`n[4/6] Starting zero-cost infrastructure..." -ForegroundColor Yellow
+$composeCmd = if (Get-Command docker-compose -ErrorAction SilentlyContinue) { "docker-compose" } else { "docker compose" }
 if ($Backing) {
     Write-Host "      Starting backing services: postgres, redis, mailpit..." -ForegroundColor Gray
-    docker compose -f docker-compose.local.yml up -d postgres redis mailpit
+    if ($composeCmd -eq "docker-compose") {
+        docker-compose -f docker-compose.local.yml up -d postgres redis mailpit
+    } else {
+        docker compose -f docker-compose.local.yml up -d postgres redis mailpit
+    }
 } else {
     Write-Host "      Starting complete stack: postgres, redis, mailpit, backend, scheduler, frontend..." -ForegroundColor Gray
-    docker compose -f docker-compose.local.yml up -d
+    if ($composeCmd -eq "docker-compose") {
+        docker-compose -f docker-compose.local.yml up -d
+    } else {
+        docker compose -f docker-compose.local.yml up -d
+    }
 }
 
 # 5. Wait for Health Probes
@@ -87,7 +96,7 @@ $dbHealthy = $false
 while ($attempt -lt $maxAttempts -and -not $dbHealthy) {
     Start-Sleep -Seconds 2
     $attempt++
-    $pgStatus = docker inspect --format='{{json .State.Health.Status}}' nexus_postgres_local 2>$null
+    $pgStatus = docker inspect --format '{{json .State.Health.Status}}' nexus_postgres_local 2>$null
     if ($pgStatus -match "healthy") {
         $dbHealthy = $true
     } else {

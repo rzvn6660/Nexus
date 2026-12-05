@@ -42,7 +42,7 @@ services:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-${STAGING_DB_PASSWORD:?Operational Error - POSTGRES_PASSWORD or STAGING_DB_PASSWORD must be provided in staging environment}}"
       POSTGRES_DB: ${POSTGRES_DB:-nexus_staging_db}
     volumes:
-      - nexus_postgres_staging_data:/var/lib/postgresql/data
+      - nexus_postgres_staging_r7_data:/var/lib/postgresql/data
       - ./initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexus_staging_user} -d ${POSTGRES_DB:-nexus_staging_db}"]
@@ -226,9 +226,9 @@ services:
       - nexus-staging-network
 
 volumes:
-  nexus_postgres_staging_data:
-    name: nexus_postgres_staging_data
-    driver: local
+  nexus_postgres_staging_r7_data:
+    external: true
+    name: nexus_postgres_staging_r7_data
   nexus_backend_staging_data:
     name: nexus_backend_staging_data
     driver: local

@@ -10,6 +10,7 @@ Executes end-to-end verification of Phase 8 against a fresh disposable PostgreSQ
    - Cryptographic challenge generation and persistence in batch.authorization_record (restart resilient)
    - Persistent nonce consumption: atomic insertion into merchant_import_approval_nonces
    - Replay attack rejection across simulated server restart (wiped memory cache)
+   - Synchronized two-worker concurrent approval drill (batch row-lock serialization, verified single execution in database)
    - Rollback integrity: preserves pre-existing records, restores prior state, deletes newly created records
    - Ledger immutability protection: prevents rollback when posted journal entries exist
    - AES-256-GCM authenticated backup drill: correct key, wrong key rejection, tampered ciphertext rejection
@@ -18,6 +19,7 @@ Executes end-to-end verification of Phase 8 against a fresh disposable PostgreSQ
 8. Drops disposable database and verifies protected databases remain 100% untouched.
 """
 
+import concurrent.futures
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import io
@@ -26,6 +28,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 import uuid
 import psycopg
 from sqlalchemy import create_engine, select, delete, text
@@ -68,7 +72,7 @@ from app.services.merchant_onboarding_service import (
 )
 
 PG_HOST = "127.0.0.1"
-PG_PORT = 5432
+PG_PORT = 5434
 PG_USER = "nexus_user"
 PG_PASSWORD = "nexus_password"
 ADMIN_DB = "postgres"
@@ -94,27 +98,38 @@ def main():
     print("NEXUS PHASE 8 — POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL")
     print("=" * 80)
 
-    # 1. Verify Protected Databases
-    print("\n[STEP 1] Auditing protected databases...")
-    conn = psycopg.connect(
+    db_created_by_this_run = False
+    db_dropped_successfully = False
+    protected_audit_successful = False
+    workers_active_or_timed_out = False
+    engine = None
+    db = None
+
+    # 1. Verify Protected Databases & Check Target Database
+    print("\n[STEP 1] Auditing protected databases and checking target database...")
+    with psycopg.connect(
         host=PG_HOST, port=PG_PORT, user=PG_USER, password=PG_PASSWORD, dbname=ADMIN_DB, autocommit=True
-    )
-    with conn.cursor() as cur:
-        cur.execute("SELECT datname FROM pg_database;")
-        existing_dbs = {row[0] for row in cur.fetchall()}
-        for p_db in PROTECTED_DBS:
-            if p_db not in existing_dbs:
-                print(f"  [WARN] Protected database '{p_db}' does not exist.")
-            else:
-                print(f"  [PROTECTED] Found '{p_db}'. It will remain 100% untouched.")
+    ) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT datname FROM pg_database;")
+            existing_dbs = {row[0] for row in cur.fetchall()}
+            for p_db in PROTECTED_DBS:
+                if p_db not in existing_dbs:
+                    print(f"  [WARN] Protected database '{p_db}' does not exist.")
+                else:
+                    print(f"  [PROTECTED] Found '{p_db}'. It will remain 100% untouched.")
 
-        # If previous disposable DB exists from earlier run, drop it cleanly
-        if DISPOSABLE_DB in existing_dbs:
-            print(f"  [CLEANUP] Dropping previous disposable DB '{DISPOSABLE_DB}'...")
-            cur.execute(f"DROP DATABASE {DISPOSABLE_DB} WITH (FORCE);")
+            # Safety check: target database must not already exist
+            if DISPOSABLE_DB in existing_dbs:
+                raise RuntimeError(
+                    f"Safety check failed: target disposable database '{DISPOSABLE_DB}' already exists. "
+                    "Aborting rehearsal before modification to prevent destructive overwrites. "
+                    "The operator must investigate and clean up the existing database manually."
+                )
 
-        print(f"  [CREATE] Creating fresh disposable acceptance database '{DISPOSABLE_DB}'...")
-        cur.execute(f"CREATE DATABASE {DISPOSABLE_DB};")
+            print(f"  [CREATE] Creating fresh disposable acceptance database '{DISPOSABLE_DB}'...")
+            cur.execute(f"CREATE DATABASE {DISPOSABLE_DB};")
+            db_created_by_this_run = True
 
     disposable_url = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{DISPOSABLE_DB}"
     print(f"  [SUCCESS] Disposable database created: {disposable_url}")
@@ -283,6 +298,182 @@ def main():
         # Reset status back to IMPORTED for rollback drill
         batch_check.status = "IMPORTED"
         db.commit()
+
+        # Concurrency Drill: Synchronized Two-Worker Concurrent Approval & Replay Protection
+        print("\n  [DRILL] Starting synchronized two-worker concurrent approval drill...")
+        conc_csv = (
+            b"customer_code,name,email,city,customer_segment,acquisition_date\n"
+            b"C_CONCUR_01,Concurrent Race Customer,concur@race.internal,Concur City,VIP,2026-03-01\n"
+        )
+        conc_intake = MerchantOnboardingService.inspect_and_stage_file(
+            "concurrent_customers.csv", conc_csv, biz.id
+        )
+        conc_preview = MerchantOnboardingService.validate_and_preview_batch(
+            db=db,
+            business_id=biz.id,
+            organization_id=biz.organization_id,
+            owner_user_id=owner.id,
+            file_id=conc_intake.file_id,
+            target_domain="customers",
+            column_mapping={
+                "customer_code": "customer_code",
+                "name": "name",
+                "email": "email",
+                "city": "city",
+                "customer_segment": "customer_segment",
+                "acquisition_date": "acquisition_date",
+            },
+        )
+        conc_challenge = MerchantOnboardingService.generate_authorization_challenge(
+            db=db,
+            business_id=biz.id,
+            organization_id=biz.organization_id,
+            owner_user_id=owner.id,
+            batch_id=conc_preview.batch_id,
+        )
+        conc_signed = MerchantOnboardingService.sign_authorization_challenge(
+            db=db,
+            business_id=biz.id,
+            organization_id=biz.organization_id,
+            owner_user_id=owner.id,
+            batch_id=conc_preview.batch_id,
+            owner_signature="Postgres Owner Sign",
+        )
+        conc_nonce = conc_signed.challenge_payload["nonce"]
+
+        # Ensure all staging and challenge state is committed across transaction boundaries
+        db.commit()
+
+        # Confirm staged batch and challenge are committed and visible across transaction boundaries
+        staged_batch = db.execute(
+            select(MerchantImportBatch).where(MerchantImportBatch.id == conc_preview.batch_id)
+        ).scalar_one()
+        assert staged_batch.status == "PREVIEWED", f"Expected batch status 'PREVIEWED', got '{staged_batch.status}'"
+        assert staged_batch.authorization_record is not None, "Missing authorization_record in staged batch"
+        assert "active_challenge" in staged_batch.authorization_record, "Missing active_challenge in authorization_record"
+
+        barrier = threading.Barrier(2)
+        worker_results = {}
+        worker_errors = {}
+
+        def run_worker(worker_id: str):
+            w_db = SessionLocal()
+            try:
+                # Genuinely bounded database timeouts: lock wait aborts at 10s, each statement at 15s
+                w_db.execute(text("SET lock_timeout = '10s';"))
+                w_db.execute(text("SET statement_timeout = '15s';"))
+                # Synchronize workers at barrier so both submit simultaneously
+                barrier.wait(timeout=10)
+                res = MerchantOnboardingService.execute_authorized_import(
+                    db=w_db,
+                    business_id=biz.id,
+                    organization_id=biz.organization_id,
+                    owner_user_id=owner.id,
+                    batch_id=conc_preview.batch_id,
+                    authorized=True,
+                    owner_signature="Postgres Owner Sign",
+                    challenge_payload=conc_signed.challenge_payload,
+                    signature_hex=conc_signed.signature_hex,
+                    key_id=conc_signed.key_id,
+                )
+                worker_results[worker_id] = res
+            except Exception as ex:
+                worker_errors[worker_id] = ex
+            finally:
+                w_db.close()
+
+        # Timeout handling and limitations:
+        # 1. threading.Barrier(2, timeout=10) bounds rendezvous: raises BrokenBarrierError if either worker fails to reach it.
+        # 2. PostgreSQL SET lock_timeout = '10s' bounds row-lock wait in engine, aborting if lock cannot be acquired.
+        # 3. PostgreSQL SET statement_timeout = '15s' bounds each individual statement's execution time in engine, not the entire transaction.
+        # 4. Shared deadline (time.monotonic() + 20.0) strictly bounds total main-thread wait across both worker futures.
+        # 5. Limitation: executor.shutdown(wait=False, cancel_futures=True) prevents the main thread from blocking on
+        #    pending futures, but does not guarantee immediate process-level thread termination if a thread hangs.
+        #    Genuine bounding relies on the PostgreSQL engine timeouts to raise and unwind worker call stacks.
+        shared_timeout_deadline = time.monotonic() + 20.0
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+        worker_timed_out = False
+        try:
+            futures = [executor.submit(run_worker, f"worker_{i}") for i in (1, 2)]
+            for f in futures:
+                try:
+                    remaining_timeout = max(0.0, shared_timeout_deadline - time.monotonic())
+                    f.result(timeout=remaining_timeout)
+                except Exception as ex:
+                    worker_errors["executor"] = ex
+                    worker_timed_out = True
+        finally:
+            if not all(f.done() for f in futures) or worker_timed_out:
+                workers_active_or_timed_out = True
+            executor.shutdown(wait=False, cancel_futures=True)
+
+        if worker_errors:
+            raise AssertionError(f"Worker exceptions/timeouts encountered during concurrent drill: {worker_errors}")
+
+        if workers_active_or_timed_out:
+            raise RuntimeError("Concurrent workers remained active or timed out. Halting rehearsal before cleanup.")
+
+        assert len(worker_results) == 2, f"Expected 2 worker results, got {len(worker_results)}"
+
+        # Verify verified response fields from ImportExecutionResponse source definition:
+        # batch_id (str) and status (str)
+        for wid, res in worker_results.items():
+            assert res.status == "IMPORTED", f"{wid} returned status '{res.status}', expected 'IMPORTED'"
+            assert res.batch_id == conc_preview.batch_id, f"{wid} returned batch_id '{res.batch_id}', expected '{conc_preview.batch_id}'"
+
+        # Schema limitation:
+        # ImportExecutionResponse does not expose an idempotency flag (e.g. idempotent=True vs fresh=True).
+        # Both the fresh execution and idempotent early-return paths populate the same model fields
+        # from batch state. Therefore, response field values alone cannot prove which worker took which path.
+        # Single-execution vs duplicate-execution is verified below via authoritative database-backed evidence.
+
+        # Database-backed evidence of single execution:
+        db.commit()
+
+        # 1. Exactly one nonce row was persisted in PostgreSQL for this challenge
+        nonce_records = db.execute(
+            select(MerchantImportApprovalNonce).where(MerchantImportApprovalNonce.nonce == conc_nonce)
+        ).scalars().all()
+        assert len(nonce_records) == 1, f"Expected exactly 1 nonce row persisted, found {len(nonce_records)}"
+        assert nonce_records[0].batch_id == conc_preview.batch_id
+        assert nonce_records[0].business_id == biz.id
+
+        # 2. Exactly one domain record was created (zero duplicate domain entities)
+        domain_records = db.execute(
+            select(Customer).where(
+                Customer.business_id == biz.id,
+                Customer.customer_code == "C_CONCUR_01",
+            )
+        ).scalars().all()
+        assert len(domain_records) == 1, f"Expected exactly 1 customer record created, found {len(domain_records)}"
+
+        # 3. Batch status in database is IMPORTED with single-execution row count
+        batch_in_db = db.execute(
+            select(MerchantImportBatch).where(MerchantImportBatch.id == conc_preview.batch_id)
+        ).scalar_one()
+        assert batch_in_db.status == "IMPORTED", f"Expected batch status 'IMPORTED', got '{batch_in_db.status}'"
+        assert batch_in_db.rows_imported == 1, f"Expected rows_imported 1, got {batch_in_db.rows_imported}"
+
+        print("  [VERIFIED] Concurrent approval contention serialized by batch row-lock: both workers returned IMPORTED; database verifies single execution (1 nonce row, 1 domain record, 0 duplicates).")
+
+        # Clean up concurrency drill records safely within disposable acceptance database
+        MerchantOnboardingService.rollback_import_batch(
+            db=db,
+            business_id=biz.id,
+            organization_id=biz.organization_id,
+            owner_user_id=owner.id,
+            batch_id=conc_preview.batch_id,
+            reason="Cleanup of concurrency drill test batch",
+        )
+        db.execute(delete(MerchantImportApprovalNonce).where(MerchantImportApprovalNonce.nonce == conc_nonce))
+        db.execute(delete(MerchantImportBatch).where(MerchantImportBatch.id == conc_preview.batch_id))
+        db.commit()
+
+        # Confirm cleanup
+        assert db.execute(select(Customer).where(Customer.business_id == biz.id, Customer.customer_code == "C_CONCUR_01")).scalar_one_or_none() is None
+        assert db.execute(select(MerchantImportApprovalNonce).where(MerchantImportApprovalNonce.nonce == conc_nonce)).scalar_one_or_none() is None
+        assert db.execute(select(MerchantImportBatch).where(MerchantImportBatch.id == conc_preview.batch_id)).scalar_one_or_none() is None
+        print("  [VERIFIED] Concurrency drill test records safely cleaned up within disposable acceptance database.")
 
         # Test Rollback Integrity: verify pre-existing records are NOT deleted and restored
         rollback_res = MerchantOnboardingService.rollback_import_batch(
@@ -453,23 +644,89 @@ def main():
                 print("  [VERIFIED] Table 'merchant_import_approval_nonces' cleanly re-created on re-upgrade to 036.")
 
     finally:
-        # 8. Drop Disposable Database & Audit Protected Databases
-        print("\n[STEP 8] Dropping disposable database and auditing protected databases...")
-        with psycopg.connect(
-            host=PG_HOST, port=PG_PORT, user=PG_USER, password=PG_PASSWORD, dbname=ADMIN_DB, autocommit=True
-        ) as clean_conn:
-            with clean_conn.cursor() as cur:
-                cur.execute(f"DROP DATABASE IF EXISTS {DISPOSABLE_DB} WITH (FORCE);")
-                print(f"  [CLEANUP] Disposable database '{DISPOSABLE_DB}' dropped cleanly.")
+        # Close rehearsal connections before attempting cleanup
+        if db is not None:
+            try:
+                db.close()
+            except Exception:
+                pass
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:
+                pass
 
-                cur.execute("SELECT datname FROM pg_database;")
-                final_dbs = {row[0] for row in cur.fetchall()}
-                for p_db in PROTECTED_DBS:
-                    if p_db in final_dbs:
-                        print(f"  [PROTECTED AUDIT] Confirmed '{p_db}' remains intact and untouched.")
+        # 8. Drop Disposable Database & Audit Protected Databases
+        print("\n[STEP 8] Final cleanup & protected database audit...")
+        if db_created_by_this_run:
+            if workers_active_or_timed_out:
+                print(
+                    f"  [ABORT CLEANUP] Concurrent worker timed out or remains active. "
+                    f"Preserving disposable database '{DISPOSABLE_DB}' to prevent dropping while in use. "
+                    "Manual cleanup is required."
+                )
+            else:
+                # 8a. Drop Disposable Database (only when workers are confirmed finished)
+                try:
+                    with psycopg.connect(
+                        host=PG_HOST, port=PG_PORT, user=PG_USER, password=PG_PASSWORD, dbname=ADMIN_DB, autocommit=True
+                    ) as clean_conn:
+                        with clean_conn.cursor() as cur:
+                            try:
+                                cur.execute(f"DROP DATABASE {DISPOSABLE_DB};")
+                                db_dropped_successfully = True
+                                print(f"  [CLEANUP] Disposable database '{DISPOSABLE_DB}' dropped cleanly.")
+                            except Exception as drop_err:
+                                print(
+                                    f"  [WARN] Failed to drop disposable database '{DISPOSABLE_DB}': {drop_err}. "
+                                    f"Database '{DISPOSABLE_DB}' may remain and requires manual inspection."
+                                )
+                except Exception as conn_err:
+                    print(
+                        f"  [WARN] Could not connect to perform cleanup for '{DISPOSABLE_DB}': {conn_err}. "
+                        f"Database '{DISPOSABLE_DB}' may remain and requires manual inspection."
+                    )
+
+            # 8b. Protected-Database Audit
+            try:
+                with psycopg.connect(
+                    host=PG_HOST, port=PG_PORT, user=PG_USER, password=PG_PASSWORD, dbname=ADMIN_DB, autocommit=True
+                ) as audit_conn:
+                    with audit_conn.cursor() as cur:
+                        try:
+                            cur.execute("SELECT datname FROM pg_database;")
+                            final_dbs = {row[0] for row in cur.fetchall()}
+                            for p_db in PROTECTED_DBS:
+                                if p_db in final_dbs:
+                                    print(f"  [PROTECTED AUDIT] Confirmed '{p_db}' remains intact and untouched.")
+                            protected_audit_successful = True
+                        except Exception as audit_err:
+                            print(f"  [WARN] Protected-database audit failed: {audit_err}.")
+            except Exception as conn_err:
+                print(f"  [WARN] Connection error during post-cleanup audit: {conn_err}.")
+        else:
+            print(
+                f"  [SKIP] Database '{DISPOSABLE_DB}' was not created by this invocation; "
+                "skipping cleanup to prevent accidental deletion."
+            )
 
     print("\n" + "=" * 80)
-    print("PHASE 8 POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL COMPLETED SUCCESSFULLY")
+    if db_created_by_this_run and db_dropped_successfully and protected_audit_successful:
+        print("PHASE 8 POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL COMPLETED SUCCESSFULLY")
+    elif db_created_by_this_run and db_dropped_successfully and not protected_audit_successful:
+        print("PHASE 8 POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL INCOMPLETE (WARNING: AUDIT FAILED)")
+        print(f"  Disposable database '{DISPOSABLE_DB}' was successfully removed, but protected-database audit failed.")
+    elif db_created_by_this_run and not db_dropped_successfully:
+        if workers_active_or_timed_out:
+            print("PHASE 8 POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL INCOMPLETE (WARNING: WORKERS ACTIVE / TIMED OUT)")
+            print(f"  Disposable database '{DISPOSABLE_DB}' preserved because concurrent workers timed out or remained active.")
+            print("  Manual inspection and cleanup required.")
+        else:
+            print("PHASE 8 POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL INCOMPLETE (WARNING: CLEANUP FAILED)")
+            print(f"  Disposable database '{DISPOSABLE_DB}' may remain and requires manual inspection.")
+    else:
+        print("PHASE 8 POSTGRESQL 16 ADVERSARIAL & COMMISSIONING DRILL INCOMPLETE (WARNING: NOT CREATED)")
+        print(f"  Disposable database '{DISPOSABLE_DB}' was not created by this invocation.")
     print("=" * 80)
 
 

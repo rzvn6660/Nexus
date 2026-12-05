@@ -45,7 +45,7 @@ services:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be configured in .env}"
       POSTGRES_DB: ${POSTGRES_DB:-nexus_staging_db}
     volumes:
-      - nexus_postgres_staging_data:/var/lib/postgresql/data
+      - nexus_postgres_local_data:/var/lib/postgresql/data
       - ./infra/staging/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexus_staging_user} -d ${POSTGRES_DB:-nexus_staging_db}"]
@@ -229,8 +229,9 @@ services:
       - nexus-local-network
 
 volumes:
-  nexus_postgres_staging_data:
-    external: true
+  nexus_postgres_local_data:
+    name: nexus_postgres_local_data
+    driver: local
   nexus_redis_staging_data:
     external: true
 
