@@ -6,8 +6,12 @@ from fastapi import APIRouter, Depends, Query, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.api.deps import get_db_session
-from app.core.auth import get_optional_current_user, verify_user_business_access
-from app.models.tenant import Business, OrganizationMembership, UserIdentity
+from app.core.auth import (
+    get_current_user,
+    get_user_active_organization_ids,
+    verify_user_business_access,
+)
+from app.models.tenant import Business, Organization, OrganizationMembership, UserIdentity
 from app.analytics.core.types import (
     PeriodGranularity,
     SortOrder,
@@ -56,34 +60,43 @@ router = APIRouter()
 
 def _resolve_tenant_business_id(
     db: Session,
-    current_user: Optional[UserIdentity] = None,
+    current_user: UserIdentity,
     x_business_id: Optional[str] = None,
 ) -> Optional[str]:
+    if not current_user or not current_user.is_active:
+        return None
     if x_business_id:
         biz = verify_user_business_access(
             db, current_user, x_business_id, action="access analytics for"
         )
         return biz.id
     if current_user:
-        user_org_ids = db.execute(
-            select(OrganizationMembership.organization_id).where(
-                OrganizationMembership.user_id == current_user.id
-            )
-        ).scalars().all()
-        biz = db.execute(
-            select(Business).where(Business.organization_id.in_(user_org_ids))
-        ).scalars().first()
-        if biz:
-            return biz.id
+        user_org_ids = get_user_active_organization_ids(db, current_user.id)
+        if user_org_ids:
+            biz = db.execute(
+                select(Business)
+                .where(Business.organization_id.in_(user_org_ids))
+                .where(Business.status == "active")
+                .where(Business.deleted_at.is_(None))
+                .order_by(Business.created_at.asc())
+            ).scalars().first()
+            if biz:
+                return biz.id
     return None
 
 
 def get_analytics_business_id(
     db: Session = Depends(get_db_session),
-    current_user: UserIdentity | None = Depends(get_optional_current_user),
+    current_user: UserIdentity = Depends(get_current_user),
     x_business_id: str | None = Header(None, alias="X-Business-ID"),
-) -> Optional[str]:
-    return _resolve_tenant_business_id(db, current_user, x_business_id)
+) -> str:
+    biz_id = _resolve_tenant_business_id(db, current_user, x_business_id)
+    if not biz_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Tenant context required. Provide a valid X-Business-ID header.",
+        )
+    return biz_id
 
 
 def _build_context(
@@ -100,6 +113,11 @@ def _build_context(
     business_id: Optional[str] = None,
     db: Optional[Session] = None,
 ) -> AnalysisContext:
+    if not business_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Tenant context required. Provide a valid X-Business-ID header.",
+        )
     currency = "USD"
     if business_id and db:
         biz_currency = db.execute(
@@ -449,8 +467,8 @@ def get_retention_customer_detail(
 @router.post("/retention/actions/recommend", summary="Register a prescriptive retention recommendation in the HITL ledger")
 def create_retention_recommendation(
     payload: RetentionActionCreateRequest,
-    current_user: Optional[UserIdentity] = Depends(get_optional_current_user),
-    biz_id: Optional[str] = Depends(get_analytics_business_id),
+    current_user: UserIdentity = Depends(get_current_user),
+    biz_id: str = Depends(get_analytics_business_id),
     db: Session = Depends(get_db_session),
 ):
     if not biz_id:
@@ -459,12 +477,19 @@ def create_retention_recommendation(
             detail="Tenant context is required. Provide X-Business-ID header.",
         )
     service = AnalyticsService(db, business_id=biz_id)
-    record = service.create_retention_decision(
-        customer_id=payload.customer_id,
-        action_type=payload.action_type,
-        custom_notes=payload.custom_notes,
-        current_user=current_user,
-    )
+    try:
+        record = service.create_retention_decision(
+            customer_id=payload.customer_id,
+            action_type=payload.action_type,
+            custom_notes=payload.custom_notes,
+            current_user=current_user,
+        )
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return {
         "success": True,
         "data": {
@@ -481,8 +506,8 @@ def create_retention_recommendation(
 @router.post("/retention/actions/review", summary="Record merchant review disposition for a retention decision (HITL)")
 def review_retention_recommendation(
     payload: RetentionActionReviewRequest,
-    biz_id: Optional[str] = Depends(get_analytics_business_id),
-    current_user: Optional[UserIdentity] = Depends(get_optional_current_user),
+    biz_id: str = Depends(get_analytics_business_id),
+    current_user: UserIdentity = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     if not biz_id:
@@ -492,13 +517,20 @@ def review_retention_recommendation(
         )
     reviewer_identity = (current_user.email if current_user and current_user.email else None) or payload.reviewer_id or "merchant_admin"
     service = AnalyticsService(db, business_id=biz_id)
-    record = service.review_retention_decision(
-        decision_id=payload.decision_id,
-        status=payload.status,
-        reviewer_id=reviewer_identity,
-        reviewer_notes=payload.reviewer_notes,
-        modified_action_type=payload.modified_action_type,
-    )
+    try:
+        record = service.review_retention_decision(
+            decision_id=payload.decision_id,
+            status=payload.status,
+            reviewer_id=reviewer_identity,
+            reviewer_notes=payload.reviewer_notes,
+            modified_action_type=payload.modified_action_type,
+        )
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return {
         "success": True,
         "data": {
@@ -514,8 +546,8 @@ def review_retention_recommendation(
 @router.post("/retention/actions/execute", summary="Record execution of an approved retention action")
 def execute_retention_action_endpoint(
     payload: RetentionActionExecuteRequest,
-    biz_id: Optional[str] = Depends(get_analytics_business_id),
-    current_user: Optional[UserIdentity] = Depends(get_optional_current_user),
+    biz_id: str = Depends(get_analytics_business_id),
+    current_user: UserIdentity = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     if not biz_id:
@@ -525,14 +557,21 @@ def execute_retention_action_endpoint(
         )
     executor_identity = (current_user.email if current_user and current_user.email else None) or payload.executed_by or "merchant_operator"
     service = AnalyticsService(db, business_id=biz_id)
-    record = service.execute_retention_action(
-        decision_id=payload.decision_id,
-        execution_channel=payload.execution_channel,
-        executed_by=executor_identity,
-        execution_notes=payload.execution_notes,
-        offer_code=payload.offer_code,
-        execution_date=payload.execution_date,
-    )
+    try:
+        record = service.execute_retention_action(
+            decision_id=payload.decision_id,
+            execution_channel=payload.execution_channel,
+            executed_by=executor_identity,
+            execution_notes=payload.execution_notes,
+            offer_code=payload.offer_code,
+            execution_date=payload.execution_date,
+        )
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return {
         "success": True,
         "data": {
@@ -548,8 +587,8 @@ def execute_retention_action_endpoint(
 @router.post("/retention/actions/response", summary="Log customer response to an executed retention intervention")
 def log_customer_response_endpoint(
     payload: RetentionCustomerResponseRequest,
-    biz_id: Optional[str] = Depends(get_analytics_business_id),
-    current_user: Optional[UserIdentity] = Depends(get_optional_current_user),
+    biz_id: str = Depends(get_analytics_business_id),
+    current_user: UserIdentity = Depends(get_current_user),
     db: Session = Depends(get_db_session),
 ):
     if not biz_id:
@@ -559,13 +598,20 @@ def log_customer_response_endpoint(
         )
     logger_identity = (current_user.email if current_user and current_user.email else None) or payload.logged_by or "merchant_operator"
     service = AnalyticsService(db, business_id=biz_id)
-    record = service.log_customer_response(
-        decision_id=payload.decision_id,
-        response_status=payload.response_status,
-        logged_by=logger_identity,
-        response_notes=payload.response_notes,
-        response_date=payload.response_date,
-    )
+    try:
+        record = service.log_customer_response(
+            decision_id=payload.decision_id,
+            response_status=payload.response_status,
+            logged_by=logger_identity,
+            response_notes=payload.response_notes,
+            response_date=payload.response_date,
+        )
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return {
         "success": True,
         "data": {
