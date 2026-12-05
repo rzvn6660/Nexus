@@ -63,6 +63,8 @@ def semantic_resolution_node(state: AgentState, config: RunnableConfig | None = 
         }
 
     business_id = state.get("business_id")
+    ref_date_str = state.get("reference_date")
+    ref_date = date.fromisoformat(ref_date_str) if ref_date_str else None
     session = None
     if config:
         configurable = config.get("configurable", {})
@@ -75,6 +77,7 @@ def semantic_resolution_node(state: AgentState, config: RunnableConfig | None = 
             query=user_query,
             business_id=business_id,
             db=session,
+            reference_date=ref_date,
         )
 
         res_dict = tenant_res.model_dump()
@@ -140,9 +143,6 @@ def semantic_resolution_node(state: AgentState, config: RunnableConfig | None = 
             "is_unsupported": False,
             "needs_clarification": False,
         }
-
-    ref_date_str = state.get("reference_date")
-    ref_date = date.fromisoformat(ref_date_str) if ref_date_str else None
 
     # Canonical resolution fallback
     resolution = semantic_resolver.resolve(user_query, reference_date=ref_date)

@@ -1533,6 +1533,7 @@ class TenantSemanticService:
         query: str,
         business_id: str,
         db: Session,
+        reference_date: Optional[date] = None,
     ) -> SemanticResolveResponse:
         """
         Deterministically resolve user query with full tenant business understanding,
@@ -1671,7 +1672,9 @@ class TenantSemanticService:
         temporal_ctx: dict[str, Any] | None = None
         try:
             from app.agents.tools.date_interpreter import DateInterpreter
-            date_res = DateInterpreter.interpret(query, fiscal_year_start=fiscal_start)
+            date_res = DateInterpreter.interpret(
+                query, reference_date=reference_date, fiscal_year_start=fiscal_start
+            )
             if date_res.get("matched_expression") is not None or date_res.get("date_from") is not None:
                 temporal_ctx = dict(date_res)
                 temporal_ctx["fiscal_calendar"] = {
@@ -1816,7 +1819,7 @@ class TenantSemanticService:
             )
 
         # 6. Fallback clean canonical resolution if no tenant match
-        canon = semantic_resolver.resolve(query)
+        canon = semantic_resolver.resolve(query, reference_date=reference_date)
         canon_kpi = canon.resolved_kpi
         supported_dims = canon_kpi.supported_dimensions if canon_kpi else []
         supported_filters = canon_kpi.supported_filters if canon_kpi else []
