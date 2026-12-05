@@ -18,6 +18,7 @@ import { RetentionPage } from './pages/RetentionPage';
 import { PulsePage } from './pages/PulsePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AnalystStudioPage } from './pages/AnalystStudioPage';
+import { FinanceBrainPage } from './pages/FinanceBrainPage';
 import { getHealthStatus } from './services/api';
 import { AuthService, UserProfileResponse } from './services/auth';
 import { HealthResponse } from './types/api';
@@ -34,6 +35,7 @@ export const App: React.FC = () => {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => AuthService.isAuthenticated());
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
+  const [activeBusinessIdState, setActiveBusinessIdState] = useState<string | null>(() => AuthService.getActiveBusinessId());
 
   // Synchronize browser popstate (back/forward) and auth events
   useEffect(() => {
@@ -107,8 +109,9 @@ export const App: React.FC = () => {
 
   // Active Business & Role resolution (top-level to ensure hook order stability)
   const currentOrg = userProfile?.tenants?.[0];
+  const resolvedBizId = activeBusinessIdState || AuthService.getActiveBusinessId();
   const activeBiz = currentOrg?.businesses?.find(
-    (b) => b.id === AuthService.getActiveBusinessId()
+    (b) => b.id === resolvedBizId
   ) || currentOrg?.businesses?.[0];
   const activeBusinessName = activeBiz?.name || 'Workspace';
   const userRole = currentOrg?.role || 'owner';
@@ -122,18 +125,21 @@ export const App: React.FC = () => {
 
   const handleSwitchBusiness = useCallback((bizId: string) => {
     AuthService.setActiveBusinessId(bizId);
+    setActiveBusinessIdState(bizId);
     loadProfile();
     window.dispatchEvent(new Event('nexus-business-changed'));
   }, [loadProfile]);
 
   const handleAuthSuccess = () => {
     setIsAuthenticated(true);
+    setActiveBusinessIdState(AuthService.getActiveBusinessId());
     loadProfile();
   };
 
   const handleLogout = () => {
     AuthService.logout();
     setIsAuthenticated(false);
+    setActiveBusinessIdState(null);
     setUserProfile(null);
     handleNavigate('/login');
   };
@@ -197,6 +203,7 @@ export const App: React.FC = () => {
   if (currentRoute === '/onboarding') {
     return (
       <OnboardingPage
+        key={activeBiz?.id || resolvedBizId || 'default'}
         onNavigate={handleNavigate}
         onComplete={() => handleNavigate('/')}
       />
@@ -204,7 +211,8 @@ export const App: React.FC = () => {
   }
 
   const renderActivePage = () => {
-    switch (currentRoute) {
+    const routePath = currentRoute.split('?')[0] || '/';
+    switch (routePath) {
       case '/':
         return (
           <OverviewPage
@@ -262,6 +270,8 @@ export const App: React.FC = () => {
             onAskQuery={handleTriggerAsk}
           />
         );
+      case '/finance':
+        return <FinanceBrainPage onNavigate={handleNavigate} businessId={activeBiz?.id} />;
       case '/settings':
         return <SettingsPage onNavigate={handleNavigate} />;
       case '/analyst-studio':
@@ -291,7 +301,7 @@ export const App: React.FC = () => {
       activeBusinessId={activeBiz?.id}
       onSwitchBusiness={handleSwitchBusiness}
     >
-      <ErrorBoundary fallbackTitle="NEXUS Workspace Diagnostic">
+      <ErrorBoundary key={activeBiz?.id || resolvedBizId || 'default'} fallbackTitle="NEXUS Workspace Diagnostic">
         {renderActivePage()}
       </ErrorBoundary>
     </AppShell>

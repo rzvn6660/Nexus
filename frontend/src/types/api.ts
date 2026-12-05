@@ -1081,9 +1081,16 @@ export type PulseKPICategory =
   | 'OPERATIONAL';
 
 export type PulseReportFrequency = 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'EVENT_DRIVEN';
-export type PulseReportType = 'MONTHLY_EXECUTIVE' | 'WEEKLY_MANAGEMENT' | 'CUSTOM';
+export type PulseReportType = 'DAILY_BUSINESS' | 'MONTHLY_EXECUTIVE' | 'WEEKLY_MANAGEMENT' | 'CUSTOM';
 export type PulseDeliveryChannel = 'WHATSAPP' | 'TELEGRAM' | 'EMAIL';
-export type PulseDeliveryStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'FAILED' | 'MOCKED';
+export type PulseDeliveryStatus =
+  | 'PENDING'
+  | 'SENT'
+  | 'DELIVERED'
+  | 'FAILED'
+  | 'MOCKED'
+  | 'OPENED_FOR_SHARING'
+  | 'CONFIRMED_SENT';
 export type PulseRecipientOptStatus = 'OPTED_IN' | 'OPTED_OUT' | 'PENDING_CONFIRMATION';
 export type PulseInsightType =
   | 'OBSERVED_FACT'
@@ -1158,12 +1165,22 @@ export interface PulseInsightItem {
   action_suggestion?: string | null;
 }
 
+export interface PulseCrossPillarAlert {
+  id: string;
+  pillar: 'FINANCE' | 'INTELLIGENCE' | 'RETENTION' | 'OPERATIONS' | 'SECURITY' | string;
+  severity: 'CRITICAL' | 'WARNING' | 'INFO' | string;
+  title: string;
+  detail: string;
+  target_route: string;
+}
+
 export interface PulseDashboardOverview {
   as_of_date: string;
   period_start: string;
   period_end: string;
   comparison_period_start?: string | null;
   comparison_period_end?: string | null;
+  currency?: string;
   kpi_payload: PulseKPIPayload;
   insights: PulseInsightItem[];
   active_alerts_count: number;
@@ -1173,6 +1190,24 @@ export interface PulseDashboardOverview {
   watermark_status: string;
   is_actionable: boolean;
   data_freshness_hours?: number | null;
+  quality_gate_status?: string;
+  quality_gate_score?: number | null;
+  quality_gate_blocking_reasons?: string[];
+  quality_gate_warnings?: string[];
+  ledger_integrity_status?: string;
+  ledger_posted_entries_count?: number;
+  ingestion_health?: Record<string, any>;
+  intelligence_findings?: Record<string, any>;
+  security_and_backup_status?: Record<string, any>;
+  cross_pillar_alerts?: PulseCrossPillarAlert[];
+}
+
+export interface PulsePlainLanguageGuidance {
+  title: string;
+  what_happened: string;
+  what_it_means: string;
+  why_it_matters: string;
+  suggested_action: string;
 }
 
 export interface PulseReportListItem {
@@ -1187,6 +1222,8 @@ export interface PulseReportListItem {
   access_token: string;
   token_expires_at: string;
   deliveries_count: number;
+  approval_status?: string;
+  sharing_status?: string;
 }
 
 export interface PulseReportDetail {
@@ -1209,6 +1246,30 @@ export interface PulseReportDetail {
   token_expires_at: string;
   created_at: string;
   deliveries_count: number;
+  approval_status?: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED';
+  approved_at?: string | null;
+  approved_by?: string | null;
+  sharing_status?: 'GENERATED' | 'APPROVED' | 'OPENED_FOR_SHARING' | 'CONFIRMED_SENT';
+  sharing_history?: Array<{
+    status: string;
+    channel: string;
+    timestamp: string;
+    approved_by?: string;
+    recipient_name?: string;
+    recipient_destination?: string;
+    notes?: string;
+  }>;
+  plain_language_narrative?: Record<string, PulsePlainLanguageGuidance>;
+}
+
+export interface PulseWhatsAppShareResponse {
+  report_id: string;
+  recipient_destination?: string | null;
+  recipient_name?: string | null;
+  formatted_summary: string;
+  whatsapp_url: string;
+  web_whatsapp_url: string;
+  instructions: string[];
 }
 
 export interface PulseRecipientConfig {

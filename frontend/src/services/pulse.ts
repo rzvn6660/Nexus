@@ -21,6 +21,7 @@ import {
   PulseScheduleResponse,
   PulseScheduleUpdateRequest,
   PulseTestDispatchRequest,
+  PulseWhatsAppShareResponse,
 } from '../types/api';
 
 export interface PulseDashboardFilterParams {
@@ -318,4 +319,66 @@ export async function verifyPulseDestination(
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+/**
+ * Sign off and approve a report card.
+ */
+export async function approvePulseReport(
+  reportId: string,
+  approvedBy: string = 'Owner',
+  notes?: string
+): Promise<PulseReportDetail> {
+  return apiRequest<PulseReportDetail>(
+    `/api/v1/pulse/reports/${encodeURIComponent(reportId)}/approve`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ approved_by: approvedBy, notes }),
+    }
+  );
+}
+
+/**
+ * Transition sharing status (e.g. OPENED_FOR_SHARING, CONFIRMED_SENT).
+ */
+export async function updatePulseSharingStatus(
+  reportId: string,
+  status: string,
+  options?: {
+    channel?: string;
+    recipientName?: string;
+    recipientDestination?: string;
+    notes?: string;
+  }
+): Promise<PulseReportDetail> {
+  return apiRequest<PulseReportDetail>(
+    `/api/v1/pulse/reports/${encodeURIComponent(reportId)}/sharing-status`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        status,
+        channel: options?.channel || 'WHATSAPP',
+        recipient_name: options?.recipientName,
+        recipient_destination: options?.recipientDestination,
+        notes: options?.notes,
+      }),
+    }
+  );
+}
+
+/**
+ * Get zero-cost WhatsApp sharing payload, formatted summary, and web/app links.
+ */
+export async function getPulseWhatsAppShareLink(
+  reportId: string,
+  destination?: string,
+  recipientName?: string
+): Promise<PulseWhatsAppShareResponse> {
+  const query = buildQueryString({
+    destination,
+    recipient_name: recipientName,
+  });
+  return apiRequest<PulseWhatsAppShareResponse>(
+    `/api/v1/pulse/reports/${encodeURIComponent(reportId)}/whatsapp-share${query}`
+  );
 }

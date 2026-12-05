@@ -253,7 +253,20 @@ export const AuthService = {
   },
 
   logout(): void {
+    const token = this.getToken();
     this.removeToken();
+    if (token && typeof fetch !== 'undefined') {
+      const apiBase = import.meta.env.VITE_API_URL || '';
+      fetch(`${apiBase}/api/v1/auth/logout`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        keepalive: true,
+      }).catch(() => {
+        // Local session state is cleared immediately; server revocation is best-effort if offline.
+      });
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('nexus-auth-changed'));
     }

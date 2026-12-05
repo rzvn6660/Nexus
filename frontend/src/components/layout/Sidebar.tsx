@@ -17,6 +17,7 @@ import {
   Activity,
   Settings,
   BrainCircuit,
+  Scale,
 } from 'lucide-react';
 import { DatabaseHealth } from '../../types/api';
 import { NexusLogo } from '../brand/NexusLogo';
@@ -84,6 +85,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           route: '/pulse',
           icon: Activity,
           badge: 'Reports',
+        },
+        {
+          title: 'Finance Brain',
+          route: '/finance',
+          icon: Scale,
+          badge: 'CFO',
         },
         {
           title: 'Analytics',

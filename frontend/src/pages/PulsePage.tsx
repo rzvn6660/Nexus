@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Plus,
   RotateCw,
-  ChevronRight,
   TrendingUp,
   DollarSign,
   Package,
@@ -19,6 +18,16 @@ import {
   Trash2,
   X,
   Bell,
+  MessageSquare,
+  Check,
+  ExternalLink,
+  Eye,
+  Copy,
+  Info,
+  Users,
+  Database,
+  Sparkles,
+  Send,
 } from 'lucide-react';
 import { NotificationChannelHub } from '../components/settings/NotificationChannelHub';
 import {
@@ -35,6 +44,9 @@ import {
   retryPulseDelivery,
   listPulseRecipients,
   updatePulseRecipientOpt,
+  approvePulseReport,
+  updatePulseSharingStatus,
+  getPulseWhatsAppShareLink,
 } from '../services/pulse';
 import {
   PulseDashboardOverview,
@@ -47,8 +59,10 @@ import {
   PulseReportType,
   PulseReportFrequency,
   PulseDeliveryChannel,
+  PulsePlainLanguageGuidance,
+  PulseWhatsAppShareResponse,
 } from '../types/api';
-import { formatCurrency, formatNumber, formatDate } from '../utils/formatters';
+import { formatCurrency, formatDate } from '../utils/formatters';
 import { LoadingState } from '../components/common/LoadingState';
 
 interface PulsePageProps {
@@ -56,9 +70,29 @@ interface PulsePageProps {
   onAskQuery?: (query: string) => void;
 }
 
+export type PulseTab =
+  | 'dashboard'
+  | 'generate'
+  | 'preview'
+  | 'archive'
+  | 'schedules'
+  | 'sharing'
+  | 'recipients'
+  | 'data_quality'
+  | 'channels';
+
 export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) => {
-  // Navigation Tabs: 'dashboard' | 'reports' | 'automation' | 'channels' | 'deliveries'
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'reports' | 'automation' | 'channels' | 'deliveries'>('dashboard');
+  // Navigation Tabs: 8 core owner-friendly tabs + Notification Settings
+  const resolvePulseTab = (): PulseTab => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const raw = new URLSearchParams(window.location.search).get('tab');
+    const valid: PulseTab[] = [
+      'dashboard', 'generate', 'preview', 'archive', 'schedules',
+      'sharing', 'recipients', 'data_quality', 'channels',
+    ];
+    return raw && (valid as string[]).includes(raw) ? (raw as PulseTab) : 'dashboard';
+  };
+  const [activeTab, setActiveTab] = useState<PulseTab>(resolvePulseTab);
 
   // Dashboard Overview state
   const [dashboard, setDashboard] = useState<PulseDashboardOverview | null>(null);
@@ -74,8 +108,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
   const [selectedReportDetail, setSelectedReportDetail] = useState<PulseReportDetail | null>(null);
   const [loadingReportDetail, setLoadingReportDetail] = useState<boolean>(false);
 
-  // Generate Report Modal
-  const [showGenerateModal, setShowGenerateModal] = useState<boolean>(false);
+  // Generate Report state
   const [genReportType, setGenReportType] = useState<PulseReportType>('MONTHLY_EXECUTIVE');
   const [genPeriodStart, setGenPeriodStart] = useState<string>(
     new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0]
@@ -91,17 +124,17 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
 
   // New Schedule form
-  const [newScheduleName, setNewScheduleName] = useState<string>('Executive Monthly Brief');
-  const [newSchedReportType, setNewSchedReportType] = useState<PulseReportType>('MONTHLY_EXECUTIVE');
-  const [newSchedFrequency, setNewSchedFrequency] = useState<PulseReportFrequency>('MONTHLY');
+  const [newScheduleName, setNewScheduleName] = useState<string>('Owner Weekly Performance Brief');
+  const [newSchedReportType, setNewSchedReportType] = useState<PulseReportType>('WEEKLY_MANAGEMENT');
+  const [newSchedFrequency, setNewSchedFrequency] = useState<PulseReportFrequency>('WEEKLY');
   const [newSchedTime, setNewSchedTime] = useState<string>('09:00');
   const [newSchedTimezone, setNewSchedTimezone] = useState<string>('UTC');
   const [newSchedDayOfMonth, setNewSchedDayOfMonth] = useState<number>(1);
   const [newSchedDayOfWeek, setNewSchedDayOfWeek] = useState<number>(0);
-  const [newSchedChannels, setNewSchedChannels] = useState<PulseDeliveryChannel[]>(['EMAIL', 'WHATSAPP']);
-  const [newRecipientName, setNewRecipientName] = useState<string>('Executive Leadership');
-  const [newRecipientChannel, setNewRecipientChannel] = useState<PulseDeliveryChannel>('EMAIL');
-  const [newRecipientDest, setNewRecipientDest] = useState<string>('cfo@company.com');
+  const [newSchedChannels, setNewSchedChannels] = useState<PulseDeliveryChannel[]>(['WHATSAPP', 'EMAIL']);
+  const [newRecipientName, setNewRecipientName] = useState<string>('Business Owner');
+  const [newRecipientChannel, setNewRecipientChannel] = useState<PulseDeliveryChannel>('WHATSAPP');
+  const [newRecipientDest, setNewRecipientDest] = useState<string>('+14155552671');
 
   // Delivery Logs state
   const [deliveryLogs, setDeliveryLogs] = useState<PulseDeliveryLogItem[]>([]);
@@ -110,6 +143,15 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
   // Recipient Preferences state
   const [recipients, setRecipients] = useState<PulseRecipientItem[]>([]);
 
+  // Approval & WhatsApp Sharing state
+  const [approvingReport, setApprovingReport] = useState<boolean>(false);
+  const [whatsAppModalOpen, setWhatsAppModalOpen] = useState<boolean>(false);
+  const [whatsAppShareData, setWhatsAppShareData] = useState<PulseWhatsAppShareResponse | null>(null);
+  const [whatsAppRecipientPhone, setWhatsAppRecipientPhone] = useState<string>('');
+  const [loadingWhatsAppShare, setLoadingWhatsAppShare] = useState<boolean>(false);
+  const [confirmingSent, setConfirmingSent] = useState<boolean>(false);
+  const [whatsAppReportId, setWhatsAppReportId] = useState<string>('');
+
   // Toast notice
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -117,7 +159,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage(null);
-    }, 4000);
+    }, 4500);
   }, []);
 
   // 1. Fetch Dashboard Overview
@@ -161,13 +203,22 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
       if (res.success && res.data) {
         setReports(res.data.items);
         setReportsTotal(res.data.total_count);
+        // Automatically load latest report for preview if none selected
+        if (!selectedReportDetail && res.data.items.length > 0) {
+          try {
+            const firstDetail = await getPulseReportDetail(res.data.items[0].id);
+            setSelectedReportDetail(firstDetail);
+          } catch {
+            // non-fatal
+          }
+        }
       }
     } catch (err: any) {
       console.error('Failed to load pulse reports:', err);
     } finally {
       setLoadingReports(false);
     }
-  }, [reportsPage]);
+  }, [reportsPage, selectedReportDetail]);
 
   // 3. Fetch Automation & Deliveries
   const fetchAutomation = useCallback(async () => {
@@ -195,9 +246,12 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
   useEffect(() => {
     if (activeTab === 'dashboard') {
       fetchDashboard();
-    } else if (activeTab === 'reports') {
+    } else if (activeTab === 'data_quality') {
+      fetchDashboard();
       fetchReports();
-    } else if (activeTab === 'automation' || activeTab === 'channels' || activeTab === 'deliveries') {
+    } else if (activeTab === 'archive' || activeTab === 'preview') {
+      fetchReports();
+    } else if (activeTab === 'schedules' || activeTab === 'sharing' || activeTab === 'recipients' || activeTab === 'channels') {
       fetchAutomation();
       if (reports.length === 0) {
         fetchReports();
@@ -205,9 +259,38 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
     }
   }, [activeTab, fetchDashboard, fetchReports, fetchAutomation, reports.length]);
 
+  // Report Type Preset Helper
+  const handleSelectReportType = (type: PulseReportType) => {
+    setGenReportType(type);
+    const now = new Date();
+    if (type === 'DAILY_BUSINESS') {
+      // Yesterday's date
+      const yesterday = new Date(now.getTime() - 86400000);
+      const yStr = yesterday.toISOString().split('T')[0];
+      setGenPeriodStart(yStr);
+      setGenPeriodEnd(yStr);
+      setGenTitle(`Daily Business Report — ${yStr}`);
+    } else if (type === 'WEEKLY_MANAGEMENT') {
+      const start = new Date(now.getTime() - 7 * 86400000).toISOString().split('T')[0];
+      const end = now.toISOString().split('T')[0];
+      setGenPeriodStart(start);
+      setGenPeriodEnd(end);
+      setGenTitle('Weekly Management Report Card');
+    } else if (type === 'MONTHLY_EXECUTIVE') {
+      const start = new Date(now.getTime() - 30 * 86400000).toISOString().split('T')[0];
+      const end = now.toISOString().split('T')[0];
+      setGenPeriodStart(start);
+      setGenPeriodEnd(end);
+      setGenTitle('Monthly Executive Business Review');
+    } else {
+      // CUSTOM
+      setGenTitle('Custom Date-Range Business Report');
+    }
+  };
+
   // Handlers
-  const handleGenerateReportSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGenerateReportSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (generatingReport) return;
     setGeneratingReport(true);
     try {
@@ -219,10 +302,12 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
         report_title: genTitle.trim() || undefined,
         idempotency_key: idempotencyKey,
       });
-      showToast(`Report '${res.data.report_title}' generated successfully!`);
-      setShowGenerateModal(false);
-      fetchReports();
-      setActiveTab('reports');
+      showToast(`Report '${res.data.report_title}' generated in DRAFT state! Previewing now.`);
+      // Fetch details and switch directly to Preview tab
+      const detail = await getPulseReportDetail(res.data.report_id);
+      setSelectedReportDetail(detail);
+      await fetchReports();
+      setActiveTab('preview');
     } catch (err: any) {
       alert(`Generation failed: ${err.message}`);
     } finally {
@@ -234,17 +319,20 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
     try {
       const safeFilename = `NEXUS_Pulse_${title.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
       await downloadPulseReportPdf(reportId, safeFilename);
-      showToast('PDF downloaded successfully.');
+      showToast('11-section professional PDF downloaded successfully.');
     } catch (err: any) {
       alert(`Download failed: ${err.message}`);
     }
   };
 
-  const handleViewReportDetail = async (reportId: string) => {
+  const handleViewReportDetail = async (reportId: string, switchTab: boolean = true) => {
     setLoadingReportDetail(true);
     try {
       const detail = await getPulseReportDetail(reportId);
       setSelectedReportDetail(detail);
+      if (switchTab) {
+        setActiveTab('preview');
+      }
     } catch (err: any) {
       alert(`Failed to load report: ${err.message}`);
     } finally {
@@ -256,6 +344,88 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
     const url = `${window.location.origin}/pulse/public/report?token=${accessToken}`;
     navigator.clipboard.writeText(url);
     showToast('Secure expiring public report link copied to clipboard (valid 30 days).');
+  };
+
+  // Owner Approval Handler
+  const handleApproveReport = async (reportId: string) => {
+    if (approvingReport) return;
+    setApprovingReport(true);
+    try {
+      const updated = await approvePulseReport(reportId, 'Business Owner');
+      setSelectedReportDetail(updated);
+      setReports((prev) =>
+        prev.map((r) =>
+          r.id === reportId
+            ? { ...r, approval_status: 'APPROVED', sharing_status: 'APPROVED' }
+            : r
+        )
+      );
+      showToast('Report Card officially approved by owner! Ready for manual WhatsApp sharing.');
+    } catch (err: any) {
+      alert(`Approval failed: ${err.message}`);
+    } finally {
+      setApprovingReport(false);
+    }
+  };
+
+  // Zero-Cost WhatsApp Sharing Workflow Handlers
+  const handleOpenWhatsAppModal = async (reportId: string, destination?: string) => {
+    setWhatsAppReportId(reportId);
+    setLoadingWhatsAppShare(true);
+    setWhatsAppModalOpen(true);
+    try {
+      const dest = destination || whatsAppRecipientPhone || undefined;
+      const data = await getPulseWhatsAppShareLink(reportId, dest, 'Business Stakeholder');
+      setWhatsAppShareData(data);
+      // Mark as OPENED_FOR_SHARING in state and reports list
+      setReports((prev) =>
+        prev.map((r) =>
+          r.id === reportId ? { ...r, sharing_status: 'OPENED_FOR_SHARING' } : r
+        )
+      );
+      if (selectedReportDetail?.id === reportId) {
+        setSelectedReportDetail({
+          ...selectedReportDetail,
+          sharing_status: 'OPENED_FOR_SHARING',
+        });
+      }
+    } catch (err: any) {
+      alert(`Failed to prepare WhatsApp sharing: ${err.message}`);
+    } finally {
+      setLoadingWhatsAppShare(false);
+    }
+  };
+
+  const handleConfirmWhatsAppSent = async () => {
+    if (!whatsAppReportId || confirmingSent) return;
+    setConfirmingSent(true);
+    try {
+      const updated = await updatePulseSharingStatus(
+        whatsAppReportId,
+        'CONFIRMED_SENT',
+        {
+          channel: 'WHATSAPP',
+          recipientDestination: whatsAppRecipientPhone || whatsAppShareData?.recipient_destination || 'Direct',
+          recipientName: whatsAppShareData?.recipient_name || 'Business Stakeholder',
+          notes: 'Owner verified manual dispatch with attached ReportLab PDF in WhatsApp.',
+        }
+      );
+      setSelectedReportDetail(updated);
+      setReports((prev) =>
+        prev.map((r) =>
+          r.id === whatsAppReportId
+            ? { ...r, sharing_status: 'CONFIRMED_SENT' }
+            : r
+        )
+      );
+      showToast('Delivery recorded as CONFIRMED_SENT in tamper-evident audit ledger!');
+      setWhatsAppModalOpen(false);
+      fetchAutomation(); // refresh delivery logs
+    } catch (err: any) {
+      alert(`Confirmation failed: ${err.message}`);
+    } finally {
+      setConfirmingSent(false);
+    }
   };
 
   const handleToggleScheduleActive = async (sched: PulseScheduleResponse) => {
@@ -299,7 +469,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
             name: newRecipientName,
             channel: newRecipientChannel,
             destination: newRecipientDest,
-            role: 'Executive',
+            role: 'Owner',
           },
         ],
         kpi_categories: ['FINANCIAL', 'CUSTOMER', 'CHURN', 'RETENTION', 'PRODUCT', 'OPERATIONAL'],
@@ -307,7 +477,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
       const created = await createPulseSchedule(payload);
       setSchedules((prev) => [created, ...prev]);
       setShowScheduleModal(false);
-      showToast(`Schedule '${created.schedule_name}' created.`);
+      showToast(`Schedule '${created.schedule_name}' created. Reports will be drafted for preview before sharing.`);
     } catch (err: any) {
       alert(`Schedule creation failed: ${err.message}`);
     } finally {
@@ -342,6 +512,56 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
     }
   };
 
+  // Plain-Language Guidance Section Component
+  const PlainLanguageBox: React.FC<{
+    guidance?: PulsePlainLanguageGuidance;
+    defaultTitle?: string;
+  }> = ({ guidance, defaultTitle = 'Business Intelligence Explanation' }) => {
+    if (!guidance) return null;
+    return (
+      <div className="bg-surface-elevated/70 dark:bg-surface-elevated/40 border border-surface-border rounded-xl p-4 my-3 space-y-3">
+        <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400 font-semibold text-xs tracking-wide uppercase">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>{guidance.title || defaultTitle}</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="p-3 bg-surface rounded-lg border border-surface-border">
+            <span className="font-semibold text-slate-900 dark:text-white block mb-1">
+              What happened?
+            </span>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              {guidance.what_happened}
+            </p>
+          </div>
+          <div className="p-3 bg-surface rounded-lg border border-surface-border">
+            <span className="font-semibold text-slate-900 dark:text-white block mb-1">
+              What does it mean?
+            </span>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              {guidance.what_it_means}
+            </p>
+          </div>
+          <div className="p-3 bg-surface rounded-lg border border-surface-border">
+            <span className="font-semibold text-slate-900 dark:text-white block mb-1">
+              Why does it matter?
+            </span>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              {guidance.why_it_matters}
+            </p>
+          </div>
+          <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-lg border border-indigo-200/60 dark:border-indigo-800/60">
+            <span className="font-semibold text-indigo-900 dark:text-indigo-300 block mb-1">
+              What should the owner consider doing next?
+            </span>
+            <p className="text-indigo-800 dark:text-indigo-200 leading-relaxed">
+              {guidance.suggested_action}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-full pb-16 text-slate-900 dark:text-slate-100">
       {/* Toast Notification */}
@@ -365,11 +585,14 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                   <div className="flex items-center gap-2">
                     <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">NEXUS Pulse</h1>
                     <span className="px-2 py-0.5 text-xs font-semibold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-full">
-                      Management Intelligence
+                      Owner Business Report Card
+                    </span>
+                    <span className="px-2 py-0.5 text-xs font-semibold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded-full">
+                      Zero-Cost ₹0 Local
                     </span>
                   </div>
                   <p className="text-sm text-slate-500 dark:text-slate-400">
-                    Automated executive intelligence, performance scorecards, and multi-channel publication
+                    Professional, owner-friendly business report card & zero-cost manual WhatsApp dispatch
                   </p>
                 </div>
               </div>
@@ -378,7 +601,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
             <div className="flex items-center gap-3">
               {onAskQuery && (
                 <button
-                  onClick={() => onAskQuery('Analyze current NEXUS Pulse executive KPIs, anomalies, and management recommendations')}
+                  onClick={() => onAskQuery('Explain our latest business report card KPIs and suggested priorities in simple terms')}
                   className="inline-flex items-center gap-2 px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-sm font-medium rounded-lg transition-colors"
                   title="Ask NEXUS AI Copilot about Pulse metrics"
                 >
@@ -387,84 +610,148 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                 </button>
               )}
               <button
-                onClick={() => setShowGenerateModal(true)}
+                onClick={() => setActiveTab('generate')}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg shadow-xs transition-colors"
               >
-                <FileText className="w-4 h-4" />
-                <span>Generate Report Now</span>
+                <Plus className="w-4 h-4" />
+                <span>Generate Report Card</span>
               </button>
             </div>
           </div>
 
-          {/* Navigation Tabs */}
-          <div className="flex items-center gap-6 mt-6 border-b border-surface-border overflow-x-auto">
+          {/* 8 Core Owner-Friendly Navigation Tabs */}
+          <div className="flex items-center gap-4 mt-6 border-b border-surface-border overflow-x-auto">
             <button
               onClick={() => setActiveTab('dashboard')}
-              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${activeTab === 'dashboard'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'dashboard'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
             >
               <TrendingUp className="w-4 h-4" />
-              <span>Executive Dashboard</span>
+              <span>Dashboard</span>
             </button>
+
             <button
-              onClick={() => setActiveTab('reports')}
-              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${activeTab === 'reports'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
+              onClick={() => setActiveTab('generate')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'generate'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              <span>Generate Report</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('preview')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'preview'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Eye className="w-4 h-4" />
+              <span>Preview</span>
+              {selectedReportDetail && (
+                <span className="px-1.5 py-0.2 text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded font-mono">
+                  {selectedReportDetail.approval_status || 'DRAFT'}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('archive')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'archive'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
             >
               <FileText className="w-4 h-4" />
-              <span>Reports & Publications</span>
+              <span>Archive</span>
               {reportsTotal > 0 && (
                 <span className="px-1.5 py-0.5 text-xs bg-surface-elevated text-slate-700 dark:text-slate-300 rounded-full font-mono">
                   {reportsTotal}
                 </span>
               )}
             </button>
+
             <button
-              onClick={() => setActiveTab('automation')}
-              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${activeTab === 'automation'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
+              onClick={() => setActiveTab('schedules')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'schedules'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
             >
               <Clock className="w-4 h-4" />
-              <span>Automation & Schedules</span>
+              <span>Schedules</span>
               {schedules.length > 0 && (
                 <span className="px-1.5 py-0.5 text-xs bg-surface-elevated text-slate-700 dark:text-slate-300 rounded-full font-mono">
                   {schedules.length}
                 </span>
               )}
             </button>
+
             <button
-              onClick={() => setActiveTab('channels')}
-              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${activeTab === 'channels'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
+              onClick={() => setActiveTab('sharing')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'sharing'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
             >
-              <Bell className="w-4 h-4" />
-              <span>Notification Settings</span>
-              <span className="px-1.5 py-0.5 text-xs bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 rounded-full font-mono text-[10px]">
-                Manager Hub
-              </span>
-            </button>
-            <button
-              onClick={() => setActiveTab('deliveries')}
-              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${activeTab === 'deliveries'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-            >
-              <Activity className="w-4 h-4" />
-              <span>Delivery History</span>
+              <Send className="w-4 h-4" />
+              <span>Sharing History</span>
               {deliveryLogs.length > 0 && (
                 <span className="px-1.5 py-0.5 text-xs bg-surface-elevated text-slate-700 dark:text-slate-300 rounded-full font-mono">
                   {deliveryLogs.length}
                 </span>
               )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('recipients')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'recipients'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>Recipients</span>
+              {recipients.length > 0 && (
+                <span className="px-1.5 py-0.5 text-xs bg-surface-elevated text-slate-700 dark:text-slate-300 rounded-full font-mono">
+                  {recipients.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('data_quality')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'data_quality'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Data Quality</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('channels')}
+              className={`pb-3 text-sm font-medium border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors ${
+                activeTab === 'channels'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+              <span>Notification Settings</span>
             </button>
           </div>
         </div>
@@ -504,9 +791,22 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
               <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
                 {dashboard && (
                   <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        dashboard.data_freshness_hours === null || dashboard.data_freshness_hours === undefined
+                          ? 'bg-slate-400'
+                          : dashboard.data_freshness_hours > 48
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                      }`}
+                    ></span>
                     <span>
-                      Sync Latency: <b className="text-slate-700 dark:text-slate-200">{dashboard.data_freshness_hours?.toFixed(1) || '0.0'} hrs</b>
+                      Sync Latency:{' '}
+                      <b className="text-slate-700 dark:text-slate-200">
+                        {dashboard.data_freshness_hours !== null && dashboard.data_freshness_hours !== undefined
+                          ? `${dashboard.data_freshness_hours.toFixed(1)} hrs`
+                          : 'Unavailable'}
+                      </b>
                     </span>
                   </div>
                 )}
@@ -533,10 +833,11 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
               <>
                 {/* Authoritative Watermark & Governance Banner */}
                 <div
-                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${dashboard.is_actionable
-                    ? 'bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
-                    : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
-                    }`}
+                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                    dashboard.is_actionable
+                      ? 'bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+                      : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+                  }`}
                 >
                   <div className="flex items-center gap-3">
                     {dashboard.is_actionable ? (
@@ -552,8 +853,11 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                             : 'Diagnostic & Synthetic Telemetry Notice'}
                         </span>
                         <span
-                          className={`px-2 py-0.5 text-xs font-mono uppercase rounded ${dashboard.is_actionable ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300'
-                            }`}
+                          className={`px-2 py-0.5 text-xs font-mono uppercase rounded ${
+                            dashboard.is_actionable
+                              ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300'
+                          }`}
                         >
                           Status: {dashboard.watermark_status}
                         </span>
@@ -571,6 +875,154 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                   </div>
                 </div>
 
+                {/* Four-Pillar Operational, Quality Gate & Security Monitor */}
+                <div className="bg-surface p-5 rounded-xl border border-surface-border shadow-xs space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-indigo-500" />
+                      <span>Four-Pillar Governance & Operational Health</span>
+                    </h2>
+                    <button
+                      onClick={() => setActiveTab('data_quality')}
+                      className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                    >
+                      Inspect Full Diagnostics
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/finance?tab=quality_gates')}
+                      className="text-left p-3.5 rounded-xl bg-surface-elevated border border-surface-border hover:border-indigo-400 transition space-y-1"
+                    >
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                        Finance Quality Gate
+                      </span>
+                      <span className={`text-sm font-bold block ${
+                        dashboard.quality_gate_status === 'READY'
+                          ? 'text-emerald-500'
+                          : dashboard.quality_gate_status === 'BLOCKED'
+                          ? 'text-rose-500'
+                          : 'text-amber-500'
+                      }`}>
+                        {dashboard.quality_gate_status || 'UNAVAILABLE'}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                        {dashboard.quality_gate_score !== null && dashboard.quality_gate_score !== undefined
+                          ? `Score: ${(dashboard.quality_gate_score * 100).toFixed(0)}%`
+                          : 'Score unavailable'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/finance?tab=quality_gates')}
+                      className="text-left p-3.5 rounded-xl bg-surface-elevated border border-surface-border hover:border-indigo-400 transition space-y-1"
+                    >
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                        Ledger Chain & Security
+                      </span>
+                      <span className={`text-sm font-bold block ${
+                        dashboard.ledger_integrity_status === 'VALID'
+                          ? 'text-emerald-500'
+                          : dashboard.ledger_integrity_status === 'TAMPERED'
+                          ? 'text-rose-500'
+                          : 'text-amber-500'
+                      }`}>
+                        {dashboard.ledger_integrity_status || 'UNAVAILABLE'}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                        {dashboard.ledger_posted_entries_count ?? 0} posted entries • Backup:{' '}
+                        {dashboard.security_and_backup_status?.backup_verification_status || 'UNAVAILABLE'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/connectors')}
+                      className="text-left p-3.5 rounded-xl bg-surface-elevated border border-surface-border hover:border-indigo-400 transition space-y-1"
+                    >
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                        Ingestion & Connectors
+                      </span>
+                      <span className={`text-sm font-bold block ${
+                        dashboard.ingestion_health?.status === 'HEALTHY'
+                          ? 'text-emerald-500'
+                          : dashboard.ingestion_health?.status === 'FAILED'
+                          ? 'text-rose-500'
+                          : 'text-amber-500'
+                      }`}>
+                        {dashboard.ingestion_health?.status || 'UNAVAILABLE'}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                        Freshness: {dashboard.ingestion_health?.freshness_state || 'UNAVAILABLE'} • Failed jobs:{' '}
+                        {(dashboard.ingestion_health?.failed_ingestion_jobs ?? 0) +
+                          (dashboard.ingestion_health?.failed_connector_syncs ?? 0)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/retention')}
+                      className="text-left p-3.5 rounded-xl bg-surface-elevated border border-surface-border hover:border-indigo-400 transition space-y-1"
+                    >
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                        Intelligence & Retention
+                      </span>
+                      <span className={`text-sm font-bold block ${
+                        (dashboard.intelligence_findings?.anomaly_count ?? 0) > 0 || dashboard.critical_risk_count > 0
+                          ? 'text-amber-500'
+                          : 'text-emerald-500'
+                      }`}>
+                        {dashboard.intelligence_findings?.anomaly_count ?? 0} Anomalies • {dashboard.critical_risk_count} At-Risk
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                        {dashboard.intelligence_findings?.pending_cfo_decisions ?? 0} CFO pending •{' '}
+                        {dashboard.retention_pending_count} retention pending
+                      </span>
+                    </button>
+                  </div>
+
+                  {dashboard.cross_pillar_alerts && dashboard.cross_pillar_alerts.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-surface-border">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                        Active Cross-Pillar Warnings & Navigation
+                      </span>
+                      <div className="space-y-2">
+                        {dashboard.cross_pillar_alerts.map((alert) => (
+                          <div
+                            key={alert.id}
+                            className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                              alert.severity === 'CRITICAL'
+                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                                : alert.severity === 'WARNING'
+                                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-200'
+                            }`}
+                          >
+                            <div>
+                              <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-black/20 mr-2">
+                                {alert.pillar}
+                              </span>
+                              <span className="font-semibold">{alert.title}:</span>{' '}
+                              <span className="text-slate-300">{alert.detail}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(alert.target_route)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface border border-surface-border text-indigo-300 hover:text-white font-medium whitespace-nowrap"
+                            >
+                              <span>Inspect</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Core Financial & Performance Scorecard */}
                 <div>
                   <h2 className="text-base font-semibold text-slate-900 dark:text-white mb-3 flex items-center gap-2">
@@ -584,7 +1036,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                         Total Commercial Revenue
                       </div>
                       <div className="text-2xl font-bold text-slate-900 dark:text-white mt-2">
-                        {dashboard.kpi_payload.financial.total_revenue?.formatted_value || '$0.00'}
+                        {dashboard.kpi_payload.financial.total_revenue?.formatted_value || 'Unavailable'}
                       </div>
                       {dashboard.kpi_payload.financial.revenue_growth?.value !== null && (
                         <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-500">
@@ -596,7 +1048,9 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                       )}
                       <div className="text-[11px] text-slate-400 mt-1">
                         Completed orders:{' '}
-                        <b className="text-slate-700 dark:text-slate-200">{dashboard.kpi_payload.financial.total_orders?.formatted_value || '0'}</b>
+                        <b className="text-slate-700 dark:text-slate-200">
+                          {dashboard.kpi_payload.financial.total_orders?.formatted_value || '0'}
+                        </b>
                       </div>
                     </div>
 
@@ -613,7 +1067,9 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                       </div>
                       <div className="text-[11px] text-slate-400 mt-1">
                         Gross Margin:{' '}
-                        <b className="text-slate-700 dark:text-slate-200">{dashboard.kpi_payload.financial.gross_margin?.formatted_value || 'N/A'}</b>
+                        <b className="text-slate-700 dark:text-slate-200">
+                          {dashboard.kpi_payload.financial.gross_margin?.formatted_value || 'Unavailable — cost data required'}
+                        </b>
                       </div>
                     </div>
 
@@ -733,7 +1189,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                                       ),
                                       1
                                     )) *
-                                  100,
+                                    100,
                                   100
                                 )}%`,
                               }}
@@ -765,7 +1221,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                                       ),
                                       1
                                     )) *
-                                  100,
+                                    100,
                                   100
                                 )}%`,
                               }}
@@ -773,12 +1229,12 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                           </div>
                         </div>
 
-                        {/* Medium / Watchlist */}
+                        {/* Moderate Risk */}
                         <div>
                           <div className="flex justify-between text-xs mb-1">
-                            <span className="font-medium text-yellow-700 dark:text-yellow-400 flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-yellow-400"></span>
-                              Watchlist (1.3x - 2.0x delay)
+                            <span className="font-medium text-yellow-600 dark:text-yellow-400 flex items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full bg-yellow-500"></span>
+                              Moderate (1.5x - 2.0x delay)
                             </span>
                             <span className="font-bold text-slate-800 dark:text-slate-200">
                               {dashboard.kpi_payload.risk_distribution.medium || 0}
@@ -786,7 +1242,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                           </div>
                           <div className="w-full bg-surface-elevated rounded-full h-2 overflow-hidden border border-surface-border">
                             <div
-                              className="bg-yellow-400 h-2 rounded-full"
+                              className="bg-yellow-500 h-2 rounded-full"
                               style={{
                                 width: `${Math.min(
                                   ((dashboard.kpi_payload.risk_distribution.medium || 0) /
@@ -797,7 +1253,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                                       ),
                                       1
                                     )) *
-                                  100,
+                                    100,
                                   100
                                 )}%`,
                               }}
@@ -805,12 +1261,12 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                           </div>
                         </div>
 
-                        {/* Low / Healthy */}
+                        {/* Low Risk */}
                         <div>
                           <div className="flex justify-between text-xs mb-1">
-                            <span className="font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                            <span className="font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                               <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                              Healthy On-Schedule
+                              Active Regular (&lt; 1.5x delay)
                             </span>
                             <span className="font-bold text-slate-800 dark:text-slate-200">
                               {dashboard.kpi_payload.risk_distribution.low || 0}
@@ -829,7 +1285,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                                       ),
                                       1
                                     )) *
-                                  100,
+                                    100,
                                   100
                                 )}%`,
                               }}
@@ -839,120 +1295,11 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => onNavigate('/retention')}
-                      className="mt-6 w-full py-2 bg-surface-elevated hover:bg-surface-border text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg flex items-center justify-center gap-2 transition-colors border border-surface-border"
-                    >
-                      <span>Review Retention Queue</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Top Products Table & Strategic Insights Row */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Top-Selling Products */}
-                  <div className="bg-surface p-6 rounded-xl border border-surface-border shadow-xs">
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Top-Selling Products</h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">Ranked by verified commercial revenue</p>
-                      </div>
-                      <Package className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-                    </div>
-
-                    {dashboard.kpi_payload.top_products.length === 0 ? (
-                      <div className="text-center py-8 text-xs text-slate-500 dark:text-slate-400">
-                        No product transaction lines in selected period
-                      </div>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="min-w-full divide-y divide-surface-border text-xs">
-                          <thead>
-                            <tr className="text-left text-slate-500 dark:text-slate-400 font-medium">
-                              <th className="pb-2">SKU / Item</th>
-                              <th className="pb-2">Category</th>
-                              <th className="pb-2 text-right">Units</th>
-                              <th className="pb-2 text-right">Revenue</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-surface-border">
-                            {dashboard.kpi_payload.top_products.slice(0, 5).map((p, idx) => (
-                              <tr key={idx} className="hover:bg-surface-elevated">
-                                <td className="py-2.5">
-                                  <div className="font-medium text-slate-800 dark:text-slate-200">{p.name}</div>
-                                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">{p.sku}</span>
-                                </td>
-                                <td className="py-2.5 text-slate-600 dark:text-slate-300">{p.category}</td>
-                                <td className="py-2.5 text-right font-medium text-slate-700 dark:text-slate-200">
-                                  {formatNumber(p.units_sold)}
-                                </td>
-                                <td className="py-2.5 text-right font-bold text-slate-900 dark:text-white">
-                                  {formatCurrency(p.revenue)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Strategic Insights & Prescriptive Recommendations */}
-                  <div className="bg-surface p-6 rounded-xl border border-surface-border shadow-xs">
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                          Prescriptive Intelligence & Insights
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Auditable classification (Fact, KPI, Observation, Model, Action)
-                        </p>
-                      </div>
-                      <span className="text-xs px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-full font-medium">
-                        {dashboard.insights.length} Synthesized
+                    <div className="mt-4 pt-3 border-t border-surface-border text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                      <span>Evaluated Customers:</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        {dashboard.kpi_payload.churn.total_evaluated_customers?.formatted_value || '0'}
                       </span>
-                    </div>
-
-                    <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                      {dashboard.insights.map((ins, idx) => {
-                        const typeBadgeColor =
-                          ins.type === 'OBSERVED_FACT'
-                            ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
-                            : ins.type === 'CALCULATED_KPI'
-                            ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
-                            : ins.type === 'STATISTICAL_OBSERVATION'
-                            ? 'bg-cyan-50 dark:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800'
-                            : ins.type === 'RECOMMENDED_ACTION'
-                            ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                            : 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800';
-
-                        return (
-                          <div
-                            key={idx}
-                            className="p-3.5 rounded-lg border border-surface-border bg-surface-elevated/50 hover:bg-surface-elevated transition-colors"
-                          >
-                            <div className="flex items-center justify-between gap-2 mb-1.5">
-                              <span
-                                className={`px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded border ${typeBadgeColor}`}
-                              >
-                                {ins.type.replace('_', ' ')}
-                              </span>
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-mono">
-                                {ins.category}
-                              </span>
-                            </div>
-                            <div className="text-xs font-semibold text-slate-900 dark:text-white">{ins.title}</div>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">{ins.description}</p>
-                            {ins.action_suggestion && (
-                              <div className="mt-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 flex items-start gap-1.5 bg-indigo-50/60 dark:bg-indigo-950/40 p-2 rounded border border-indigo-100 dark:border-indigo-900">
-                                <span className="font-bold uppercase tracking-wider text-[10px]">Action:</span>
-                                <span>{ins.action_suggestion}</span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
                     </div>
                   </div>
                 </div>
@@ -962,47 +1309,698 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
         )}
 
         {/* ============================================================== */}
-        {/* TAB 2: AUTOMATED REPORTS & HISTORY */}
+        {/* TAB 2: GENERATE REPORT (DEDICATED VIEW) */}
         {/* ============================================================== */}
-        {activeTab === 'reports' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-surface p-4 rounded-xl border border-surface-border shadow-xs">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Generated Reports Archive</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Immutable historical business intelligence packages with PDF and digital JSON artifacts
-                </p>
+        {activeTab === 'generate' && (
+          <div className="max-w-4xl mx-auto space-y-6">
+            <div className="bg-surface p-6 rounded-2xl border border-surface-border shadow-xs">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="p-2 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    Generate Business Report Card
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Compile a professional, owner-friendly 11-section business report card and high-fidelity PDF.
+                  </p>
+                </div>
               </div>
 
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => setShowGenerateModal(true)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg shadow-xs transition-colors"
+              {/* 4 Report Card Type Options */}
+              <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* 1. Daily Business Report */}
+                <div
+                  onClick={() => handleSelectReportType('DAILY_BUSINESS')}
+                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    genReportType === 'DAILY_BUSINESS'
+                      ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 ring-1 ring-indigo-600'
+                      : 'border-surface-border bg-surface hover:bg-surface-elevated'
+                  }`}
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>New Report Run</span>
-                </button>
-                <button
-                  onClick={fetchReports}
-                  className="p-2 border border-surface-border rounded-lg hover:bg-surface-elevated text-slate-600 dark:text-slate-300 transition-colors"
-                  title="Refresh Reports"
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                      Daily Business Report
+                    </span>
+                    <span className="px-2 py-0.5 text-[10px] font-mono rounded uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                      1 Day
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Yesterday's commercial sales, customer visits, and operations. Compares to the previous day.
+                  </p>
+                </div>
+
+                {/* 2. Weekly Management Report */}
+                <div
+                  onClick={() => handleSelectReportType('WEEKLY_MANAGEMENT')}
+                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    genReportType === 'WEEKLY_MANAGEMENT'
+                      ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 ring-1 ring-indigo-600'
+                      : 'border-surface-border bg-surface hover:bg-surface-elevated'
+                  }`}
                 >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                      Weekly Management Report
+                    </span>
+                    <span className="px-2 py-0.5 text-[10px] font-mono rounded uppercase bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300">
+                      7 Days
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    7-day sales velocity, customer cadence trends, and top categories. Compares to prior week.
+                  </p>
+                </div>
+
+                {/* 3. Monthly Executive Report */}
+                <div
+                  onClick={() => handleSelectReportType('MONTHLY_EXECUTIVE')}
+                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    genReportType === 'MONTHLY_EXECUTIVE'
+                      ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 ring-1 ring-indigo-600'
+                      : 'border-surface-border bg-surface hover:bg-surface-elevated'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                      Monthly Executive Report
+                    </span>
+                    <span className="px-2 py-0.5 text-[10px] font-mono rounded uppercase bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300">
+                      30 Days
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Full 30-day executive scorecard, customer retention distribution, and category share. Compares to prior month.
+                  </p>
+                </div>
+
+                {/* 4. Custom Date-Range Report */}
+                <div
+                  onClick={() => handleSelectReportType('CUSTOM')}
+                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    genReportType === 'CUSTOM'
+                      ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 ring-1 ring-indigo-600'
+                      : 'border-surface-border bg-surface hover:bg-surface-elevated'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                      Custom Date-Range Report
+                    </span>
+                    <span className="px-2 py-0.5 text-[10px] font-mono rounded uppercase bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-300">
+                      Flexible
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Pick exact start and end dates for promotions, fiscal quarters, or specific date windows.
+                  </p>
+                </div>
               </div>
+
+              {/* Form Inputs */}
+              <form onSubmit={handleGenerateReportSubmit} className="mt-6 space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Period Start Date
+                    </label>
+                    <input
+                      type="date"
+                      value={genPeriodStart}
+                      onChange={(e) => setGenPeriodStart(e.target.value)}
+                      className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Period End Date
+                    </label>
+                    <input
+                      type="date"
+                      value={genPeriodEnd}
+                      onChange={(e) => setGenPeriodEnd(e.target.value)}
+                      className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Custom Report Title (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={genTitle}
+                    onChange={(e) => setGenTitle(e.target.value)}
+                    placeholder="e.g. October 2026 Executive Performance Scorecard"
+                    className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white text-xs"
+                  />
+                </div>
+
+                {/* Local & Privacy Notice */}
+                <div className="p-3 bg-indigo-50/60 dark:bg-indigo-950/30 rounded-xl border border-indigo-200/50 dark:border-indigo-800/50 flex items-start gap-2 text-indigo-900 dark:text-indigo-200">
+                  <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" />
+                  <div className="text-[11px] leading-relaxed">
+                    <b>Owner Control Guarantee:</b> Reports are generated locally into <b>DRAFT</b> status. No data leaves your machine. You can preview all 11 sections, review plain-language guidance, and officially approve the report before any manual WhatsApp dispatch.
+                  </div>
+                </div>
+
+                <div className="pt-2 flex justify-end gap-3">
+                  <button
+                    type="submit"
+                    disabled={generatingReport}
+                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-medium rounded-lg flex items-center gap-2 shadow-xs"
+                  >
+                    {generatingReport ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Compiling 11-Section Report Card & PDF...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="w-4 h-4" />
+                        <span>Compile Report Card & PDF Now</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 3: REPORT CARD PREVIEW (INTERACTIVE DIGITAL VIEWER) */}
+        {/* ============================================================== */}
+        {activeTab === 'preview' && (
+          <div className="space-y-6">
+            {/* Top Toolbar / Report Selector */}
+            <div className="bg-surface p-4 rounded-xl border border-surface-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Active Report:
+                </span>
+                {reports.length > 0 ? (
+                  <select
+                    value={selectedReportDetail?.id || ''}
+                    onChange={(e) => handleViewReportDetail(e.target.value, false)}
+                    className="text-xs border border-surface-border rounded-lg px-3 py-1.5 bg-surface text-slate-900 dark:text-white max-w-xs font-medium"
+                  >
+                    {reports.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.report_title} ({r.report_type})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">No reports generated yet.</span>
+                )}
+              </div>
+
+              {selectedReportDetail && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Approval Status Badge */}
+                  <span
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-full flex items-center gap-1.5 border ${
+                      selectedReportDetail.approval_status === 'APPROVED'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+                    }`}
+                  >
+                    {selectedReportDetail.approval_status === 'APPROVED' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>Approved by Owner</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>Draft / Pending Approval</span>
+                      </>
+                    )}
+                  </span>
+
+                  {/* Sharing Status Badge */}
+                  <span
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-full border ${
+                      selectedReportDetail.sharing_status === 'CONFIRMED_SENT'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                        : selectedReportDetail.sharing_status === 'OPENED_FOR_SHARING'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    Sharing: {selectedReportDetail.sharing_status || 'GENERATED'}
+                  </span>
+
+                  {/* Approve Button (if not approved) */}
+                  {selectedReportDetail.approval_status !== 'APPROVED' && (
+                    <button
+                      onClick={() => handleApproveReport(selectedReportDetail.id)}
+                      disabled={approvingReport}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{approvingReport ? 'Sealing...' : 'Approve Report Card'}</span>
+                    </button>
+                  )}
+
+                  {/* WhatsApp Share Button */}
+                  <button
+                    onClick={() => handleOpenWhatsAppModal(selectedReportDetail.id)}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Share via WhatsApp</span>
+                  </button>
+
+                  {/* Download PDF Button */}
+                  <button
+                    onClick={() =>
+                      handleDownloadPdf(selectedReportDetail.id, selectedReportDetail.report_title)
+                    }
+                    className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download PDF</span>
+                  </button>
+
+                  {/* Copy Link */}
+                  <button
+                    onClick={() => handleCopyPublicLink(selectedReportDetail.access_token)}
+                    className="p-1.5 hover:bg-surface-elevated text-slate-500 dark:text-slate-400 rounded-lg border border-surface-border"
+                    title="Copy 30-day expiring public link"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {loadingReports && <LoadingState message="Loading historical report catalog..." />}
+            {loadingReportDetail && <LoadingState message="Loading digital report package..." />}
+
+            {!loadingReportDetail && !selectedReportDetail && (
+              <div className="bg-surface rounded-2xl border border-surface-border p-12 text-center">
+                <FileText className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+                <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
+                  No Report Selected for Preview
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1 mb-4">
+                  Generate your first report card or pick an existing publication from the Archive.
+                </p>
+                <button
+                  onClick={() => setActiveTab('generate')}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg"
+                >
+                  Generate Business Report Card
+                </button>
+              </div>
+            )}
+
+            {/* 11-SECTION BUSINESS REPORT CARD CONTAINER */}
+            {!loadingReportDetail && selectedReportDetail && (
+              <div className="bg-surface rounded-2xl border border-surface-border shadow-xs p-6 md:p-8 space-y-8">
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 1: BUSINESS HEADER */}
+                {/* -------------------------------------------------------- */}
+                <div className="border-b border-surface-border pb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className="px-2.5 py-0.5 text-xs font-mono uppercase bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-full font-semibold">
+                        {selectedReportDetail.report_type}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 text-xs font-mono rounded-full font-semibold ${
+                          selectedReportDetail.watermark_status === 'verified_complete'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
+                            : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
+                        }`}
+                      >
+                        Watermark: {selectedReportDetail.watermark_status}
+                      </span>
+                    </div>
+                    <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                      {selectedReportDetail.report_title}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Period: <b>{formatDate(selectedReportDetail.period_start)}</b> to{' '}
+                      <b>{formatDate(selectedReportDetail.period_end)}</b> | Generated:{' '}
+                      {formatDate(selectedReportDetail.created_at)}
+                    </p>
+                  </div>
+
+                  <div className="text-right text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                    <div>
+                      Report ID: <span className="font-mono text-slate-700 dark:text-slate-300">{selectedReportDetail.id.slice(0, 12)}...</span>
+                    </div>
+                    {selectedReportDetail.approved_by && (
+                      <div className="text-emerald-600 dark:text-emerald-400 font-medium">
+                        Approved by: {selectedReportDetail.approved_by}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 2: EXECUTIVE SUMMARY SCORECARD (8 KPI CARDS) */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-indigo-500" />
+                    <span>Executive Summary Scorecard</span>
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Total Commercial Revenue
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-white mt-1 block">
+                        {selectedReportDetail.kpi_payload.financial.total_revenue?.formatted_value || '$0.00'}
+                      </span>
+                      {selectedReportDetail.kpi_payload.financial.revenue_growth?.formatted_value && (
+                        <span className="text-[10px] text-emerald-600 font-medium mt-1 block">
+                          {selectedReportDetail.kpi_payload.financial.revenue_growth?.formatted_value} vs prior period
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Completed Orders
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-white mt-1 block">
+                        {selectedReportDetail.kpi_payload.financial.total_orders?.formatted_value || '0'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        Verified settled transactions
+                      </span>
+                    </div>
+
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Average Order Value (AOV)
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-white mt-1 block">
+                        {selectedReportDetail.kpi_payload.financial.average_order_value?.formatted_value || '$0.00'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        Baseline basket size
+                      </span>
+                    </div>
+
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Gross Margin
+                      </span>
+                      <span
+                        className={`text-base font-bold mt-1 block ${
+                          selectedReportDetail.kpi_payload.financial.gross_margin?.value === null
+                            ? 'text-amber-600 dark:text-amber-400 text-xs'
+                            : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {selectedReportDetail.kpi_payload.financial.gross_margin?.formatted_value || 'Unavailable — cost data required'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        Requires product unit cost
+                      </span>
+                    </div>
+
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Active Buyers
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-white mt-1 block">
+                        {selectedReportDetail.kpi_payload.customer.active_customers?.formatted_value || '0'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        Transacting in period
+                      </span>
+                    </div>
+
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Repeat Purchase Rate
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-white mt-1 block">
+                        {selectedReportDetail.kpi_payload.customer.repeat_purchase_rate?.formatted_value || '0.0%'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        Multiple order cadence
+                      </span>
+                    </div>
+
+                    <div className="bg-surface-elevated p-4 rounded-xl border border-surface-border">
+                      <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                        Evaluated Buyers
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 dark:text-white mt-1 block">
+                        {selectedReportDetail.kpi_payload.churn.total_evaluated_customers?.formatted_value || '0'}
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-1 block">
+                        Inter-purchase cadence
+                      </span>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-rose-300 dark:border-rose-900/50 bg-rose-50/40 dark:bg-rose-950/30">
+                      <span className="text-rose-700 dark:text-rose-400 block text-[11px] font-medium">
+                        Revenue at Churn Risk
+                      </span>
+                      <span className="text-lg font-bold text-rose-900 dark:text-rose-200 mt-1 block">
+                        {selectedReportDetail.kpi_payload.churn.revenue_at_risk?.formatted_value || '$0.00'}
+                      </span>
+                      <span className="text-[10px] text-rose-700 dark:text-rose-400 mt-1 block">
+                        Cadence drift & delay
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 3: PLAIN-LANGUAGE EXECUTIVE NARRATIVE */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-500" />
+                    <span>Executive Plain-Language Guidance</span>
+                  </h3>
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.executive_summary}
+                    defaultTitle="Executive Business Health Summary"
+                  />
+                  {selectedReportDetail.executive_summary && (
+                    <div className="p-4 rounded-xl bg-surface-elevated/40 border border-surface-border text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line mt-2">
+                      {selectedReportDetail.executive_summary}
+                    </div>
+                  )}
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 4: SALES PERFORMANCE ANALYSIS */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-indigo-500" />
+                    <span>Sales Performance & Trend Analysis</span>
+                  </h3>
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.sales_analysis}
+                    defaultTitle="Commercial Sales Velocity & Trajectory"
+                  />
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 5: CUSTOMER BEHAVIOR & LOYALTY */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <Users className="w-4 h-4 text-indigo-500" />
+                    <span>Customer Behavior & Loyalty Analysis</span>
+                  </h3>
+
+                  {/* Observational Intelligence Disclosure Banner */}
+                  <div className="p-3 bg-amber-50/60 dark:bg-amber-950/30 rounded-xl border border-amber-200/50 dark:border-amber-800/50 flex items-start gap-2 text-amber-900 dark:text-amber-200 text-xs my-2">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <p className="text-[11px] leading-relaxed">
+                      <b>Observational Intelligence Disclosure:</b> Customer cadence metrics and repeat purchase rates reflect historical transaction timestamps. They are descriptive observations of past purchasing patterns, not guaranteed future contractual commitments or infallible predictions.
+                    </p>
+                  </div>
+
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.customer_analysis}
+                    defaultTitle="Customer Loyalty & Frequency Observations"
+                  />
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 6: PRODUCT & CATEGORY PERFORMANCE */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <Package className="w-4 h-4 text-indigo-500" />
+                    <span>Product & Category Performance</span>
+                  </h3>
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.product_analysis}
+                    defaultTitle="Product Velocity & Revenue Concentration"
+                  />
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 7: PROFITABILITY & FINANCIAL MARGINS */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <DollarSign className="w-4 h-4 text-indigo-500" />
+                    <span>Profitability & Financial Margins</span>
+                  </h3>
+
+                  {/* Prominent Missing Cost Data Callout */}
+                  {selectedReportDetail.kpi_payload.financial.gross_margin?.value === null && (
+                    <div className="p-4 bg-amber-50/80 dark:bg-amber-950/40 rounded-xl border-2 border-amber-300 dark:border-amber-700 flex items-start gap-3 my-2 text-amber-950 dark:text-amber-200">
+                      <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                      <div className="text-xs leading-relaxed">
+                        <span className="font-bold text-sm block mb-1">
+                          Margin & Profitability Unavailable — Cost Data Required
+                        </span>
+                        <p>
+                          No product unit cost was provided in uploaded commercial sales records. To prevent misleading business decisions, NEXUS will not guess, invent, or extrapolate profit margins. Upload product purchase costs to unlock gross margin intelligence.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.profit_and_financial}
+                    defaultTitle="Commercial Margin & Net Take Understanding"
+                  />
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 8: RETENTION WATCHLIST (5 TIERS) */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-indigo-500" />
+                    <span>Customer Retention Watchlist & Re-order Cadence</span>
+                  </h3>
+
+                  {/* Operational Notice: Recommendations vs Execution */}
+                  <div className="p-3 bg-blue-50/60 dark:bg-blue-950/30 rounded-xl border border-blue-200/50 dark:border-blue-800/50 flex items-start gap-2 text-blue-900 dark:text-blue-200 text-xs my-2">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                    <p className="text-[11px] leading-relaxed">
+                      <b>Operational Notice:</b> The suggested engagement steps below are algorithmic recommendations based on purchase lapse ratios. They have <b>NOT</b> been automatically executed or dispatched to customers. The business owner retains full discretion.
+                    </p>
+                  </div>
+
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.retention_intelligence}
+                    defaultTitle="Retention Watchlist & Re-Engagement Priorities"
+                  />
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 9: OPERATIONAL PRIORITIES & RECOMMENDATIONS */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                    <span>Operational Priorities & Strategic Insights ({selectedReportDetail.insights.length})</span>
+                  </h3>
+                  <div className="space-y-2.5">
+                    {selectedReportDetail.insights.map((ins, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3.5 bg-surface-elevated rounded-xl border border-surface-border text-xs"
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-semibold text-slate-900 dark:text-white">{ins.title}</span>
+                          <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">
+                            {ins.type}
+                          </span>
+                        </div>
+                        <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{ins.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 10: DATA QUALITY & WATERMARK DISCLOSURE */}
+                {/* -------------------------------------------------------- */}
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
+                    <Database className="w-4 h-4 text-indigo-500" />
+                    <span>Data Quality, Watermark & Reconciliation Disclosure</span>
+                  </h3>
+                  <PlainLanguageBox
+                    guidance={selectedReportDetail.plain_language_narrative?.data_quality}
+                    defaultTitle="Data Completeness & Ingestion Integrity"
+                  />
+                </div>
+
+                {/* -------------------------------------------------------- */}
+                {/* SECTION 11: CRYPTOGRAPHIC PROVENANCE & FOOTER */}
+                {/* -------------------------------------------------------- */}
+                <div className="pt-6 border-t border-surface-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="space-y-0.5">
+                    <div>
+                      SHA-256 PDF Digest:{' '}
+                      <span className="font-mono text-slate-700 dark:text-slate-300">
+                        {selectedReportDetail.pdf_sha256 || 'Rendered via ReportLab Engine'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      NEXUS Pulse Local Owner Architecture • Strictly ₹0 • Confidential Business Record
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Report Card Status: <b>{selectedReportDetail.approval_status || 'DRAFT'}</b>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 4: ARCHIVE (REPORTS & PUBLICATIONS TABLE) */}
+        {/* ============================================================== */}
+        {activeTab === 'archive' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Reports & Publications Archive</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Search, review approval states, download PDFs, and dispatch via WhatsApp.
+                </p>
+              </div>
+              <button
+                onClick={() => setActiveTab('generate')}
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Generate New Report</span>
+              </button>
+            </div>
+
+            {loadingReports && <LoadingState message="Loading generated reports archive..." />}
 
             {!loadingReports && reports.length === 0 ? (
               <div className="bg-surface rounded-xl border border-surface-border p-12 text-center">
-                <FileText className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+                <FileText className="w-12 h-12 text-slate-400 mx-auto mb-3" />
                 <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">No Reports Generated Yet</h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1 mb-4">
                   Generate your first executive report or configure an automated monthly schedule to begin.
                 </p>
                 <button
-                  onClick={() => setShowGenerateModal(true)}
+                  onClick={() => setActiveTab('generate')}
                   className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg"
                 >
                   Generate Initial Report
@@ -1015,9 +2013,9 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                     <tr className="text-left text-slate-500 dark:text-slate-400 font-medium">
                       <th className="py-3 px-4">Report Title & Type</th>
                       <th className="py-3 px-4">Period Window</th>
-                      <th className="py-3 px-4">Watermark Status</th>
+                      <th className="py-3 px-4">Approval Status</th>
+                      <th className="py-3 px-4">Sharing Status</th>
                       <th className="py-3 px-4">Generated At</th>
-                      <th className="py-3 px-4 text-center">Deliveries</th>
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1030,7 +2028,9 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                             <span className="px-2 py-0.5 text-[10px] font-mono bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded">
                               {rep.report_type}
                             </span>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">ID: {rep.id.slice(0, 8)}...</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                              ID: {rep.id.slice(0, 8)}...
+                            </span>
                           </div>
                         </td>
                         <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
@@ -1038,36 +2038,71 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                         </td>
                         <td className="py-3.5 px-4">
                           <span
-                            className={`px-2 py-0.5 text-[10px] font-mono rounded ${
-                              rep.watermark_status === 'verified_complete'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
-                                : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
+                            className={`px-2 py-0.5 text-[10px] font-semibold rounded-full border ${
+                              rep.approval_status === 'APPROVED'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                                : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
                             }`}
                           >
-                            {rep.watermark_status}
+                            {rep.approval_status || 'DRAFT'}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">{formatDate(rep.created_at)}</td>
-                        <td className="py-3.5 px-4 text-center font-bold text-slate-700 dark:text-slate-300">
-                          {rep.deliveries_count}
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-mono rounded-full font-semibold border ${
+                              rep.sharing_status === 'CONFIRMED_SENT'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                                : rep.sharing_status === 'OPENED_FOR_SHARING'
+                                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
+                                : 'bg-surface-elevated text-slate-700 dark:text-slate-300 border-surface-border'
+                            }`}
+                          >
+                            {rep.sharing_status || 'GENERATED'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                          {formatDate(rep.created_at)}
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
-                              onClick={() => handleViewReportDetail(rep.id)}
-                              className="px-2.5 py-1 bg-surface-elevated hover:bg-surface-border text-slate-700 dark:text-slate-200 rounded font-medium text-xs transition-colors border border-surface-border"
-                              title="View structured digital report"
+                              onClick={() => handleViewReportDetail(rep.id, true)}
+                              className="px-2.5 py-1 bg-surface-elevated hover:bg-surface-border text-slate-700 dark:text-slate-200 rounded font-medium text-xs transition-colors border border-surface-border flex items-center gap-1"
+                              title="Preview report card"
                             >
-                              View
+                              <Eye className="w-3 h-3" />
+                              <span>Preview</span>
                             </button>
+
+                            {rep.approval_status !== 'APPROVED' && (
+                              <button
+                                onClick={() => handleApproveReport(rep.id)}
+                                className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded font-medium text-xs flex items-center gap-1 transition-colors"
+                                title="Approve report card"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Approve</span>
+                              </button>
+                            )}
+
+                            <button
+                              onClick={() => handleOpenWhatsAppModal(rep.id)}
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium text-xs flex items-center gap-1 transition-colors shadow-xs"
+                              title="Share through WhatsApp"
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              <span>WhatsApp</span>
+                            </button>
+
                             <button
                               onClick={() => handleDownloadPdf(rep.id, rep.report_title)}
-                              className="px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded font-medium text-xs flex items-center gap-1 transition-colors"
+                              className="px-2 py-1 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded font-medium text-xs flex items-center gap-1 transition-colors"
                               title="Download ReportLab PDF"
                             >
                               <Download className="w-3 h-3" />
                               <span>PDF</span>
                             </button>
+
                             <button
                               onClick={() => handleCopyPublicLink(rep.access_token)}
                               className="p-1 hover:bg-surface-elevated text-slate-500 dark:text-slate-400 rounded"
@@ -1111,19 +2146,18 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
         )}
 
         {/* ============================================================== */}
-        {/* TAB 3: AUTOMATION & SCHEDULES */}
+        {/* TAB 5: AUTOMATION & SCHEDULES */}
         {/* ============================================================== */}
-        {activeTab === 'automation' && (
+        {activeTab === 'schedules' && (
           <div className="space-y-6">
-            {/* Scheduled Report Automations Table */}
             <div className="bg-surface rounded-xl border border-surface-border shadow-xs overflow-hidden">
               <div className="p-4 border-b border-surface-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Manager-Controlled Automation Schedules
+                    Owner-Controlled Automation Schedules
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Recurring triggers with idempotent execution, cron timing, and duplicate delivery prevention
+                    Recurring triggers compile reports into DRAFT status for owner preview and sign-off before manual dispatch.
                   </p>
                 </div>
                 <button
@@ -1187,10 +2221,11 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                           <td className="py-3 px-4 text-center">
                             <button
                               onClick={() => handleToggleScheduleActive(s)}
-                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-full border transition-colors ${s.is_enabled
-                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                                : 'bg-surface-elevated text-slate-500 border-surface-border'
-                                }`}
+                              className={`px-2.5 py-1 text-[11px] font-semibold rounded-full border transition-colors ${
+                                s.is_enabled
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
+                                  : 'bg-surface-elevated text-slate-500 border-surface-border'
+                              }`}
                             >
                               {s.is_enabled ? 'Active' : 'Paused'}
                             </button>
@@ -1215,28 +2250,18 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
         )}
 
         {/* ============================================================== */}
-        {/* TAB 4: NOTIFICATION SETTINGS (MANAGER SELF-SERVICE HUB) */}
+        {/* TAB 6: SHARING & DELIVERY HISTORY */}
         {/* ============================================================== */}
-        {activeTab === 'channels' && (
+        {activeTab === 'sharing' && (
           <div className="space-y-6">
-            <NotificationChannelHub onStatusChange={fetchAutomation} />
-          </div>
-        )}
-
-        {/* ============================================================== */}
-        {/* TAB 5: DELIVERY HISTORY */}
-        {/* ============================================================== */}
-        {activeTab === 'deliveries' && (
-          <div className="space-y-6">
-            {/* Delivery Audit Log Table */}
             <div className="bg-surface rounded-xl border border-surface-border p-6 shadow-xs">
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Multi-Channel Delivery Audit Logs ({deliveryLogs.length})
+                    Delivery & WhatsApp Sharing Audit Ledger ({deliveryLogs.length})
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Immutable ledger of dispatches, carrier statuses, and delivery confirmations
+                    Tamper-evident record of WhatsApp dispatches, approvals, carrier logs, and delivery confirmations
                   </p>
                 </div>
                 <button
@@ -1244,7 +2269,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                   className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium flex items-center gap-1"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Refresh Telemetry</span>
+                  <span>Refresh Ledger</span>
                 </button>
               </div>
 
@@ -1252,7 +2277,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
 
               {!loadingLogs && deliveryLogs.length === 0 ? (
                 <div className="text-center py-12 text-xs text-slate-500 dark:text-slate-400">
-                  No delivery logs recorded yet. Send a test report from Notification Settings to verify the ledger.
+                  No delivery logs recorded yet. Share an approved report card through WhatsApp to initialize the ledger.
                 </div>
               ) : (
                 <div className="overflow-x-auto max-h-96">
@@ -1261,7 +2286,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                       <tr className="text-left font-medium">
                         <th className="py-2.5 px-3">Dispatched</th>
                         <th className="py-2.5 px-3">Channel</th>
-                        <th className="py-2.5 px-3">Destination</th>
+                        <th className="py-2.5 px-3">Recipient / Destination</th>
                         <th className="py-2.5 px-3 text-center">Status</th>
                         <th className="py-2.5 px-3 text-right">Action</th>
                       </tr>
@@ -1278,14 +2303,17 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                             </span>
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-800 dark:text-slate-200">
-                            {log.recipient_destination}
+                            {log.recipient_name ? `${log.recipient_name} (${log.recipient_destination})` : log.recipient_destination}
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <span
-                              className={`px-2 py-0.5 text-[10px] font-mono rounded-full font-semibold ${log.status === 'SENT' || log.status === 'MOCKED' || log.status === 'DELIVERED'
-                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
-                                : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800'
-                                }`}
+                              className={`px-2 py-0.5 text-[10px] font-mono rounded-full font-semibold ${
+                                log.status === 'CONFIRMED_SENT' || log.status === 'SENT' || log.status === 'DELIVERED' || log.status === 'MOCKED'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
+                                  : log.status === 'OPENED_FOR_SHARING'
+                                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
+                                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800'
+                              }`}
                             >
                               {log.status}
                             </span>
@@ -1300,7 +2328,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                                 <span>Retry</span>
                               </button>
                             ) : (
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400">Delivered</span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">Recorded</span>
                             )}
                           </td>
                         </tr>
@@ -1310,46 +2338,55 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                 </div>
               )}
             </div>
+          </div>
+        )}
 
-            {/* Recipient Opt Registry & Preference Control */}
+        {/* ============================================================== */}
+        {/* TAB 7: RECIPIENTS (OPT REGISTRY & PREFERENCES) */}
+        {/* ============================================================== */}
+        {activeTab === 'recipients' && (
+          <div className="space-y-6">
             <div className="bg-surface rounded-xl border border-surface-border p-6 shadow-xs">
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-4">
                 <div>
                   <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Recipient Opt Registry ({recipients.length})
+                    Recipient Registry & Consent Management ({recipients.length})
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Consent & opt-out policy enforcement
+                    Consent & opt-out policy enforcement for WhatsApp, Email, and multi-channel reports
                   </p>
                 </div>
               </div>
 
               {recipients.length === 0 ? (
-                <div className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
-                  No recipients registered yet. Register contacts in Settings or during schedule creation.
+                <div className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">
+                  No recipients registered yet. Register contacts in Notification Settings or during schedule creation.
                 </div>
               ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto">
+                <div className="space-y-2 max-h-96 overflow-y-auto">
                   {recipients.map((recip) => (
                     <div
                       key={recip.id}
-                      className="flex items-center justify-between p-3 rounded-lg bg-surface-elevated border border-surface-border text-xs"
+                      className="flex items-center justify-between p-3.5 rounded-lg bg-surface-elevated border border-surface-border text-xs"
                     >
                       <div>
-                        <span className="font-medium text-slate-900 dark:text-white">{recip.recipient_name}</span>
-                        <span className="text-slate-400 dark:text-slate-500 mx-1.5">•</span>
+                        <span className="font-semibold text-slate-900 dark:text-white">{recip.recipient_name}</span>
+                        <span className="text-slate-400 dark:text-slate-500 mx-2">•</span>
                         <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">{recip.destination}</span>
-                        <span className="text-slate-400 dark:text-slate-500 mx-1.5">•</span>
+                        <span className="text-slate-400 dark:text-slate-500 mx-2">•</span>
                         <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 bg-surface border border-surface-border text-slate-700 dark:text-slate-300 rounded">
                           {recip.channel}
                         </span>
+                        <span className="text-slate-400 dark:text-slate-500 mx-2">•</span>
+                        <span className="text-[11px] text-slate-500">{recip.role}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <span
-                          className={`px-2 py-0.5 text-[10px] font-semibold rounded-full ${recip.opt_status === 'OPTED_IN'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                            }`}
+                          className={`px-2.5 py-0.5 text-[10px] font-semibold rounded-full ${
+                            recip.opt_status === 'OPTED_IN'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                              : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                          }`}
                         >
                           {recip.opt_status}
                         </span>
@@ -1368,244 +2405,257 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
             </div>
           </div>
         )}
+
+        {/* ============================================================== */}
+        {/* TAB 8: DATA QUALITY & RECONCILIATION */}
+        {/* ============================================================== */}
+        {activeTab === 'data_quality' && (
+          <div className="space-y-6">
+            <div className="bg-surface rounded-xl border border-surface-border p-6 shadow-xs">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="p-2 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-lg">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Data Quality, Ingestion Boundary & Watermark Integrity
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Cryptographic boundaries, completeness validation, and cost coverage telemetry
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs mt-4">
+                {/* 1. Watermark Status */}
+                <div className="p-4 bg-surface-elevated rounded-xl border border-surface-border space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                    Authoritative Watermark State
+                  </span>
+                  <span className="text-base font-bold text-slate-900 dark:text-white block">
+                    {dashboard?.watermark_status || 'UNAVAILABLE'}
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    {dashboard?.is_actionable
+                      ? 'Period close certified. All transactions immutable.'
+                      : 'Diagnostic rehearsal, unverified, or unavailable boundary.'}
+                  </p>
+                </div>
+
+                {/* 2. Sync Latency */}
+                <div className="p-4 bg-surface-elevated rounded-xl border border-surface-border space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                    Sync Freshness Latency
+                  </span>
+                  <span className="text-base font-bold text-slate-900 dark:text-white block">
+                    {dashboard?.data_freshness_hours !== null && dashboard?.data_freshness_hours !== undefined
+                      ? `${dashboard.data_freshness_hours.toFixed(1)} Hours`
+                      : 'Unavailable'}
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Time elapsed since the most recent commercial sale was recorded.
+                  </p>
+                </div>
+
+                {/* 3. Cost Data Coverage */}
+                <div className="p-4 bg-surface-elevated rounded-xl border border-surface-border space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-medium">
+                    Product Cost Coverage
+                  </span>
+                  <span
+                    className={`text-base font-bold block ${
+                      dashboard?.kpi_payload?.financial?.gross_margin?.value === null
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {dashboard?.kpi_payload?.financial?.gross_margin?.value === null
+                      ? 'Cost data missing'
+                      : 'Verified complete'}
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Gross margins require verified item purchase costs.
+                  </p>
+                </div>
+              </div>
+
+              {/* Data Minimization & Local Security Guarantee */}
+              <div className="mt-6 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-xs space-y-2">
+                <span className="font-semibold text-slate-900 dark:text-white block">
+                  Zero-Cost Owner-Operated Security & Privacy Seal
+                </span>
+                <ul className="list-disc list-inside space-y-1 text-slate-600 dark:text-slate-400 text-[11px]">
+                  <li>All reports compiled on local PostgreSQL/SQLite database with zero external AI or cloud API transmissions.</li>
+                  <li>WhatsApp dispatch uses zero-cost direct browser link generation without third-party fees or telemetry.</li>
+                  <li>No customer payment card data or unnecessary PII is ever ingested, processed, or displayed.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 9: NOTIFICATION SETTINGS HUB */}
+        {/* ============================================================== */}
+        {activeTab === 'channels' && (
+          <div className="space-y-6">
+            <NotificationChannelHub onStatusChange={fetchAutomation} />
+          </div>
+        )}
       </div>
 
-      {/* Loading Overlay for Report Details */}
-      {loadingReportDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-surface p-6 rounded-xl shadow-xl flex items-center gap-3 border border-surface-border">
-            <RefreshCw className="w-5 h-5 animate-spin text-indigo-600 dark:text-indigo-400" />
-            <span className="text-sm font-medium text-slate-800 dark:text-slate-200">Loading digital report package...</span>
-          </div>
-        </div>
-      )}
-
       {/* ============================================================== */}
-      {/* MODAL: VIEW DIGITAL REPORT DETAIL */}
+      {/* ZERO-COST WHATSAPP SHARING MODAL */}
       {/* ============================================================== */}
-      {selectedReportDetail && (
+      {whatsAppModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-surface rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-surface-border animate-scale-in">
-            {/* Modal Header */}
-            <div className="p-6 border-b border-surface-border flex items-center justify-between bg-surface-elevated rounded-t-2xl">
-              <div>
-                <span className="px-2.5 py-0.5 text-xs font-mono uppercase bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-full font-semibold">
-                  {selectedReportDetail.report_type}
-                </span>
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white mt-1">{selectedReportDetail.report_title}</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Period: {formatDate(selectedReportDetail.period_start)} –{' '}
-                  {formatDate(selectedReportDetail.period_end)} | Created: {formatDate(selectedReportDetail.created_at)}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleDownloadPdf(selectedReportDetail.id, selectedReportDetail.report_title)}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-xs"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
-                </button>
-                <button
-                  onClick={() => setSelectedReportDetail(null)}
-                  className="p-2 hover:bg-surface-elevated text-slate-500 dark:text-slate-400 rounded-lg"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Content */}
-            <div className="p-6 overflow-y-auto space-y-6 text-sm flex-1 min-h-0">
-              {/* Executive Summary Narrative */}
-              <div className="bg-surface-elevated p-5 rounded-xl border border-surface-border">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>Executive Management Summary</span>
-                </h4>
-                <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                  {selectedReportDetail.executive_summary}
+          <div className="bg-surface rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-surface-border animate-scale-in">
+            <div className="flex items-center justify-between pb-3 border-b border-surface-border">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-emerald-600 text-white rounded-lg">
+                  <MessageSquare className="w-5 h-5" />
                 </div>
-              </div>
-
-              {/* Core Scorecard Grid */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
-                  Scorecard Telemetry Grid
-                </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Total Revenue</span>
-                    <span className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedReportDetail.kpi_payload.financial.total_revenue?.formatted_value || '$0.00'}
-                    </span>
-                  </div>
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Revenue Growth</span>
-                    <span className="text-base font-bold text-emerald-600 dark:text-emerald-400">
-                      {selectedReportDetail.kpi_payload.financial.revenue_growth?.formatted_value || 'N/A'}
-                    </span>
-                  </div>
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Completed Orders</span>
-                    <span className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedReportDetail.kpi_payload.financial.total_orders?.formatted_value || '0'}
-                    </span>
-                  </div>
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Average Order Value</span>
-                    <span className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedReportDetail.kpi_payload.financial.average_order_value?.formatted_value || '$0.00'}
-                    </span>
-                  </div>
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Active Buyers</span>
-                    <span className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedReportDetail.kpi_payload.customer.active_customers?.formatted_value || '0'}
-                    </span>
-                  </div>
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Repeat Purchase Rate</span>
-                    <span className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedReportDetail.kpi_payload.customer.repeat_purchase_rate?.formatted_value || '0.0%'}
-                    </span>
-                  </div>
-                  <div className="bg-surface p-3.5 rounded-lg border border-surface-border">
-                    <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Gross Margin</span>
-                    <span className="text-base font-bold text-slate-900 dark:text-white">
-                      {selectedReportDetail.kpi_payload.financial.gross_margin?.formatted_value || 'N/A'}
-                    </span>
-                  </div>
-                  <div className="bg-rose-50 dark:bg-rose-950/40 p-3.5 rounded-lg border border-rose-200 dark:border-rose-800">
-                    <span className="text-rose-700 dark:text-rose-300 block text-[11px]">Revenue at Churn Risk</span>
-                    <span className="text-base font-bold text-rose-900 dark:text-rose-200">
-                      {selectedReportDetail.kpi_payload.churn.revenue_at_risk?.formatted_value || '$0.00'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Strategic Insights */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
-                  Documented Strategic Insights
-                </h4>
-                <div className="space-y-2.5">
-                  {selectedReportDetail.insights.map((ins, idx) => (
-                    <div key={idx} className="p-3 bg-surface rounded-lg border border-surface-border text-xs">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="font-semibold text-slate-900 dark:text-white">{ins.title}</span>
-                        <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">
-                          {ins.type}
-                        </span>
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-300">{ins.description}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Data Provenance & Cryptographic Digest */}
-              <div className="pt-4 border-t border-surface-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
                 <div>
-                  SHA-256 Digest:{' '}
-                  <span className="font-mono text-slate-700 dark:text-slate-300">
-                    {selectedReportDetail.pdf_sha256 || 'N/A'}
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Share Business Report via WhatsApp
+                  </h3>
+                  <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                    Zero-Cost Direct Dispatch Workflow (₹0 Fee)
                   </span>
                 </div>
-                <div>Watermark State: {selectedReportDetail.watermark_status}</div>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ============================================================== */}
-      {/* MODAL: GENERATE REPORT NOW */}
-      {/* ============================================================== */}
-      {showGenerateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-xs p-4">
-          <div className="bg-surface rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-surface-border animate-scale-in">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Generate Management Report</h3>
-              <button onClick={() => setShowGenerateModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+              <button
+                onClick={() => setWhatsAppModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleGenerateReportSubmit} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Report Publication Type</label>
-                <select
-                  value={genReportType}
-                  onChange={(e) => setGenReportType(e.target.value as PulseReportType)}
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
-                >
-                  <option value="MONTHLY_EXECUTIVE">Executive Monthly Report</option>
-                  <option value="WEEKLY_MANAGEMENT">Weekly Management Summary</option>
-                  <option value="CUSTOM">Custom Management Report</option>
-                </select>
+            {loadingWhatsAppShare ? (
+              <div className="py-8">
+                <LoadingState message="Formatting executive summary and WhatsApp links..." />
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Period Start Date</label>
-                  <input
-                    type="date"
-                    value={genPeriodStart}
-                    onChange={(e) => setGenPeriodStart(e.target.value)}
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
-                    required
-                  />
+            ) : (
+              <div className="mt-4 space-y-4 text-xs">
+                {/* 4-Step Instructions Banner */}
+                <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 space-y-1.5">
+                  <span className="font-bold text-xs flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Simple 4-Step WhatsApp Sharing Workflow:</span>
+                  </span>
+                  <ol className="list-decimal list-inside space-y-1 text-[11px] text-emerald-800 dark:text-emerald-300">
+                    <li>Download the approved PDF report to your device.</li>
+                    <li>Click <b>"Open WhatsApp Web"</b> or <b>"Open WhatsApp App"</b> below.</li>
+                    <li>In WhatsApp, paste the pre-filled summary and attach the downloaded PDF.</li>
+                    <li>Return here and click <b>"Confirm Sent"</b> to log delivery in your audit trail.</li>
+                  </ol>
                 </div>
+
+                {/* Recipient Phone (Optional) */}
                 <div>
-                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Period End Date</label>
-                  <input
-                    type="date"
-                    value={genPeriodEnd}
-                    onChange={(e) => setGenPeriodEnd(e.target.value)}
-                    className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
-                    required
-                  />
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Recipient Phone Number (Optional)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="e.g. +14155552671 or +919876543210"
+                      value={whatsAppRecipientPhone}
+                      onChange={(e) => setWhatsAppRecipientPhone(e.target.value)}
+                      className="flex-1 border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleOpenWhatsAppModal(whatsAppReportId, whatsAppRecipientPhone)}
+                      className="px-3 py-2 bg-surface-elevated hover:bg-surface-border border border-surface-border rounded-lg text-slate-700 dark:text-slate-300 font-medium"
+                    >
+                      Update
+                    </button>
+                  </div>
+                  <span className="text-[10px] text-slate-400 mt-0.5 block">
+                    If left blank, WhatsApp will let you select any contact or group upon opening.
+                  </span>
+                </div>
+
+                {/* Formatted Message Preview */}
+                {whatsAppShareData && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="font-medium text-slate-700 dark:text-slate-300">
+                        Pre-Formatted Executive Summary:
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(whatsAppShareData.formatted_summary);
+                          showToast('WhatsApp summary copied to clipboard!');
+                        }}
+                        className="text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 text-[11px] font-medium"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Text</span>
+                      </button>
+                    </div>
+                    <textarea
+                      readOnly
+                      rows={5}
+                      value={whatsAppShareData.formatted_summary}
+                      className="w-full border border-surface-border rounded-lg p-2.5 bg-surface-elevated text-slate-800 dark:text-slate-200 font-mono text-[11px] resize-none"
+                    />
+                  </div>
+                )}
+
+                {/* Dispatch Buttons */}
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (whatsAppShareData?.web_whatsapp_url) {
+                        window.open(whatsAppShareData.web_whatsapp_url, '_blank');
+                      }
+                    }}
+                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold flex items-center justify-center gap-2 shadow-xs"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Open in WhatsApp Web</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (whatsAppShareData?.whatsapp_url) {
+                        window.location.href = whatsAppShareData.whatsapp_url;
+                      }
+                    }}
+                    className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold flex items-center justify-center gap-2 shadow-xs"
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    <span>Open WhatsApp App</span>
+                  </button>
+                </div>
+
+                {/* Confirm Sent Action */}
+                <div className="pt-3 border-t border-surface-border flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => setWhatsAppModalOpen(false)}
+                    className="px-3.5 py-2 border border-surface-border text-slate-700 dark:text-slate-300 hover:bg-surface-elevated font-medium rounded-lg"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={confirmingSent}
+                    onClick={handleConfirmWhatsAppSent}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white font-semibold rounded-lg flex items-center gap-2 shadow-xs"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{confirmingSent ? 'Logging...' : 'Confirm Sent (Seal Audit Log)'}</span>
+                  </button>
                 </div>
               </div>
-
-              <div>
-                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Custom Title (Optional)</label>
-                <input
-                  type="text"
-                  value={genTitle}
-                  onChange={(e) => setGenTitle(e.target.value)}
-                  placeholder="e.g. Q2 Mid-Quarter Executive Performance Brief"
-                  className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowGenerateModal(false)}
-                  className="px-4 py-2 border border-surface-border text-slate-700 dark:text-slate-300 hover:bg-surface-elevated font-medium rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={generatingReport}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-medium rounded-lg flex items-center gap-2"
-                >
-                  {generatingReport ? (
-                    <span>Compiling Report & PDF...</span>
-                  ) : (
-                    <>
-                      <FileText className="w-4 h-4" />
-                      <span>Compile Report</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
+            )}
           </div>
         </div>
       )}
@@ -1643,11 +2693,12 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                     onChange={(e) => setNewSchedFrequency(e.target.value as PulseReportFrequency)}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
                   >
-                    <option value="MONTHLY">Monthly</option>
-                    <option value="WEEKLY">Weekly</option>
                     <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="MONTHLY">Monthly</option>
                   </select>
                 </div>
+
                 <div>
                   <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Publication Format</label>
                   <select
@@ -1655,8 +2706,9 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                     onChange={(e) => setNewSchedReportType(e.target.value as PulseReportType)}
                     className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
                   >
-                    <option value="MONTHLY_EXECUTIVE">Executive Monthly</option>
+                    <option value="DAILY_BUSINESS">Daily Business</option>
                     <option value="WEEKLY_MANAGEMENT">Weekly Management</option>
+                    <option value="MONTHLY_EXECUTIVE">Executive Monthly</option>
                   </select>
                 </div>
               </div>
@@ -1664,7 +2716,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Active Dispatch Channels</label>
                 <div className="flex items-center gap-4">
-                  {(['EMAIL', 'WHATSAPP', 'TELEGRAM'] as PulseDeliveryChannel[]).map((ch) => (
+                  {(['WHATSAPP', 'EMAIL', 'TELEGRAM'] as PulseDeliveryChannel[]).map((ch) => (
                     <label key={ch} className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1705,10 +2757,10 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                     className="w-full border border-surface-border rounded-lg px-3 py-2 bg-surface text-slate-900 dark:text-white"
                   >
                     <option value="UTC">UTC</option>
+                    <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
                     <option value="America/New_York">America/New_York (EST/EDT)</option>
                     <option value="America/Los_Angeles">America/Los_Angeles (PST/PDT)</option>
                     <option value="Europe/London">Europe/London (GMT/BST)</option>
-                    <option value="Asia/Tokyo">Asia/Tokyo (JST)</option>
                   </select>
                 </div>
               </div>
@@ -1767,8 +2819,8 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                       onChange={(e) => setNewRecipientChannel(e.target.value as PulseDeliveryChannel)}
                       className="w-full border border-surface-border rounded-lg px-3 py-1.5 bg-surface text-slate-900 dark:text-white"
                     >
-                      <option value="EMAIL">Email</option>
                       <option value="WHATSAPP">WhatsApp</option>
+                      <option value="EMAIL">Email</option>
                       <option value="TELEGRAM">Telegram</option>
                     </select>
                   </div>
@@ -1779,7 +2831,7 @@ export const PulsePage: React.FC<PulsePageProps> = ({ onNavigate, onAskQuery }) 
                     type="text"
                     value={newRecipientDest}
                     onChange={(e) => setNewRecipientDest(e.target.value)}
-                    placeholder="email@company.com or +14155552671"
+                    placeholder="+14155552671 or email@company.com"
                     className="w-full border border-surface-border rounded-lg px-3 py-1.5 bg-surface text-slate-900 dark:text-white font-mono"
                     required
                   />

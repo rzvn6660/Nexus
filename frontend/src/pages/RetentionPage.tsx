@@ -53,7 +53,7 @@ interface RetentionPageProps {
   onAskQuery: (query: string) => void;
 }
 
-export const RetentionPage: React.FC<RetentionPageProps> = ({ onNavigate: _onNavigate, onAskQuery }) => {
+export const RetentionPage: React.FC<RetentionPageProps> = ({ onNavigate, onAskQuery }) => {
   // State: High-level overview & evaluation
   const [overview, setOverview] = useState<RetentionOverview | null>(null);
   const [evaluation, setEvaluation] = useState<RetentionOutcomeEvaluation | null>(null);
@@ -82,7 +82,7 @@ export const RetentionPage: React.FC<RetentionPageProps> = ({ onNavigate: _onNav
   // HITL Action form state
   const [actionNotes, setActionNotes] = useState<string>('');
   const userProfile = AuthService.getUserProfile();
-  const reviewerId = userProfile?.email || 'sarah.jenkins@northstar-sandbox.local';
+  const reviewerId = userProfile?.email || 'Authenticated Owner';
   const [executionChannel, setExecutionChannel] = useState<string>('phone');
   const [actionInProgress, setActionInProgress] = useState<boolean>(false);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
@@ -335,6 +335,18 @@ export const RetentionPage: React.FC<RetentionPageProps> = ({ onNavigate: _onNav
             {overview?.safety_verdict && (
               <CadenceSafetyBadge verdict={overview.safety_verdict} />
             )}
+            <button
+              onClick={() => onNavigate('/finance')}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 text-xs font-medium transition"
+            >
+              Finance Brain
+            </button>
+            <button
+              onClick={() => onNavigate('/pulse')}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-700 text-xs font-medium transition"
+            >
+              Operational Pulse
+            </button>
             <button
               onClick={() => onAskQuery('Analyze customer churn risk, cadence ratios, and retention lift for repeat buyers')}
               className="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center gap-1.5 transition"
