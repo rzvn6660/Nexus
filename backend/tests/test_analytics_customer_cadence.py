@@ -30,6 +30,7 @@ def test_known_purchase_intervals_and_exact_expected_values(db_session: Session)
         city="Chicago",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -51,13 +52,14 @@ def test_known_purchase_intervals_and_exact_expected_values(db_session: Session)
             status="completed",
             subtotal=Decimal("100.00"),
             total_amount=Decimal("100.00"),
+            business_id="biz-cadence-test",
         )
         db_session.add(s)
     db_session.commit()
 
     # Evaluate at Day 80 (20.0 days after Day 60) -> recency = 20.0 days -> ratio = 1.0 (LOW)
     cutoff = datetime(2023, 3, 22, 12, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     assert summary.total_customers_evaluated == 1
     assert summary.customers_scored == 1
@@ -90,6 +92,7 @@ def test_one_time_buyers_and_insufficient_history(db_session: Session):
         city="Denver",
         customer_segment="Retail",
         acquisition_date=date(2023, 2, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -101,13 +104,14 @@ def test_one_time_buyers_and_insufficient_history(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add(s)
     db_session.commit()
 
     cfg = CadenceConfig(use_segment_fallback=False)
     cutoff = datetime(2023, 3, 10, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg, context=AnalysisContext(business_id="biz-cadence-test"))
 
     assert summary.total_customers_evaluated == 1
     assert summary.customers_scored == 0
@@ -139,6 +143,7 @@ def test_identical_order_dates_and_zero_variance_intervals(db_session: Session):
         city="Austin",
         customer_segment="Wholesale",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     # Customer 2: Exactly 7 days between every purchase (zero variance in intervals)
     c2 = Customer(
@@ -148,6 +153,7 @@ def test_identical_order_dates_and_zero_variance_intervals(db_session: Session):
         city="Dallas",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([c1, c2])
     db_session.flush()
@@ -160,6 +166,7 @@ def test_identical_order_dates_and_zero_variance_intervals(db_session: Session):
         status="completed",
         subtotal=Decimal("40.00"),
         total_amount=Decimal("40.00"),
+        business_id="biz-cadence-test",
     )
     s2 = Sale(
         transaction_number="TXN-DUP-02",
@@ -168,6 +175,7 @@ def test_identical_order_dates_and_zero_variance_intervals(db_session: Session):
         status="completed",
         subtotal=Decimal("60.00"),
         total_amount=Decimal("60.00"),
+        business_id="biz-cadence-test",
     )
 
     const_dates = [
@@ -183,6 +191,7 @@ def test_identical_order_dates_and_zero_variance_intervals(db_session: Session):
             status="completed",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-cadence-test",
         )
         for i, d in enumerate(const_dates)
     ]
@@ -192,7 +201,7 @@ def test_identical_order_dates_and_zero_variance_intervals(db_session: Session):
 
     cfg = CadenceConfig(use_segment_fallback=False)
     cutoff = datetime(2023, 1, 22, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec_c1 = next(r for r in summary.records if r.customer_code == "CUST-DUP")
     assert rec_c1.eligible_order_count == 2
@@ -223,6 +232,7 @@ def test_empty_transaction_history_and_inactive_customers(db_session: Session):
         city="Miami",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     c_dormant = Customer(
         customer_code="CUST-DORMANT",
@@ -231,6 +241,7 @@ def test_empty_transaction_history_and_inactive_customers(db_session: Session):
         city="Tampa",
         customer_segment="Corporate",
         acquisition_date=date(2021, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([c_empty, c_dormant])
     db_session.flush()
@@ -243,6 +254,7 @@ def test_empty_transaction_history_and_inactive_customers(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-cadence-test",
     )
     s2 = Sale(
         transaction_number="TXN-DORMANT-02",
@@ -251,12 +263,13 @@ def test_empty_transaction_history_and_inactive_customers(db_session: Session):
         status="completed",
         subtotal=Decimal("120.00"),
         total_amount=Decimal("120.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([s1, s2])
     db_session.commit()
 
     cutoff = datetime(2023, 1, 1, 12, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec_empty = next(r for r in summary.records if r.customer_code == "CUST-NO-ORDERS")
     assert rec_empty.eligible_order_count == 0
@@ -286,6 +299,7 @@ def test_explicit_cutoff_behavior_and_future_order_exclusion(db_session: Session
         city="Atlanta",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -298,6 +312,7 @@ def test_explicit_cutoff_behavior_and_future_order_exclusion(db_session: Session
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-cadence-test",
     )
     s_jan20 = Sale(
         transaction_number="TXN-CUT-02",
@@ -306,6 +321,7 @@ def test_explicit_cutoff_behavior_and_future_order_exclusion(db_session: Session
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-cadence-test",
     )
     s_dec10 = Sale(
         transaction_number="TXN-CUT-FUTURE",
@@ -314,13 +330,14 @@ def test_explicit_cutoff_behavior_and_future_order_exclusion(db_session: Session
         status="completed",
         subtotal=Decimal("500.00"),
         total_amount=Decimal("500.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([s_jan10, s_jan20, s_dec10])
     db_session.commit()
 
     # Cutoff at Feb 1 (Future Dec order must be excluded)
     cutoff = datetime(2023, 2, 1, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec = summary.records[0]
     assert rec.eligible_order_count == 2
@@ -343,6 +360,7 @@ def test_cancelled_and_refunded_transaction_treatment(db_session: Session):
         city="Phoenix",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -360,6 +378,7 @@ def test_cancelled_and_refunded_transaction_treatment(db_session: Session):
             status="completed",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-cadence-test",
         ),
         Sale(
             transaction_number="TXN-ST-02",
@@ -368,6 +387,7 @@ def test_cancelled_and_refunded_transaction_treatment(db_session: Session):
             status="cancelled",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-cadence-test",
         ),
         Sale(
             transaction_number="TXN-ST-03",
@@ -376,6 +396,7 @@ def test_cancelled_and_refunded_transaction_treatment(db_session: Session):
             status="refunded",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-cadence-test",
         ),
         Sale(
             transaction_number="TXN-ST-04",
@@ -384,6 +405,7 @@ def test_cancelled_and_refunded_transaction_treatment(db_session: Session):
             status="pending",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-cadence-test",
         ),
         Sale(
             transaction_number="TXN-ST-05",
@@ -392,13 +414,14 @@ def test_cancelled_and_refunded_transaction_treatment(db_session: Session):
             status="shipped",
             subtotal=Decimal("75.00"),
             total_amount=Decimal("75.00"),
+            business_id="biz-cadence-test",
         ),
     ]
     db_session.add_all(sales)
     db_session.commit()
 
     cutoff = datetime(2023, 2, 10, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec = summary.records[0]
     assert rec.eligible_order_count == 2
@@ -523,6 +546,7 @@ def test_deterministic_output_and_stable_risk_tier_boundaries(db_session: Sessio
         city="San Jose",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -535,6 +559,7 @@ def test_deterministic_output_and_stable_risk_tier_boundaries(db_session: Sessio
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     s2 = Sale(
         transaction_number="TXN-BND-02",
@@ -543,6 +568,7 @@ def test_deterministic_output_and_stable_risk_tier_boundaries(db_session: Sessio
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([s1, s2])
     db_session.commit()
@@ -561,7 +587,7 @@ def test_deterministic_output_and_stable_risk_tier_boundaries(db_session: Sessio
 
     for elapsed, exp_ratio, exp_tier in test_cases:
         cutoff_dt = datetime(2023, 1, 11, 0, 0, tzinfo=UTC) + timedelta(days=elapsed)
-        res = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff_dt)
+        res = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff_dt, context=AnalysisContext(business_id="biz-cadence-test"))
         r = res.records[0]
         assert r.cadence_ratio == pytest.approx(exp_ratio, abs=0.001)
         assert r.risk_tier == exp_tier, (
@@ -586,6 +612,7 @@ def test_segment_fallback_behavior(db_session: Session):
             city="Boston",
             customer_segment="Wholesale",
             acquisition_date=date(2023, 1, 1),
+            business_id="biz-cadence-test",
         )
         db_session.add(c)
         wholesale_repeat.append(c)
@@ -599,6 +626,7 @@ def test_segment_fallback_behavior(db_session: Session):
             status="completed",
             subtotal=Decimal("200.00"),
             total_amount=Decimal("200.00"),
+            business_id="biz-cadence-test",
         )
         s1 = Sale(
             transaction_number=f"TXN-WS-REP-{idx}-1",
@@ -607,6 +635,7 @@ def test_segment_fallback_behavior(db_session: Session):
             status="completed",
             subtotal=Decimal("200.00"),
             total_amount=Decimal("200.00"),
+            business_id="biz-cadence-test",
         )
         s2 = Sale(
             transaction_number=f"TXN-WS-REP-{idx}-2",
@@ -615,6 +644,7 @@ def test_segment_fallback_behavior(db_session: Session):
             status="completed",
             subtotal=Decimal("200.00"),
             total_amount=Decimal("200.00"),
+            business_id="biz-cadence-test",
         )
         db_session.add_all([s0, s1, s2])
 
@@ -626,6 +656,7 @@ def test_segment_fallback_behavior(db_session: Session):
         city="Boston",
         customer_segment="Wholesale",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     # 1 one-time Wholesale customer
     c_single = Customer(
@@ -635,6 +666,7 @@ def test_segment_fallback_behavior(db_session: Session):
         city="Boston",
         customer_segment="Wholesale",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([c_rep_fallback, c_single])
     db_session.flush()
@@ -646,6 +678,7 @@ def test_segment_fallback_behavior(db_session: Session):
         status="completed",
         subtotal=Decimal("150.00"),
         total_amount=Decimal("150.00"),
+        business_id="biz-cadence-test",
     )
     s_rf2 = Sale(
         transaction_number="TXN-WS-RF-2",
@@ -654,6 +687,7 @@ def test_segment_fallback_behavior(db_session: Session):
         status="completed",
         subtotal=Decimal("150.00"),
         total_amount=Decimal("150.00"),
+        business_id="biz-cadence-test",
     )
     s_single = Sale(
         transaction_number="TXN-WS-SINGLE-1",
@@ -662,6 +696,7 @@ def test_segment_fallback_behavior(db_session: Session):
         status="completed",
         subtotal=Decimal("300.00"),
         total_amount=Decimal("300.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([s_rf1, s_rf2, s_single])
     db_session.commit()
@@ -670,7 +705,7 @@ def test_segment_fallback_behavior(db_session: Session):
 
     # Case 1: Fallback enabled for eligible repeat customers (min_orders_for_individual_cadence=3, use_segment_fallback=True)
     cfg_fb = CadenceConfig(min_orders_for_individual_cadence=3, use_segment_fallback=True)
-    res1 = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_fb)
+    res1 = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_fb, context=AnalysisContext(business_id="biz-cadence-test"))
 
     assert res1.segment_baselines.get("Wholesale") == 30.0
     assert res1.segment_fallbacks_used == 1
@@ -694,7 +729,7 @@ def test_segment_fallback_behavior(db_session: Session):
 
     # Case 2: Fallback disabled in config
     cfg_disabled = CadenceConfig(min_orders_for_individual_cadence=3, use_segment_fallback=False)
-    res2 = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_disabled)
+    res2 = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_disabled, context=AnalysisContext(business_id="biz-cadence-test"))
     rec_rf2 = next(r for r in res2.records if r.customer_code == "CUST-WS-REP-FALLBACK")
     assert rec_rf2.cadence_source == "insufficient_history"
     assert rec_rf2.risk_tier == CadenceRiskTier.INSUFFICIENT_HISTORY
@@ -705,7 +740,7 @@ def test_segment_fallback_behavior(db_session: Session):
 
     # Case 3: min_segment_customers=5 (only 3 exist -> evidence insufficient)
     cfg_high_min = CadenceConfig(min_orders_for_individual_cadence=3, use_segment_fallback=True, min_segment_customers=5)
-    res3 = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_high_min)
+    res3 = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_high_min, context=AnalysisContext(business_id="biz-cadence-test"))
     assert res3.segment_baselines.get("Wholesale") is None
     rec_rf3 = next(r for r in res3.records if r.customer_code == "CUST-WS-REP-FALLBACK")
     assert rec_rf3.cadence_source == "insufficient_history"
@@ -719,7 +754,7 @@ def test_multi_period_db_integration(multi_period_db: Session):
     CUST-002 (Retail): 1 completed sale (May 20).
     """
     cutoff = datetime(2023, 7, 1, 0, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(multi_period_db, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(multi_period_db, context=AnalysisContext(business_id="biz_test_suite"), as_of_date=cutoff)
 
     assert summary.total_customers_evaluated == 2
     rec1 = next(r for r in summary.records if r.customer_code == "CUST-001")
@@ -749,6 +784,7 @@ def test_future_acquired_customers_excluded_from_historical_cutoff(db_session: S
         city="Denver",
         customer_segment="Retail",
         acquisition_date=date(2022, 6, 1),
+        business_id="biz-cadence-test",
     )
     c_future = Customer(
         customer_code="CUST-ACQ-FUTURE",
@@ -757,6 +793,7 @@ def test_future_acquired_customers_excluded_from_historical_cutoff(db_session: S
         city="Denver",
         customer_segment="Retail",
         acquisition_date=date(2023, 6, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([c_past, c_future])
     db_session.flush()
@@ -768,13 +805,14 @@ def test_future_acquired_customers_excluded_from_historical_cutoff(db_session: S
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add(s)
     db_session.commit()
 
     # Historical cutoff at 2023-01-01 (c_future did not exist yet)
     cutoff = datetime(2023, 1, 1, 0, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     assert summary.total_customers_evaluated == 1
     assert summary.records[0].customer_code == "CUST-ACQ-PAST"
@@ -793,6 +831,7 @@ def test_date_cutoff_includes_entire_calendar_day(db_session: Session):
         city="Phoenix",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -805,6 +844,7 @@ def test_date_cutoff_includes_entire_calendar_day(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     # Order occurs on March 16 (next day)
     s2 = Sale(
@@ -814,12 +854,13 @@ def test_date_cutoff_includes_entire_calendar_day(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([s1, s2])
     db_session.commit()
 
     # Cutoff specified as date(2023, 3, 15)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=date(2023, 3, 15))
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=date(2023, 3, 15), context=AnalysisContext(business_id="biz-cadence-test"))
 
     assert summary.total_customers_evaluated == 1
     rec = summary.records[0]
@@ -998,6 +1039,7 @@ def test_multiple_sale_items_do_not_duplicate_order_intervals(db_session: Sessio
         city="Atlanta",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     p1 = Product(
         sku="SKU-CAD-1",
@@ -1026,6 +1068,7 @@ def test_multiple_sale_items_do_not_duplicate_order_intervals(db_session: Sessio
         status="completed",
         subtotal=Decimal("70.00"),
         total_amount=Decimal("70.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add(s1)
     db_session.flush()
@@ -1053,6 +1096,7 @@ def test_multiple_sale_items_do_not_duplicate_order_intervals(db_session: Sessio
         status="completed",
         subtotal=Decimal("20.00"),
         total_amount=Decimal("20.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add(s2)
     db_session.flush()
@@ -1067,7 +1111,7 @@ def test_multiple_sale_items_do_not_duplicate_order_intervals(db_session: Sessio
     db_session.commit()
 
     cutoff = datetime(2023, 1, 21, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     assert summary.total_customers_evaluated == 1
     rec = summary.records[0]
@@ -1094,6 +1138,7 @@ def test_one_time_buyer_high_recency_never_classified_as_high_or_critical(db_ses
             city="Seattle",
             customer_segment="Enterprise",
             acquisition_date=date(2022, 1, 1),
+            business_id="biz-cadence-test",
         )
         db_session.add(c_rep)
         db_session.flush()
@@ -1104,6 +1149,7 @@ def test_one_time_buyer_high_recency_never_classified_as_high_or_critical(db_ses
             status="completed",
             subtotal=Decimal("100.00"),
             total_amount=Decimal("100.00"),
+            business_id="biz-cadence-test",
         )
         s2 = Sale(
             transaction_number=f"TXN-HR-REP-{i}-2",
@@ -1112,6 +1158,7 @@ def test_one_time_buyer_high_recency_never_classified_as_high_or_critical(db_ses
             status="completed",
             subtotal=Decimal("100.00"),
             total_amount=Decimal("100.00"),
+            business_id="biz-cadence-test",
         )
         db_session.add_all([s1, s2])
 
@@ -1123,6 +1170,7 @@ def test_one_time_buyer_high_recency_never_classified_as_high_or_critical(db_ses
         city="Seattle",
         customer_segment="Enterprise",
         acquisition_date=date(2022, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c_dormant)
     db_session.flush()
@@ -1133,6 +1181,7 @@ def test_one_time_buyer_high_recency_never_classified_as_high_or_critical(db_ses
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add(s_dormant)
     db_session.commit()
@@ -1140,7 +1189,7 @@ def test_one_time_buyer_high_recency_never_classified_as_high_or_critical(db_ses
     # Cutoff at Feb 5, 2023 (400 days after purchase) with segment fallback explicitly enabled
     cutoff = datetime(2023, 2, 5, 10, 0, tzinfo=UTC)
     cfg_fb = CadenceConfig(use_segment_fallback=True)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_fb)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, config=cfg_fb, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec = next(r for r in summary.records if r.customer_code == "CUST-DORMANT-ONE-TIME")
     assert rec.eligible_order_count == 1
@@ -1168,6 +1217,7 @@ def test_two_distinct_eligible_purchase_events_cadence_policy(db_session: Sessio
         city="Denver",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -1179,6 +1229,7 @@ def test_two_distinct_eligible_purchase_events_cadence_policy(db_session: Sessio
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     s2 = Sale(
         transaction_number="TXN-DIST-02",
@@ -1187,13 +1238,14 @@ def test_two_distinct_eligible_purchase_events_cadence_policy(db_session: Sessio
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add_all([s1, s2])
     db_session.commit()
 
     # Cutoff at Jan 31 (10 days after second purchase; interval = 20 days -> ratio = 0.5x)
     cutoff = datetime(2023, 1, 31, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec = summary.records[0]
     assert rec.eligible_order_count == 2
@@ -1220,6 +1272,7 @@ def test_one_time_buyer_safety_invariant_under_segment_fallback_toggle(db_sessio
         city="Austin",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -1231,6 +1284,7 @@ def test_one_time_buyer_safety_invariant_under_segment_fallback_toggle(db_sessio
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-cadence-test",
     )
     db_session.add(s)
     db_session.commit()
@@ -1239,7 +1293,8 @@ def test_one_time_buyer_safety_invariant_under_segment_fallback_toggle(db_sessio
 
     # Test with fallback=False
     res_false = CustomerCadenceAnalyzer.evaluate(
-        db_session, as_of_date=cutoff, config=CadenceConfig(use_segment_fallback=False)
+        db_session, as_of_date=cutoff, config=CadenceConfig(use_segment_fallback=False),
+        context=AnalysisContext(business_id="biz-cadence-test"),
     )
     rec_false = res_false.records[0]
     assert rec_false.risk_tier == CadenceRiskTier.INSUFFICIENT_HISTORY
@@ -1248,7 +1303,8 @@ def test_one_time_buyer_safety_invariant_under_segment_fallback_toggle(db_sessio
 
     # Test with fallback=True
     res_true = CustomerCadenceAnalyzer.evaluate(
-        db_session, as_of_date=cutoff, config=CadenceConfig(use_segment_fallback=True)
+        db_session, as_of_date=cutoff, config=CadenceConfig(use_segment_fallback=True),
+        context=AnalysisContext(business_id="biz-cadence-test"),
     )
     rec_true = res_true.records[0]
     assert rec_true.risk_tier == CadenceRiskTier.INSUFFICIENT_HISTORY
@@ -1268,6 +1324,7 @@ def test_genuinely_overdue_repeat_buyer_elevated_risk(db_session: Session):
         city="Chicago",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-cadence-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -1286,6 +1343,7 @@ def test_genuinely_overdue_repeat_buyer_elevated_risk(db_session: Session):
             status="completed",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-cadence-test",
         )
         for i, d in enumerate(dates)
     ]
@@ -1294,7 +1352,7 @@ def test_genuinely_overdue_repeat_buyer_elevated_risk(db_session: Session):
 
     # Cutoff at Feb 25 (35 days after last purchase; cadence = 10.0 days -> ratio = 3.5x >= 3.0x -> CRITICAL)
     cutoff = datetime(2023, 2, 25, 10, 0, tzinfo=UTC)
-    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff)
+    summary = CustomerCadenceAnalyzer.evaluate(db_session, as_of_date=cutoff, context=AnalysisContext(business_id="biz-cadence-test"))
 
     rec = summary.records[0]
     assert rec.eligible_order_count == 3

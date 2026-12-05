@@ -17,6 +17,7 @@ def test_simple_metric_query_remains_simple_and_fast(multi_period_db: Session):
         explanation_level="manager",
         reference_date=ref,
         is_investigation=False,
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"
@@ -36,6 +37,7 @@ def test_agent_with_investigation_flag_executes_diagnostic_flow(multi_period_db:
         explanation_level="analyst",
         reference_date=ref,
         is_investigation=True,
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"

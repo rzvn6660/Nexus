@@ -34,6 +34,9 @@ class ProductAnalyticsService:
         
         Never computes an opaque 'best product' score.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         # Duration in days for velocity
         days = 1.0
         if context.date_from and context.date_to:
@@ -162,6 +165,9 @@ class ProductAnalyticsService:
         Evaluate category performance and contribution.
         Supports sorting by 'revenue', 'profit', 'units', or 'orders'.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         stmt = (
             select(
                 Product.category.label("category"),
@@ -241,15 +247,15 @@ class ProductAnalyticsService:
                 fmt = f"${val:,.2f}"
 
             share = (
-                round(float((item["revenue"] / total_rev) * Decimal("100.0")), 2)
+                round((float(item["revenue"]) / float(total_rev)) * 100.0, 2)
                 if total_rev > 0
                 else 0.0
             )
 
             items.append(
                 BreakdownItem(
-                    key=item["category"],
-                    label=item["category"],
+                    key=str(item["category"]),
+                    label=str(item["category"]),
                     value=val_dec,
                     formatted_value=fmt,
                     percentage_of_total=share,

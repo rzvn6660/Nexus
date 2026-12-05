@@ -1,31 +1,33 @@
 import React, { useState, useEffect } from 'react';
 import {
   Building2,
-  BookOpen,
   UploadCloud,
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
-  ArrowLeft,
   FileSpreadsheet,
-  Sparkles,
   Info,
   Database,
   RefreshCw,
   X,
   ShieldCheck,
+  FileText,
+  Lock,
+  RotateCcw,
+  Sliders,
+  Check,
+  AlertCircle,
 } from 'lucide-react';
-import {
-  getOnboardingStatus,
-  saveOnboardingBusiness,
-  saveOnboardingContext,
-  uploadOnboardingData,
-  completeOnboarding,
-  OnboardingStatusResponse,
-} from '../services/api';
-import { AuthService } from '../services/auth';
 import { NexusLogo } from '../components/brand/NexusLogo';
 import { formatNumber } from '../utils/formatters';
+import { MerchantOnboardingService } from '../services/merchantOnboarding';
+import {
+  BusinessProfileResponse,
+  ColumnMappingSuggestionResponse,
+  FileIntakeResponse,
+  ImportBatchSummary,
+  ImportExecutionResponse,
+  ValidationPreviewResponse,
+} from '../types/merchantOnboarding';
 
 interface OnboardingPageProps {
   onComplete: () => void;
@@ -36,66 +38,82 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
   onComplete,
   onNavigate,
 }) => {
-  const [step, setStep] = useState<number>(1);
+  // Mode selection: "wizard" (standard quick setup) or "secure_engine" (Phase 6 full operational intake)
+  const [activeMode, setActiveMode] = useState<'secure_engine' | 'wizard'>('secure_engine');
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Step 1: Business Profile State
+  // Business Profile State
   const [bizForm, setBizForm] = useState({
     name: 'Apex Commercial Analytics',
-    industry: 'Retail & E-Commerce',
-    country: 'United States',
+    industry: 'Retail & Distribution',
+    country: 'US',
     currency: 'USD',
     timezone: 'UTC',
-    business_type: 'B2B/B2C Retail',
+    business_type: 'B2C',
     fiscal_year_start: 1,
   });
 
-  // Step 2: Business Context (Optional) State
-  const [contextForm, setContextForm] = useState({
-    ruleName: 'Standard Gross Margin Target',
-    ruleLogic: 'Gross margin should remain above 35% on all finished goods inventory.',
-    term: 'MRR',
-    definition: 'Monthly Recurring Revenue derived from committed customer contracts.',
-    notes: 'Operating standard fiscal calendar with quarterly closing audits.',
-  });
+  const [profileData, setProfileData] = useState<BusinessProfileResponse | null>(null);
 
-  // Step 3 & 4: Data Upload & Readiness State
-  const [onboardingData, setOnboardingData] = useState<OnboardingStatusResponse | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(false);
+  // Phase 6 Secure Ingestion Pipeline State
+  const [intakeFile, setIntakeFile] = useState<FileIntakeResponse | null>(null);
+  const [targetDomain, setTargetDomain] = useState<string>('sales');
+  const [mappingSuggestions, setMappingSuggestions] = useState<ColumnMappingSuggestionResponse | null>(null);
+  const [activeMappings, setActiveMappings] = useState<Record<string, string>>({});
+  const [previewResult, setPreviewResult] = useState<ValidationPreviewResponse | null>(null);
+  const [importResult, setImportResult] = useState<ImportExecutionResponse | null>(null);
+  const [importHistory, setImportHistory] = useState<ImportBatchSummary[]>([]);
+
+  // Explicit Owner Authorization State
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
+  const [authSignature, setAuthSignature] = useState<string>('Business Owner');
+  const [authConfirmed, setAuthConfirmed] = useState<boolean>(false);
+  const [authNotes, setAuthNotes] = useState<string>('Phase 6 Synthetic Merchant Acceptance Verification');
+
+  // Rollback Modal State
+  const [showRollbackModal, setShowRollbackModal] = useState<boolean>(false);
+  const [rollbackBatchId, setRollbackBatchId] = useState<string>('');
+  const [rollbackReason, setRollbackReason] = useState<string>('Operational acceptance rehearsal verification');
+
+  // Drag & drop
   const [isDragging, setIsDragging] = useState(false);
 
-  // Load initial onboarding status
-  const refreshStatus = async () => {
+  // Load Profile and Status
+  const loadProfileAndHistory = async () => {
     try {
-      const res = await getOnboardingStatus();
-      setOnboardingData(res);
-      if (res.business) {
-        const b = res.business;
-        setBizForm((prev) => ({
-          ...prev,
-          name: b.name || prev.name,
-          industry: b.industry || prev.industry,
-          currency: b.currency || prev.currency,
-        }));
-      }
+      const p = await MerchantOnboardingService.getBusinessProfile();
+      setProfileData(p);
+      setBizForm({
+        name: p.name || bizForm.name,
+        industry: p.industry || bizForm.industry,
+        country: p.country || bizForm.country,
+        currency: p.currency || bizForm.currency,
+        timezone: p.timezone || bizForm.timezone,
+        business_type: p.business_type || bizForm.business_type,
+        fiscal_year_start: p.fiscal_year_start || bizForm.fiscal_year_start,
+      });
+
+      const history = await MerchantOnboardingService.getImportHistory();
+      setImportHistory(history);
     } catch (err: any) {
-      console.warn('Onboarding status fetch:', err);
+      console.warn('Profile/History fetch notice:', err);
     }
   };
 
   useEffect(() => {
-    refreshStatus();
+    loadProfileAndHistory();
   }, []);
 
-  // Step 1 Submission
-  const handleSaveBusiness = async (e: React.FormEvent) => {
+  // Handle Business Profile Configuration
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      const res = await saveOnboardingBusiness({
+      const res = await MerchantOnboardingService.configureBusinessProfile({
         name: bizForm.name,
         industry: bizForm.industry,
         country: bizForm.country,
@@ -104,121 +122,160 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
         business_type: bizForm.business_type,
         fiscal_year_start: Number(bizForm.fiscal_year_start),
       });
-      if (res.business?.id) {
-        AuthService.setActiveBusinessId(res.business.id);
-      }
-      await refreshStatus();
-      setStep(2);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save business profile.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Step 2 Submission (or Skip)
-  const handleSaveContext = async (skip: boolean = false) => {
-    setError(null);
-    if (skip) {
-      setStep(3);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      await saveOnboardingContext({
-        rules: contextForm.ruleName
-          ? [
-              {
-                name: contextForm.ruleName,
-                rule_type: 'business_policy',
-                rule_logic: contextForm.ruleLogic,
-                priority: 1,
-              },
-            ]
-          : [],
-        terms: contextForm.term
-          ? [{ term: contextForm.term, definition: contextForm.definition }]
-          : [],
-        notes: contextForm.notes,
-      });
-      setSuccessMsg('Business context registered successfully.');
-      setTimeout(() => setSuccessMsg(null), 3000);
-      await refreshStatus();
-      setStep(3);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to register business context.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Step 3: Handle File Upload
-  const processUploadFile = async (file: File) => {
-    setError(null);
-    setUploadProgress(true);
-
-    try {
-      await uploadOnboardingData(file);
-      await refreshStatus();
-      setSuccessMsg(`"${file.name}" ingested and profiled successfully.`);
+      setProfileData(res);
+      setSuccessMsg('Business workspace profile validated and configured successfully.');
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
-      setError(err?.message || 'Failed to upload and profile dataset.');
-    } finally {
-      setUploadProgress(false);
-    }
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      processUploadFile(file);
-    }
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      processUploadFile(file);
-    }
-  };
-
-  // Step 4: Complete Onboarding & Enter Workspace
-  const handleComplete = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      await completeOnboarding();
-      onComplete();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to finalize onboarding.');
+      setError(err?.message || 'Failed to update business profile.');
     } finally {
       setLoading(false);
     }
   };
 
-  const steps = [
-    { num: 1, title: 'Business Profile', icon: Building2 },
-    { num: 2, title: 'Context (Optional)', icon: BookOpen },
-    { num: 3, title: 'Connect Data', icon: UploadCloud },
-    { num: 4, title: 'Readiness & Launch', icon: CheckCircle2 },
-  ];
+  // Secure File Intake (CSV / TSV / XLSX)
+  const handleFileUpload = async (file: File) => {
+    setError(null);
+    setLoading(true);
+    try {
+      const intake = await MerchantOnboardingService.intakeFile(file);
+      setIntakeFile(intake);
+      setPreviewResult(null);
+      setImportResult(null);
+
+      // Fetch auto-mapping suggestions
+      const suggestions = await MerchantOnboardingService.suggestColumnMappings(
+        targetDomain,
+        intake.detected_columns
+      );
+      setMappingSuggestions(suggestions);
+      setActiveMappings(suggestions.suggested_mappings);
+
+      setSuccessMsg(
+        `File "${intake.sanitized_filename}" staged securely (${intake.row_count} rows, SHA-256: ${intake.sha256_hash.substring(0, 10)}...).`
+      );
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err?.message || 'Secure file intake failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Switch domain & re-suggest mappings
+  const handleDomainChange = async (domain: string) => {
+    setTargetDomain(domain);
+    setPreviewResult(null);
+    if (intakeFile) {
+      setLoading(true);
+      try {
+        const suggestions = await MerchantOnboardingService.suggestColumnMappings(
+          domain,
+          intakeFile.detected_columns
+        );
+        setMappingSuggestions(suggestions);
+        setActiveMappings(suggestions.suggested_mappings);
+      } catch (err: any) {
+        setError(err?.message || 'Failed to suggest mappings for selected domain.');
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
+  // Update mapping for a column
+  const handleMappingChange = (col: string, targetField: string) => {
+    setActiveMappings((prev) => {
+      const updated = { ...prev };
+      if (!targetField) {
+        delete updated[col];
+      } else {
+        updated[col] = targetField;
+      }
+      return updated;
+    });
+  };
+
+  // Run Validation & Preview
+  const handleValidationPreview = async () => {
+    if (!intakeFile) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await MerchantOnboardingService.validatePreviewBatch({
+        file_id: intakeFile.file_id,
+        target_domain: targetDomain,
+        column_mapping: activeMappings,
+        duplicate_resolution: 'skip',
+      });
+      setPreviewResult(res);
+      setSuccessMsg(`Validation preview ready: ${res.rows_valid} valid, ${res.rows_quarantined} quarantined rows.`);
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setError(err?.message || 'Validation preview failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Authorize & Execute Transactional Import (Phase 7 Cryptographic Attestation)
+  const handleExecuteImport = async () => {
+    if (!previewResult || !profileData) return;
+    if (!authConfirmed) {
+      setError('Explicit authorization confirmation checkbox is required.');
+      return;
+    }
+    setError(null);
+    setLoading(true);
+    setShowAuthModal(false);
+    try {
+      // Step 1: Sign authorization challenge with tenant key
+      const signed = await MerchantOnboardingService.signAuthorizationChallenge(
+        previewResult.batch_id,
+        authSignature,
+        profileData.id
+      );
+
+      // Step 2: Submit import execution with cryptographic attestation
+      const res = await MerchantOnboardingService.authorizeAndImport({
+        confirmed_business_id: profileData.id,
+        batch_id: previewResult.batch_id,
+        authorized: true,
+        owner_signature: authSignature,
+        authorization_notes: authNotes,
+        challenge_payload: signed.challenge_payload,
+        signature_hex: signed.signature_hex,
+        key_id: signed.key_id,
+      });
+      setImportResult(res);
+      setSuccessMsg(`Import successful: ${res.rows_imported} rows imported. Lineage hash: ${res.lineage_hash.substring(0, 12)}...`);
+      await loadProfileAndHistory();
+    } catch (err: any) {
+      setError(err?.message || 'Import execution failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Rollback Drill
+  const handleRollback = async () => {
+    if (!rollbackBatchId || !profileData) return;
+    setError(null);
+    setLoading(true);
+    setShowRollbackModal(false);
+    try {
+      const res = await MerchantOnboardingService.rollbackBatch(
+        rollbackBatchId,
+        profileData.id,
+        rollbackReason
+      );
+      setSuccessMsg(res.message);
+      await loadProfileAndHistory();
+    } catch (err: any) {
+      setError(err?.message || 'Rollback drill failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-void text-slate-100 flex flex-col selection:bg-cyan-500/20 selection:text-cyan-200">
@@ -228,558 +285,875 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({
           <NexusLogo imageSize={32} />
           <span className="text-xs font-mono text-slate-600">•</span>
           <span className="text-xs font-mono tracking-wider uppercase text-cyan-400 font-semibold">
-            WORKSPACE INITIALIZATION
+            MERCHANT ONBOARDING & OPERATIONAL READINESS
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-4">
+          <div className="flex items-center bg-surface border border-white/[0.08] rounded-lg p-0.5 text-xs">
+            <button
+              onClick={() => setActiveMode('secure_engine')}
+              className={`px-3 py-1.5 rounded-md font-medium transition-all ${
+                activeMode === 'secure_engine'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Secure Ingestion Engine
+            </button>
+            <button
+              onClick={() => setActiveMode('wizard')}
+              className={`px-3 py-1.5 rounded-md font-medium transition-all ${
+                activeMode === 'wizard'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Quick Setup
+            </button>
+          </div>
           <button
-            onClick={() => onNavigate('/')}
+            onClick={() => {
+              onComplete();
+              onNavigate('/');
+            }}
             className="text-xs text-slate-400 hover:text-white transition-colors font-medium"
           >
-            Skip to Dashboard
+            Dashboard
           </button>
         </div>
       </header>
 
-      {/* Main Container */}
-      <div className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-8 md:p-10 flex flex-col justify-center">
-        {/* Stepper Navigation */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between relative">
-            <div className="absolute left-0 top-1/2 -translate-y-1/2 h-0.5 w-full bg-white/[0.08] -z-0" />
-            <div
-              className="absolute left-0 top-1/2 -translate-y-1/2 h-0.5 bg-gradient-to-r from-cyan-500 to-sky-500 -z-0 transition-all duration-300"
-              style={{ width: `${((step - 1) / (steps.length - 1)) * 100}%` }}
-            />
-            {steps.map((s) => {
-              const Icon = s.icon;
-              const isPast = step > s.num;
-              const isCurrent = step === s.num;
-              return (
-                <div
-                  key={s.num}
-                  className="flex flex-col items-center gap-2 relative z-10 bg-void px-2"
-                >
-                  <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center font-mono text-xs font-bold transition-all ${
-                      isPast
-                        ? 'bg-cyan-500 text-slate-950 shadow-[0_0_15px_rgba(6,182,212,0.4)]'
-                        : isCurrent
-                        ? 'bg-cyan-950 text-cyan-400 border-2 border-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.25)]'
-                        : 'bg-surface text-slate-500 border border-white/[0.08]'
-                    }`}
-                  >
-                    {isPast ? <CheckCircle2 className="w-5 h-5" /> : <Icon className="w-4 h-4" />}
-                  </div>
-                  <span
-                    className={`text-xs font-sans font-medium hidden sm:block ${
-                      isCurrent
-                        ? 'text-cyan-400 font-bold'
-                        : isPast
-                        ? 'text-slate-300'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    {s.title}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Feedback Alerts */}
+      {/* Main Content Area */}
+      <div className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-8 space-y-8">
+        {/* Alerts */}
         {error && (
-          <div className="mb-6 p-4 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-200 text-xs flex items-center justify-between">
+          <div className="p-4 rounded-xl bg-red-950/40 border border-red-500/30 flex items-center justify-between text-red-200 text-sm">
             <div className="flex items-center gap-3">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0" />
               <span>{error}</span>
             </div>
-            <button
-              onClick={() => setError(null)}
-              className="text-rose-400 hover:text-rose-200"
-            >
+            <button onClick={() => setError(null)} className="text-red-400 hover:text-red-200">
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
+
         {successMsg && (
-          <div className="mb-6 p-4 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-emerald-200 text-xs flex items-center justify-between">
+          <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/30 flex items-center justify-between text-emerald-200 text-sm">
             <div className="flex items-center gap-3">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0" />
               <span>{successMsg}</span>
             </div>
-            <button
-              onClick={() => setSuccessMsg(null)}
-              className="text-emerald-400 hover:text-emerald-200"
-            >
+            <button onClick={() => setSuccessMsg(null)} className="text-emerald-400 hover:text-emerald-200">
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* STEP 1: BUSINESS PROFILE */}
-        {step === 1 && (
-          <div className="card-obsidian p-6 sm:p-8 shadow-2xl space-y-6">
-            <div>
-              <span className="text-[11px] font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-                Step 1 of 4 • Tenant Workspace Profile
-              </span>
-              <h2 className="text-xl font-bold text-white mt-1">Configure Sovereign Business Workspace</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Establish the sovereign organization workspace parameters for your commercial entity.
-              </p>
+        {activeMode === 'secure_engine' ? (
+          /* =========================================================================
+             PHASE 6: SECURE MERCHANT DATA INGESTION ENGINE
+             ========================================================================= */
+          <div className="space-y-8">
+            {/* 1. Readiness Overview Card */}
+            <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-6 border-b border-white/[0.08]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-cyan-400" />
+                    <h2 className="text-lg font-semibold text-white">Merchant Operational Readiness</h2>
+                    <span
+                      className={`text-xs px-2.5 py-0.5 rounded-full font-mono uppercase font-bold ${
+                        profileData?.data_readiness_status === 'ready'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                      }`}
+                    >
+                      {profileData?.data_readiness_status === 'ready' ? 'READY' : 'NOT READY'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Local-first merchant workspace validation, data sufficiency, and Migration 027 compliance status.
+                  </p>
+                </div>
+                <button
+                  onClick={loadProfileAndHistory}
+                  className="flex items-center gap-2 text-xs text-slate-300 hover:text-cyan-400 bg-white/[0.04] border border-white/[0.08] px-3 py-1.5 rounded-lg transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh Audit
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mt-6">
+                <div className="bg-void/60 border border-white/[0.05] p-3 rounded-xl">
+                  <div className="text-[11px] text-slate-400 uppercase font-mono">Customers</div>
+                  <div className="text-xl font-bold font-mono text-white mt-1">
+                    {profileData?.readiness_details?.counts?.customers ?? 0}
+                  </div>
+                </div>
+                <div className="bg-void/60 border border-white/[0.05] p-3 rounded-xl">
+                  <div className="text-[11px] text-slate-400 uppercase font-mono">Products</div>
+                  <div className="text-xl font-bold font-mono text-white mt-1">
+                    {profileData?.readiness_details?.counts?.products ?? 0}
+                  </div>
+                </div>
+                <div className="bg-void/60 border border-white/[0.05] p-3 rounded-xl">
+                  <div className="text-[11px] text-slate-400 uppercase font-mono">Sales Orders</div>
+                  <div className="text-xl font-bold font-mono text-white mt-1">
+                    {profileData?.readiness_details?.counts?.sales ?? 0}
+                  </div>
+                </div>
+                <div className="bg-void/60 border border-white/[0.05] p-3 rounded-xl">
+                  <div className="text-[11px] text-amber-400 uppercase font-mono">Uncosted SKUs</div>
+                  <div className="text-xl font-bold font-mono text-amber-300 mt-1">
+                    {profileData?.readiness_details?.counts?.uncosted_products ?? 0}
+                  </div>
+                </div>
+                <div className="bg-void/60 border border-white/[0.05] p-3 rounded-xl">
+                  <div className="text-[11px] text-cyan-400 uppercase font-mono">Import Batches</div>
+                  <div className="text-xl font-bold font-mono text-cyan-300 mt-1">
+                    {profileData?.readiness_details?.counts?.imported_batches ?? 0}
+                  </div>
+                </div>
+              </div>
+
+              {profileData?.readiness_details?.migration_027_notice && (
+                <div className="mt-4 p-3 rounded-xl bg-cyan-950/20 border border-cyan-500/20 flex items-start gap-2.5 text-xs text-cyan-200">
+                  <Info className="w-4 h-4 text-cyan-400 flex-shrink-0 mt-0.5" />
+                  <span>{profileData.readiness_details.migration_027_notice}</span>
+                </div>
+              )}
             </div>
 
-            <form onSubmit={handleSaveBusiness} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* 2. Workspace Settings Accordion / Form */}
+            <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md">
+              <div className="flex items-center gap-2 mb-4">
+                <Building2 className="w-5 h-5 text-cyan-400" />
+                <h3 className="text-base font-semibold text-white">Workspace Configuration</h3>
+              </div>
+              <form onSubmit={handleSaveProfile} className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Business Name *
-                  </label>
+                  <label className="block text-xs font-mono text-slate-400 mb-1">Business Name</label>
                   <input
                     type="text"
-                    required
                     value={bizForm.name}
                     onChange={(e) => setBizForm({ ...bizForm, name: e.target.value })}
-                    className="input-obsidian"
-                    placeholder="e.g. Apex Industrial Supply"
+                    className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
+                    required
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Industry Domain
-                  </label>
-                  <select
+                  <label className="block text-xs font-mono text-slate-400 mb-1">Industry</label>
+                  <input
+                    type="text"
                     value={bizForm.industry}
                     onChange={(e) => setBizForm({ ...bizForm, industry: e.target.value })}
-                    className="input-obsidian"
-                  >
-                    <option value="Retail & E-Commerce">Retail & E-Commerce</option>
-                    <option value="SaaS & Cloud Software">SaaS & Cloud Software</option>
-                    <option value="Manufacturing & Logistics">Manufacturing & Logistics</option>
-                    <option value="Professional Services">Professional Services</option>
-                    <option value="Healthcare & Life Sciences">Healthcare & Life Sciences</option>
-                    <option value="Financial Services">Financial Services</option>
-                  </select>
+                    className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
+                    required
+                  />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Operating Country
-                  </label>
+                  <label className="block text-xs font-mono text-slate-400 mb-1">Country (ISO)</label>
                   <input
                     type="text"
                     value={bizForm.country}
                     onChange={(e) => setBizForm({ ...bizForm, country: e.target.value })}
-                    className="input-obsidian"
-                    placeholder="e.g. United States"
+                    className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
+                    required
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Reporting Currency
-                  </label>
+                  <label className="block text-xs font-mono text-slate-400 mb-1">Currency (ISO-4217)</label>
                   <input
                     type="text"
                     value={bizForm.currency}
-                    onChange={(e) => setBizForm({ ...bizForm, currency: e.target.value })}
-                    className="input-obsidian"
-                    placeholder="USD, EUR, GBP, INR"
+                    onChange={(e) => setBizForm({ ...bizForm, currency: e.target.value.toUpperCase() })}
+                    className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400 font-mono"
+                    maxLength={3}
+                    required
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Timezone
-                  </label>
+                  <label className="block text-xs font-mono text-slate-400 mb-1">Timezone (IANA)</label>
                   <input
                     type="text"
                     value={bizForm.timezone}
                     onChange={(e) => setBizForm({ ...bizForm, timezone: e.target.value })}
-                    className="input-obsidian"
-                    placeholder="UTC, America/New_York"
+                    className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400 font-mono"
+                    required
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Fiscal Year Start (Month 1-12)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
+                  <label className="block text-xs font-mono text-slate-400 mb-1">Fiscal Year Start Month</label>
+                  <select
                     value={bizForm.fiscal_year_start}
-                    onChange={(e) =>
-                      setBizForm({ ...bizForm, fiscal_year_start: parseInt(e.target.value) || 1 })
-                    }
-                    className="input-obsidian"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="btn-primary"
-                >
-                  <span>{loading ? 'Saving Profile...' : 'Save & Continue'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* STEP 2: BUSINESS CONTEXT (OPTIONAL) */}
-        {step === 2 && (
-          <div className="card-obsidian p-6 sm:p-8 shadow-2xl space-y-6">
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="text-[11px] font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-                  Step 2 of 4 (Optional) • Domain Intelligence
-                </span>
-                <h2 className="text-xl font-bold text-white mt-1">Teach NEXUS Your Business Context</h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Feed organizational policies, custom KPIs, and domain terminology into your tenant-isolated RAG layer.
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/[0.12] text-[10px] font-mono text-slate-400">
-                Optional
-              </span>
-            </div>
-
-            <div className="space-y-4">
-              <div className="p-3.5 rounded-xl bg-cyan-950/40 border border-cyan-500/20 text-xs text-cyan-200 flex items-center gap-3">
-                <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-                <span>
-                  Business context guides semantic reasoning, but deterministic analytics remains authoritative for factual numbers. You can skip this step at any time.
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                  Core Business Rule / Policy Name
-                </label>
-                <input
-                  type="text"
-                  value={contextForm.ruleName}
-                  onChange={(e) => setContextForm({ ...contextForm, ruleName: e.target.value })}
-                  className="input-obsidian"
-                  placeholder="e.g. Target Operating Margin"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                  Rule Logic / Standard
-                </label>
-                <textarea
-                  rows={2}
-                  value={contextForm.ruleLogic}
-                  onChange={(e) => setContextForm({ ...contextForm, ruleLogic: e.target.value })}
-                  className="input-obsidian resize-none"
-                  placeholder="Describe your standard threshold or requirement..."
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Custom Term / Acronym
-                  </label>
-                  <input
-                    type="text"
-                    value={contextForm.term}
-                    onChange={(e) => setContextForm({ ...contextForm, term: e.target.value })}
-                    className="input-obsidian"
-                    placeholder="e.g. GMV, CAC, SKU"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-mono text-slate-300 mb-1.5">
-                    Definition
-                  </label>
-                  <input
-                    type="text"
-                    value={contextForm.definition}
-                    onChange={(e) => setContextForm({ ...contextForm, definition: e.target.value })}
-                    className="input-obsidian"
-                    placeholder="Explain how your business defines this term"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 flex items-center justify-between border-t border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="btn-secondary text-xs"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
-                </button>
-
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => handleSaveContext(true)}
-                    className="btn-secondary text-xs"
+                    onChange={(e) => setBizForm({ ...bizForm, fiscal_year_start: Number(e.target.value) })}
+                    className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
                   >
-                    Skip Context
-                  </button>
+                    {[...Array(12)].map((_, i) => (
+                      <option key={i + 1} value={i + 1}>
+                        Month {i + 1} (
+                        {new Date(2000, i, 1).toLocaleString('default', { month: 'long' })})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="md:col-span-3 flex justify-end mt-2">
                   <button
-                    type="button"
+                    type="submit"
                     disabled={loading}
-                    onClick={() => handleSaveContext(false)}
-                    className="btn-primary text-xs"
+                    className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition-colors shadow-sm disabled:opacity-50"
                   >
-                    <span>{loading ? 'Registering...' : 'Save & Continue'}</span>
-                    <ArrowRight className="w-4 h-4" />
+                    Update Business Settings
                   </button>
                 </div>
+              </form>
+            </div>
+
+            {/* 3. Secure File Intake & Dropzone */}
+            <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <UploadCloud className="w-5 h-5 text-cyan-400" />
+                  <h3 className="text-base font-semibold text-white">Secure Data Intake</h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-mono bg-cyan-950/60 text-cyan-300 border border-cyan-500/20 px-2 py-0.5 rounded">
+                    MIME SNIFFING: ACTIVE
+                  </span>
+                  <span className="text-[11px] font-mono bg-emerald-950/60 text-emerald-300 border border-emerald-500/20 px-2 py-0.5 rounded">
+                    FORMULA INJECTION DEFENSE: ACTIVE
+                  </span>
+                </div>
               </div>
-            </div>
-          </div>
-        )}
 
-        {/* STEP 3: CONNECT DATA */}
-        {step === 3 && (
-          <div className="card-obsidian p-6 sm:p-8 shadow-2xl space-y-6">
-            <div>
-              <span className="text-[11px] font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-                Step 3 of 4 • Commercial Ingestion
-              </span>
-              <h2 className="text-xl font-bold text-white mt-1">Connect Your Business Data</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Upload commercial records (Sales, Customers, Products, or Expenses) in CSV or XLSX format for tenant-scoped ingestion.
-              </p>
-            </div>
-
-            <div className="space-y-6">
-              {/* File Dropzone with Drag and Drop */}
-              <label
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
+              {/* Drag & Drop Zone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) handleFileUpload(f);
+                }}
+                className={`border-2 border-dashed rounded-xl p-8 text-center transition-all ${
                   isDragging
-                    ? 'border-cyan-400 bg-cyan-950/30 shadow-[0_0_20px_rgba(6,182,212,0.2)]'
-                    : uploadProgress
-                    ? 'border-cyan-400 bg-cyan-950/20'
-                    : 'border-white/[0.12] hover:border-cyan-500/50 bg-void/50 hover:bg-void/80'
+                    ? 'border-cyan-400 bg-cyan-500/5'
+                    : 'border-white/[0.1] hover:border-white/[0.2] bg-void/40'
                 }`}
               >
                 <input
                   type="file"
-                  accept=".csv, .xlsx, .xls"
-                  onChange={handleFileUpload}
-                  disabled={uploadProgress}
+                  id="merchant-file-input"
+                  accept=".csv,.tsv,.xlsx,.xls,.txt"
                   className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileUpload(f);
+                  }}
                 />
-                <div className="w-14 h-14 rounded-2xl bg-cyan-950/80 border border-cyan-500/30 flex items-center justify-center text-cyan-400 mb-3 shadow-inner">
-                  {uploadProgress ? (
-                    <RefreshCw className="w-6 h-6 animate-spin text-cyan-300" />
-                  ) : (
-                    <UploadCloud className="w-6 h-6 text-cyan-400" />
-                  )}
-                </div>
-                <h3 className="text-sm font-semibold text-white">
-                  {uploadProgress
-                    ? 'Profiling and Ingesting Dataset...'
-                    : isDragging
-                    ? 'Release file to upload dataset'
-                    : 'Click or drag CSV or XLSX file here'}
-                </h3>
-                <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                  Support for tabular sales transactions, customer cohorts, product catalogs, and operational ledgers up to 50MB.
-                </p>
-              </label>
-
-              {/* Uploaded Datasets List */}
-              {onboardingData?.datasets && onboardingData.datasets.length > 0 && (
-                <div className="space-y-3">
-                  <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400">
-                    Uploaded Datasets ({onboardingData.datasets.length})
-                  </h4>
-                  <div className="space-y-2">
-                    {onboardingData.datasets.map((ds) => (
-                      <div
-                        key={ds.id}
-                        className="p-3.5 rounded-xl bg-void border border-white/[0.08] flex items-center justify-between text-xs"
-                      >
-                        <div className="flex items-center gap-3">
-                          <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
-                          <div>
-                            <span className="font-semibold text-white">{ds.filename}</span>
-                            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 mt-0.5">
-                              <span>{formatNumber(ds.row_count)} rows</span>
-                              <span>•</span>
-                              <span>{ds.column_count} columns</span>
-                              <span>•</span>
-                              <span className="uppercase">{ds.file_type}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase font-semibold ${
-                            ds.readiness_status === 'ready'
-                              ? 'bg-emerald-950 border border-emerald-500/30 text-emerald-300'
-                              : 'bg-amber-950 border border-amber-500/30 text-amber-300'
-                          }`}
-                        >
-                          {ds.readiness_status}
-                        </span>
-                      </div>
-                    ))}
+                <label
+                  htmlFor="merchant-file-input"
+                  className="cursor-pointer flex flex-col items-center gap-3"
+                >
+                  <div className="w-12 h-12 rounded-full bg-cyan-950/60 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                    <FileSpreadsheet className="w-6 h-6" />
                   </div>
-                </div>
-              )}
-
-              <div className="pt-4 flex items-center justify-between border-t border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="btn-secondary text-xs"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setStep(4)}
-                  className="btn-primary text-xs"
-                >
-                  <span>Review Data Readiness</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                  <div>
+                    <span className="text-sm font-semibold text-cyan-400 hover:text-cyan-300">
+                      Click to stage merchant file
+                    </span>
+                    <span className="text-sm text-slate-400"> or drag and drop</span>
+                  </div>
+                  <p className="text-xs text-slate-500 font-mono">
+                    CSV, TSV, or Excel (.xlsx) up to 25MB. Processed strictly locally.
+                  </p>
+                </label>
               </div>
-            </div>
-          </div>
-        )}
 
-        {/* STEP 4: DATA READINESS & LAUNCH */}
-        {step === 4 && (
-          <div className="card-obsidian p-6 sm:p-8 shadow-2xl space-y-6">
-            <div>
-              <span className="text-[11px] font-mono uppercase text-cyan-400 font-semibold tracking-wider">
-                Step 4 of 4 • Deterministic Verification
-              </span>
-              <h2 className="text-xl font-bold text-white mt-1">Data Readiness Assessment</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Deterministic profile scorecard verifying tenant data isolation, row coverage, and schema fidelity.
-              </p>
-            </div>
-
-            <div className="space-y-6">
-              {/* Readiness Banner */}
-              <div
-                className={`p-5 rounded-2xl border flex items-start gap-4 ${
-                  onboardingData?.data_readiness?.status === 'ready'
-                    ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
-                    : onboardingData?.data_readiness?.status === 'partial'
-                    ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
-                    : 'bg-surface border-white/[0.08] text-slate-300'
-                }`}
-              >
-                <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                    onboardingData?.data_readiness?.status === 'ready'
-                      ? 'bg-emerald-900/60 text-emerald-400 border border-emerald-500/40'
-                      : 'bg-amber-900/60 text-amber-400 border border-amber-500/40'
-                  }`}
-                >
-                  <Database className="w-5 h-5" />
-                </div>
-                <div>
+              {/* Staged File Information */}
+              {intakeFile && (
+                <div className="mt-4 p-4 rounded-xl bg-void/80 border border-white/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-cyan-400" />
+                      <span className="text-sm font-semibold text-white">
+                        {intakeFile.sanitized_filename}
+                      </span>
+                      <span className="text-xs font-mono bg-white/[0.05] text-slate-400 px-2 py-0.5 rounded">
+                        {intakeFile.file_type.toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono text-slate-400 flex items-center gap-4">
+                      <span>Rows: {intakeFile.row_count}</span>
+                      <span>Cols: {intakeFile.column_count}</span>
+                      <span>Encoding: {intakeFile.encoding}</span>
+                      <span>SHA-256: {intakeFile.sha256_hash.substring(0, 16)}...</span>
+                    </div>
+                  </div>
                   <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-sm tracking-wide uppercase font-mono">
-                      {onboardingData?.data_readiness?.status === 'ready'
-                        ? 'DATA READY'
-                        : onboardingData?.data_readiness?.status === 'partial'
-                        ? 'DATA PARTIALLY READY'
-                        : 'READY FOR EXPLORATION'}
-                    </h3>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-void/60 border border-white/10 uppercase">
-                      {onboardingData?.data_readiness?.status || 'Active'}
+                    {intakeFile.formula_injection_escaped && (
+                      <span className="text-xs bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-1 rounded font-mono">
+                        Formula Injection Escaped
+                      </span>
+                    )}
+                    <span className="text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-1 rounded font-mono flex items-center gap-1">
+                      <Check className="w-3 h-3" /> Security Clean
                     </span>
                   </div>
-                  <p className="text-xs text-slate-300 mt-1">
-                    {onboardingData?.data_readiness?.summary ||
-                      'Tenant data workspace ready for deterministic queries and agentic intelligence inquiries.'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Ingested Dataset Summary */}
-              {onboardingData?.datasets && onboardingData.datasets.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-4 rounded-xl bg-void border border-white/[0.08] text-center">
-                    <span className="text-[10px] font-mono uppercase text-slate-400">Total Datasets</span>
-                    <p className="text-xl font-bold font-mono text-white mt-1">
-                      {onboardingData.data_readiness?.total_datasets || onboardingData.datasets.length}
-                    </p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-void border border-white/[0.08] text-center">
-                    <span className="text-[10px] font-mono uppercase text-slate-400">Total Rows</span>
-                    <p className="text-xl font-bold font-mono text-cyan-400 mt-1 tabular-nums">
-                      {formatNumber(onboardingData.data_readiness?.total_rows || 0)}
-                    </p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-void border border-white/[0.08] text-center">
-                    <span className="text-[10px] font-mono uppercase text-slate-400">Domains Identified</span>
-                    <p className="text-xl font-bold font-mono text-white mt-1">
-                      {onboardingData.data_readiness?.domains_covered?.length || 1}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-6 rounded-xl bg-void border border-white/[0.08] text-center">
-                  <p className="text-xs text-slate-400">
-                    No custom datasets uploaded yet. You can launch into your workspace now and upload anytime in Data Gateway.
-                  </p>
                 </div>
               )}
-
-              {/* Security & Tenant Isolation Assurance */}
-              <div className="p-3.5 rounded-xl bg-void/40 border border-white/[0.06] flex items-center gap-3 text-xs text-slate-400">
-                <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
-                <span>
-                  Tenant isolation enforced: PostgreSQL queries and RAG vector embeddings are strictly partitioned by tenant ID.
-                </span>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="pt-4 flex items-center justify-between border-t border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => setStep(3)}
-                  className="btn-secondary text-xs"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Upload More Data</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={handleComplete}
-                  className="btn-primary text-xs h-10 px-6 font-mono tracking-wider uppercase font-semibold"
-                >
-                  <Sparkles className="w-4 h-4 text-cyan-200" />
-                  <span>{loading ? 'Initializing Workspace...' : 'Enter NEXUS Workspace'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
             </div>
+
+            {/* 4. Column Mapping & Schema Matching */}
+            {intakeFile && (
+              <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                      <Sliders className="w-5 h-5 text-cyan-400" />
+                      Schema Mapping & Heuristics
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Select target domain entity and review intelligent column mapping.
+                    </p>
+                  </div>
+
+                  {/* Target Domain Selector */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400 font-mono">Target Domain:</span>
+                    <select
+                      value={targetDomain}
+                      onChange={(e) => handleDomainChange(e.target.value)}
+                      className="bg-void border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-cyan-300 font-semibold focus:outline-none focus:border-cyan-400"
+                    >
+                      <option value="sales">Sales (Orders / Transactions)</option>
+                      <option value="customers">Customers</option>
+                      <option value="products">Products (Catalog SKUs)</option>
+                      <option value="sale_items">Sale Items (Line items)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Mapping Table */}
+                <div className="border border-white/[0.08] rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-void/80 text-slate-400 font-mono uppercase border-b border-white/[0.08]">
+                      <tr>
+                        <th className="p-3">File Column</th>
+                        <th className="p-3">Target Field</th>
+                        <th className="p-3">Requirement</th>
+                        <th className="p-3">Sample Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05]">
+                      {intakeFile.detected_columns.map((col) => {
+                        const targetField = activeMappings[col] || '';
+                        const isReq = mappingSuggestions?.domain_fields[targetField]?.is_required;
+                        const sampleVal = intakeFile.sample_rows[0]?.[col] ?? '—';
+
+                        return (
+                          <tr key={col} className="hover:bg-white/[0.02]">
+                            <td className="p-3 font-mono font-medium text-white">{col}</td>
+                            <td className="p-3">
+                              <select
+                                value={targetField}
+                                onChange={(e) => handleMappingChange(col, e.target.value)}
+                                className="bg-void border border-white/[0.1] rounded px-2.5 py-1 text-xs text-cyan-300 focus:outline-none focus:border-cyan-400"
+                              >
+                                <option value="">(Ignore / Skip Column)</option>
+                                {mappingSuggestions &&
+                                  Object.keys(mappingSuggestions.domain_fields).map((df) => (
+                                    <option key={df} value={df}>
+                                      {df} {mappingSuggestions.domain_fields[df].is_required ? '*' : ''}
+                                    </option>
+                                  ))}
+                              </select>
+                            </td>
+                            <td className="p-3">
+                              {isReq ? (
+                                <span className="text-[11px] font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-500/20 px-2 py-0.5 rounded">
+                                  REQUIRED
+                                </span>
+                              ) : targetField ? (
+                                <span className="text-[11px] font-mono text-slate-400">OPTIONAL</span>
+                              ) : (
+                                <span className="text-[11px] font-mono text-slate-600">SKIPPED</span>
+                              )}
+                            </td>
+                            <td className="p-3 font-mono text-slate-300 truncate max-w-xs">
+                              {String(sampleVal)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex justify-end gap-3">
+                  <button
+                    onClick={handleValidationPreview}
+                    disabled={loading}
+                    className="px-5 py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition-colors shadow-sm flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Run Validation & Reconciliation Preview
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 5. Validation, Quarantine & Reconciliation Preview */}
+            {previewResult && (
+              <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md space-y-6">
+                <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
+                  <div>
+                    <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                      <FileSpreadsheet className="w-5 h-5 text-cyan-400" />
+                      Pre-Import Reconciliation & Quarantine Review
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Independent pre-flight calculation of financial totals, duplicates, and quarantined records.
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono text-slate-400">
+                    BATCH: {previewResult.batch_id.substring(0, 8)}...
+                  </span>
+                </div>
+
+                {/* Scorecards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                  <div className="bg-void/60 border border-white/[0.05] p-3 rounded-xl">
+                    <div className="text-[11px] text-slate-400 uppercase font-mono">Total File Rows</div>
+                    <div className="text-lg font-bold font-mono text-white mt-1">
+                      {previewResult.rows_total}
+                    </div>
+                  </div>
+                  <div className="bg-void/60 border border-emerald-500/20 p-3 rounded-xl">
+                    <div className="text-[11px] text-emerald-400 uppercase font-mono">Valid (Importable)</div>
+                    <div className="text-lg font-bold font-mono text-emerald-300 mt-1">
+                      {previewResult.rows_valid}
+                    </div>
+                  </div>
+                  <div className="bg-void/60 border border-red-500/20 p-3 rounded-xl">
+                    <div className="text-[11px] text-red-400 uppercase font-mono">Quarantined (Blocking)</div>
+                    <div className="text-lg font-bold font-mono text-red-300 mt-1">
+                      {previewResult.rows_quarantined}
+                    </div>
+                  </div>
+                  <div className="bg-void/60 border border-amber-500/20 p-3 rounded-xl">
+                    <div className="text-[11px] text-amber-400 uppercase font-mono">Duplicates Detected</div>
+                    <div className="text-lg font-bold font-mono text-amber-300 mt-1">
+                      {previewResult.rows_duplicate}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Financial Totals Reconciliation Box */}
+                {targetDomain === 'sales' && (
+                  <div className="p-4 rounded-xl bg-cyan-950/20 border border-cyan-500/20 space-y-3">
+                    <div className="text-xs font-mono text-cyan-400 uppercase font-semibold">
+                      Financial Reconciliation Preview
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono">
+                      <div>
+                        <span className="text-slate-400 block">Gross Sales</span>
+                        <span className="text-sm font-bold text-white">
+                          ${formatNumber(previewResult.financial_reconciliation.expected_gross_sales, 2)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Discounts</span>
+                        <span className="text-sm font-bold text-white">
+                          ${formatNumber(previewResult.financial_reconciliation.expected_discount_amount, 2)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Tax / VAT</span>
+                        <span className="text-sm font-bold text-white">
+                          ${formatNumber(previewResult.financial_reconciliation.expected_tax_amount, 2)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Expected Net Revenue</span>
+                        <span className="text-sm font-bold text-cyan-300">
+                          ${formatNumber(previewResult.financial_reconciliation.expected_net_total, 2)}
+                        </span>
+                      </div>
+                    </div>
+                    {previewResult.one_time_buyers_safeguard_count > 0 && (
+                      <div className="text-xs text-slate-300 pt-2 border-t border-cyan-500/20 flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                        <span>
+                          <strong>One-Time Buyer Safeguard:</strong> {previewResult.one_time_buyers_safeguard_count} single-purchase buyers quarantined from churn risk alarms.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Migration 027 Uncosted Notice */}
+                {previewResult.financial_reconciliation.uncosted_items_count > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-500/20 flex items-start gap-2.5 text-xs text-amber-200">
+                    <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold">Migration 027 Compliance: </span>
+                      {previewResult.financial_reconciliation.uncosted_items_count} items have empty cost. They are preserved as NULL without artificial zero-filling or estimated margins.
+                    </div>
+                  </div>
+                )}
+
+                {/* Quarantined Rows Sample */}
+                {previewResult.sample_quarantined_rows.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-mono uppercase text-red-400 font-semibold">
+                      Quarantine Sample ({previewResult.sample_quarantined_rows.length} rows shown)
+                    </div>
+                    <div className="border border-red-500/20 rounded-xl overflow-hidden bg-void/60">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-red-950/40 text-red-300 font-mono border-b border-red-500/20">
+                          <tr>
+                            <th className="p-2.5">Row #</th>
+                            <th className="p-2.5">Error Code</th>
+                            <th className="p-2.5">Severity</th>
+                            <th className="p-2.5">Error Description</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.05] font-mono">
+                          {previewResult.sample_quarantined_rows.map((q) => (
+                            <tr key={q.row_number} className="text-slate-300">
+                              <td className="p-2.5 text-red-400 font-bold">{q.row_number}</td>
+                              <td className="p-2.5 text-red-300">{q.error_code}</td>
+                              <td className="p-2.5 text-red-400">{q.severity}</td>
+                              <td className="p-2.5 text-slate-300">{q.error_message}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Authorization Trigger */}
+                <div className="flex items-center justify-between pt-4 border-t border-white/[0.08]">
+                  <span className="text-xs text-slate-400 font-mono">
+                    Owner Authorization Gate: Human confirmation required to commit transactions.
+                  </span>
+                  <button
+                    onClick={() => setShowAuthModal(true)}
+                    disabled={!previewResult.is_importable || loading}
+                    className="px-6 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors shadow-sm flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <Lock className="w-4 h-4" />
+                    Authorize & Commit Transactional Import
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 6. Post-Import Success Report */}
+            {importResult && (
+              <div className="bg-surface/60 border border-emerald-500/30 rounded-2xl p-6 backdrop-blur-md space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-white">Import Execution Verified</h3>
+                    <p className="text-xs text-emerald-300">
+                      Transactional batch committed with immutable cryptographic lineage.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono bg-void/60 p-4 rounded-xl border border-white/[0.05]">
+                  <div>
+                    <span className="text-slate-400 block">Rows Imported</span>
+                    <span className="text-base font-bold text-emerald-300">
+                      {importResult.rows_imported}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Rows Quarantined</span>
+                    <span className="text-base font-bold text-red-400">
+                      {importResult.rows_quarantined}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Reconciled Total</span>
+                    <span className="text-base font-bold text-white">
+                      ${formatNumber(importResult.financial_reconciled_total, 2)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Lineage Provenance</span>
+                    <span className="text-xs font-bold text-cyan-400 truncate block">
+                      {importResult.lineage_hash}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-2">
+                  <button
+                    onClick={() => {
+                      setRollbackBatchId(importResult.batch_id);
+                      setShowRollbackModal(true);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-red-950/40 hover:bg-red-900/40 text-red-300 border border-red-500/30 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Test Rollback Drill
+                  </button>
+                  <button
+                    onClick={() => {
+                      onComplete();
+                      onNavigate('/');
+                    }}
+                    className="px-5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition-colors"
+                  >
+                    Enter Workspace Dashboard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 7. Import History & Audit Trail */}
+            <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md space-y-4">
+              <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                <Database className="w-5 h-5 text-cyan-400" />
+                Import Batch Audit Trail & History
+              </h3>
+
+              {importHistory.length === 0 ? (
+                <p className="text-xs text-slate-500 font-mono py-4 text-center">
+                  No previous import batches recorded in this workspace.
+                </p>
+              ) : (
+                <div className="border border-white/[0.08] rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead className="bg-void/80 text-slate-400 uppercase border-b border-white/[0.08]">
+                      <tr>
+                        <th className="p-3">File / Target</th>
+                        <th className="p-3">Status</th>
+                        <th className="p-3">Rows</th>
+                        <th className="p-3">Financial Total</th>
+                        <th className="p-3">Lineage Hash</th>
+                        <th className="p-3">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05]">
+                      {importHistory.map((b) => (
+                        <tr key={b.id} className="hover:bg-white/[0.02]">
+                          <td className="p-3">
+                            <div className="font-semibold text-white">{b.source_filename}</div>
+                            <div className="text-[11px] text-slate-500">{b.target_domain.toUpperCase()}</div>
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                b.status === 'IMPORTED'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                  : b.status === 'ROLLED_BACK'
+                                  ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                                  : 'bg-slate-500/20 text-slate-300'
+                              }`}
+                            >
+                              {b.status}
+                            </span>
+                          </td>
+                          <td className="p-3 text-slate-300">
+                            {b.rows_imported} / {b.rows_total}
+                          </td>
+                          <td className="p-3 text-slate-300">
+                            {b.financial_total_amount !== null && b.financial_total_amount !== undefined
+                              ? `$${formatNumber(b.financial_total_amount, 2)}`
+                              : '—'}
+                          </td>
+                          <td className="p-3 text-cyan-400 truncate max-w-[120px]">
+                            {b.lineage_hash || '—'}
+                          </td>
+                          <td className="p-3">
+                            {b.status === 'IMPORTED' && (
+                              <button
+                                onClick={() => {
+                                  setRollbackBatchId(b.id);
+                                  setShowRollbackModal(true);
+                                }}
+                                className="text-[11px] text-red-400 hover:text-red-300 underline"
+                              >
+                                Rollback
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* =========================================================================
+             LEGACY WIZARD MODE (QUICK SETUP)
+             ========================================================================= */
+          <div className="bg-surface/60 border border-white/[0.08] rounded-2xl p-6 backdrop-blur-md">
+            <h3 className="text-base font-semibold text-white mb-4">Quick Setup Guide</h3>
+            <p className="text-xs text-slate-400 mb-6">
+              Use the Secure Ingestion Engine above for production-minded merchant imports with validation, quarantine, and rollback drills.
+            </p>
+            <button
+              onClick={() => setActiveMode('secure_engine')}
+              className="px-5 py-2.5 rounded-lg bg-cyan-500 text-slate-950 font-bold text-xs"
+            >
+              Switch to Secure Ingestion Engine
+            </button>
           </div>
         )}
       </div>
+
+      {/* Explicit Owner Authorization Modal */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface border border-white/[0.1] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-2 text-cyan-400">
+                <Lock className="w-5 h-5" />
+                <h4 className="text-base font-bold text-white">Owner Authorization Signoff</h4>
+              </div>
+              <button onClick={() => setShowAuthModal(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300">
+              NEXUS is strictly non-autonomous. Transactional database imports require explicit human owner authorization.
+            </p>
+
+            <div className="p-3 rounded-xl bg-void border border-white/[0.08] text-xs font-mono space-y-1 text-slate-400">
+              <div>Workspace ID: <span className="text-white">{profileData?.id}</span></div>
+              <div>Batch ID: <span className="text-cyan-300">{previewResult?.batch_id}</span></div>
+              <div>Valid Rows to Commit: <span className="text-emerald-300 font-bold">{previewResult?.rows_valid}</span></div>
+              <div className="pt-1 text-[11px] text-cyan-400/90 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+                HMAC-SHA256 Cryptographic Tenant Attestation: Active
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-mono text-slate-400 mb-1">
+                Owner Signature / Signoff Identifier
+              </label>
+              <input
+                type="text"
+                value={authSignature}
+                onChange={(e) => setAuthSignature(e.target.value)}
+                className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
+                placeholder="e.g. John Doe (Owner)"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-mono text-slate-400 mb-1">
+                Authorization Notes
+              </label>
+              <input
+                type="text"
+                value={authNotes}
+                onChange={(e) => setAuthNotes(e.target.value)}
+                className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <div className="pt-2">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={authConfirmed}
+                  onChange={(e) => setAuthConfirmed(e.target.checked)}
+                  className="mt-0.5 rounded border-white/[0.2] bg-void text-cyan-500 focus:ring-cyan-400"
+                />
+                <span className="text-xs text-slate-200">
+                  I explicitly authorize the transactional import of these validated records into this business workspace.
+                </span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-3 border-t border-white/[0.08]">
+              <button
+                onClick={() => setShowAuthModal(false)}
+                className="px-4 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-300 font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleExecuteImport}
+                disabled={!authConfirmed || loading}
+                className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
+              >
+                Confirm & Commit Import
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rollback Drill Modal */}
+      {showRollbackModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface border border-red-500/30 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-2 text-red-400">
+                <RotateCcw className="w-5 h-5" />
+                <h4 className="text-base font-bold text-white">Execute Batch Rollback</h4>
+              </div>
+              <button onClick={() => setShowRollbackModal(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300">
+              This will atomically remove the entities created by this batch from the database and record a rollback audit event.
+            </p>
+
+            <div className="p-3 rounded-xl bg-void border border-white/[0.08] text-xs font-mono text-slate-400">
+              Target Batch: <span className="text-cyan-300">{rollbackBatchId}</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-mono text-slate-400 mb-1">Reason for Rollback</label>
+              <input
+                type="text"
+                value={rollbackReason}
+                onChange={(e) => setRollbackReason(e.target.value)}
+                className="w-full bg-void border border-white/[0.1] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-red-400"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3 pt-3 border-t border-white/[0.08]">
+              <button
+                onClick={() => setShowRollbackModal(false)}
+                className="px-4 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs text-slate-300 font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleRollback}
+                disabled={loading}
+                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
+              >
+                Execute Rollback
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

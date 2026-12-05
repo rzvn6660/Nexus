@@ -49,6 +49,26 @@ class Settings(BaseSettings):
             return v
         return []
 
+    # Rate Limiting & Reverse Proxy Security (NET-01 Hardening)
+    # Explicitly trusts local loopback and the designated Nginx reverse proxy service ('frontend').
+    # NOTE: The entire Docker bridge subnet (e.g. 172.19.0.0/16) is deliberately NOT trusted
+    # to prevent other containers on the bridge network from spoofing client IP headers.
+    TRUSTED_PROXIES: list[str] | str = [
+        "127.0.0.1",
+        "::1",
+        "frontend",
+    ]
+
+    @field_validator("TRUSTED_PROXIES", mode="before")
+    @classmethod
+    def assemble_trusted_proxies(cls, v: str | list[str]) -> list[str]:
+        """Parse comma-separated proxy IP/CIDR string into list."""
+        if isinstance(v, str) and not v.startswith("["):
+            return [i.strip() for i in v.split(",") if i.strip()]
+        elif isinstance(v, list):
+            return v
+        return ["127.0.0.1", "::1", "frontend"]
+
     # Database Configuration (PostgreSQL)
     DATABASE_URL: str = Field(
         default="postgresql+psycopg://nexus_user:nexus_password@localhost:5432/nexus_db",
@@ -190,6 +210,16 @@ class Settings(BaseSettings):
     # Explicit flag requiring shared Redis backend even if fail-closed is not enabled.
     REDIS_REQUIRED: bool = False
 
+    # Controlled Live Merchant Pilot Governance (Max 2 Real Organizations)
+    LIVE_PILOT_MODE: bool = False
+    LIVE_PILOT_MAX_ORGANIZATIONS: int = 2
+    LIVE_PILOT_ALLOW_SELF_SIGNUP: bool = False
+    LIVE_PILOT_ALLOW_PRODUCTION_CONNECTORS: bool = False
+    LIVE_PILOT_ALLOW_AUTOMATED_CUSTOMER_MESSAGING: bool = False
+    LIVE_PILOT_REQUIRE_EXPLICIT_PULSE_OPT_IN: bool = True
+    AUDIT_CHECKPOINT_SIGNING_SECRET: str | None = None
+    NEXUS_BACKUP_ENCRYPTION_KEY: str | None = None
+
     # Operational Boundaries & Timeouts (Phase 10)
     REQUEST_TIMEOUT_SECONDS: int = 60
     UPLOAD_DIR: str = "./data/uploads"
@@ -297,11 +327,45 @@ class Settings(BaseSettings):
             return "require"
         return None
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """In production, prevent local development .env files from injecting DEBUG=True."""
+        app_env = None
+        if hasattr(init_settings, "init_kwargs") and isinstance(init_settings.init_kwargs, dict):
+            app_env = init_settings.init_kwargs.get("APP_ENV")
+        if not app_env:
+            app_env = os.getenv("APP_ENV", "development")
+
+        if str(app_env).strip().lower() == "production":
+            has_explicit_debug = False
+            if hasattr(init_settings, "init_kwargs") and isinstance(init_settings.init_kwargs, dict):
+                has_explicit_debug = "DEBUG" in init_settings.init_kwargs or "debug" in init_settings.init_kwargs
+            if not has_explicit_debug:
+                has_explicit_debug = "DEBUG" in os.environ or "debug" in os.environ
+            if not has_explicit_debug and hasattr(init_settings, "init_kwargs") and isinstance(init_settings.init_kwargs, dict):
+                init_settings.init_kwargs["DEBUG"] = False
+
+        return (init_settings, env_settings, dotenv_settings, file_secret_settings)
+
     @model_validator(mode="before")
     @classmethod
     def default_production_flags(cls, data: Any) -> Any:
         """In production, ensure DEBUG defaults safely to False if not explicitly provided."""
         if isinstance(data, dict):
+            # Normalize DEBUG if set by external system to non-standard strings (e.g. 'release')
+            dbg = data.get("DEBUG", data.get("debug"))
+            if isinstance(dbg, str):
+                if dbg.lower() in ("release", "false", "0", "no", "off"):
+                    data["DEBUG"] = False
+                elif dbg.lower() in ("true", "1", "yes", "on", "debug"):
+                    data["DEBUG"] = True
             app_env = data.get("APP_ENV", os.getenv("APP_ENV", "development"))
             if str(app_env).strip().lower() == "production" and "DEBUG" not in data and "debug" not in data:
                 data["DEBUG"] = False

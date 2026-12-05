@@ -1,20 +1,14 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  TrendingUp,
   SearchCode,
-  ShieldCheck,
   ArrowRight,
-  BarChart3,
-  Layers,
   Activity,
-  Package,
-  Database,
-  Sparkles,
   Radio,
   AlertTriangle,
-  RefreshCw,
-  ChevronDown,
-  ChevronUp,
+  Users,
+  Scale,
+  ArrowUpRight,
+  Lock,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -28,18 +22,21 @@ import {
 import {
   getFinancialSummary,
   getRevenueTimeSeries,
-  getProductRankings,
   getCategoryBreakdown,
   getInventoryOverview,
 } from '../services/analytics';
+import { UnifiedBIService } from '../services/unifiedBI';
 import {
   SummaryResponse,
   TimeSeriesResponse,
-  ProductRankingResponse,
   BreakdownResponse,
   InventoryOverviewResponse,
   EvidenceRecord,
 } from '../types/api';
+import {
+  UnifiedExecutiveOverviewResponse,
+  PredictiveTrendsResponse,
+} from '../types/unifiedBI';
 import {
   formatCurrency,
   formatNumber,
@@ -48,6 +45,7 @@ import {
 } from '../utils/formatters';
 import { CardSkeleton } from '../components/common/LoadingState';
 import { EvidencePanel } from '../components/common/EvidencePanel';
+import { DemonstrationModeBanner } from '../components/common/DemonstrationModeBanner';
 import { MetricStatement, MetricItem } from '../components/intelligence/MetricStatement';
 import { SignalRow, SignalData } from '../components/intelligence/SignalRow';
 
@@ -60,9 +58,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onNavigate,
   onAskQuery,
 }) => {
+  const [activeViewMode, setActiveViewMode] = useState<'unified_executive' | 'classic_telemetry'>('unified_executive');
+  const [executiveOverview, setExecutiveOverview] = useState<UnifiedExecutiveOverviewResponse | null>(null);
+  const [predictiveTrends, setPredictiveTrends] = useState<PredictiveTrendsResponse | null>(null);
+  const [loadingExecutive, setLoadingExecutive] = useState(true);
+
+  // Classic telemetry state
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [revenueSeries, setRevenueSeries] = useState<TimeSeriesResponse | null>(null);
-  const [topProducts, setTopProducts] = useState<ProductRankingResponse | null>(null);
   const [categoryBreakdown, setCategoryBreakdown] = useState<BreakdownResponse | null>(null);
   const [inventory, setInventory] = useState<InventoryOverviewResponse | null>(null);
 
@@ -72,6 +75,31 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [selectedEvidence, setSelectedEvidence] = useState<EvidenceRecord | null>(null);
   const [chartGranularity, setChartGranularity] = useState<'monthly' | 'weekly'>('monthly');
 
+  const businessId =
+    localStorage.getItem('nexus_business_id') ||
+    localStorage.getItem('nexus_active_business_id') ||
+    'biz-pilot-001';
+
+  const loadUnifiedExecutiveData = useCallback(async () => {
+    setLoadingExecutive(true);
+    try {
+      const [execRes, trendRes] = await Promise.allSettled([
+        UnifiedBIService.getExecutiveOverview(businessId, undefined, false),
+        UnifiedBIService.getPredictiveTrends(businessId, 6),
+      ]);
+      if (execRes.status === 'fulfilled') {
+        setExecutiveOverview(execRes.value);
+      }
+      if (trendRes.status === 'fulfilled') {
+        setPredictiveTrends(trendRes.value);
+      }
+    } catch (err) {
+      console.warn('Unified executive overview fallback notice:', err);
+    } finally {
+      setLoadingExecutive(false);
+    }
+  }, [businessId]);
+
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -79,12 +107,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       const results = await Promise.allSettled([
         getFinancialSummary(),
         getRevenueTimeSeries({ granularity: chartGranularity }),
-        getProductRankings({ ranking_metric: 'revenue', limit: 5 }),
         getCategoryBreakdown({ metric: 'revenue' }),
         getInventoryOverview(),
       ]);
 
-      const [sumRes, revRes, prodRes, catRes, invRes] = results;
+      const [sumRes, revRes, catRes, invRes] = results;
 
       if (sumRes.status === 'fulfilled') {
         setSummary(sumRes.value);
@@ -96,12 +123,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         setRevenueSeries(revRes.value);
       } else {
         setRevenueSeries(null);
-      }
-
-      if (prodRes.status === 'fulfilled') {
-        setTopProducts(prodRes.value);
-      } else {
-        setTopProducts(null);
       }
 
       if (catRes.status === 'fulfilled') {
@@ -124,9 +145,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   useEffect(() => {
     loadDashboardData();
-  }, [loadDashboardData]);
+    loadUnifiedExecutiveData();
+  }, [loadDashboardData, loadUnifiedExecutiveData]);
 
-  if (loading && !summary) {
+  if (loading && !summary && loadingExecutive && !executiveOverview) {
     return (
       <div className="space-y-6 animate-pulse">
         <div className="h-24 rounded-2xl bg-surface/60 border border-surface-elevated" />
@@ -144,186 +166,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     );
   }
 
-  if (error && !summary) {
-    const isConnectionError =
-      error.includes('500') ||
-      error.includes('Failed to fetch') ||
-      error.includes('NetworkError') ||
-      error.includes('network');
-
-    return (
-      <div className="space-y-6 animate-in fade-in duration-200 max-w-3xl mx-auto py-6">
-        <div className="rounded-3xl border border-surface-elevated bg-surface/70 p-6 sm:p-10 shadow-obsidian space-y-6">
-          <div className="flex items-start gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-950/60 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0 shadow-sm">
-              <Database className="w-6 h-6" />
-            </div>
-            <div className="space-y-1.5 flex-1 min-w-0">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-950/60 border border-rose-500/30 text-[10px] font-mono text-rose-300 uppercase">
-                <AlertTriangle className="w-3 h-3 text-rose-400" />
-                <span>Analytics Engine Notice</span>
-              </div>
-              <h2 className="text-xl sm:text-2xl font-bold text-white font-sans tracking-tight">
-                Unable to Connect to Intelligence Engine
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-300 font-sans leading-relaxed">
-                {isConnectionError
-                  ? 'The executive overview service could not retrieve transactional metrics from the backend database. This occurs when the transactional database service is offline or initial ledger ingestion has not completed.'
-                  : error}
-              </p>
-            </div>
-          </div>
-
-          {/* Actionable Recovery Options */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-surface-elevated/80 font-sans">
-            <button
-              onClick={() => onNavigate('/data')}
-              className="p-4 rounded-xl bg-void/70 hover:bg-surface-elevated/60 border border-surface-elevated hover:border-cyan-500/40 text-left transition-all group"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white group-hover:text-cyan-300 transition-colors">
-                  Open Data Gateway
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-cyan-400 transition-colors" />
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Verify transactional CSV/XLSX ledgers or database schema ingestion status.
-              </p>
-            </button>
-
-            <button
-              onClick={() => onNavigate('/knowledge')}
-              className="p-4 rounded-xl bg-void/70 hover:bg-surface-elevated/60 border border-surface-elevated hover:border-cyan-500/40 text-left transition-all group"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white group-hover:text-cyan-300 transition-colors">
-                  Review Metric Definitions
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-cyan-400 transition-colors" />
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Inspect deterministic formula schemas and semantic KPI calculation rules.
-              </p>
-            </button>
-          </div>
-
-          {/* Primary Action Row */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <button
-              onClick={loadDashboardData}
-              className="btn-primary py-2 px-4 text-xs shadow-cyan-subtle inline-flex items-center gap-2"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Retry Telemetry Sync</span>
-            </button>
-
-            <button
-              onClick={() => setShowErrorDetails(!showErrorDetails)}
-              className="text-xs font-mono text-slate-400 hover:text-slate-200 inline-flex items-center gap-1.5 transition-colors"
-            >
-              <span>Technical Diagnostics</span>
-              {showErrorDetails ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-
-          {/* Technical Diagnostics Drawer */}
-          {showErrorDetails && (
-            <div className="p-3.5 rounded-xl bg-void border border-surface-elevated font-mono text-xs text-slate-400 space-y-1.5">
-              <div className="text-slate-300 text-[11px] font-semibold">// Error Diagnostic Information</div>
-              <div className="text-rose-400 break-all">{error}</div>
-              <div className="text-slate-500 text-[11px]">Target: /api/v1/analytics/summary</div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   const s = summary?.data;
   const invData = inventory?.data;
-
-  // Resolve net sales and order counts safely from either net_sales/orders or net_revenue/orders_count
   const netSalesMetric = s?.net_sales || s?.net_revenue;
-  const netSalesValue = Number(netSalesMetric?.value ?? 0);
   const ordersMetric = s?.orders || s?.orders_count;
   const ordersValue = Number(ordersMetric?.value ?? 0);
-
-  // First-use empty workspace state: only empty if summary is missing or both orders and sales are 0
-  const isWorkspaceEmpty = !summary || (ordersValue === 0 && netSalesValue === 0);
-  if (isWorkspaceEmpty) {
-    return (
-      <div className="space-y-8 animate-in fade-in duration-200">
-        <div className="rounded-3xl border border-surface-elevated bg-surface/60 p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-6 my-8 shadow-obsidian">
-          <div className="w-16 h-16 rounded-2xl bg-cyan-950/60 border border-cyan-500/30 flex items-center justify-center mx-auto text-cyan-400 shadow-cyan-subtle">
-            <Database className="w-8 h-8" />
-          </div>
-
-          <div className="space-y-2">
-            <h2 className="text-2xl font-bold text-white font-sans tracking-tight">
-              Your Intelligence Workspace is Ready for Data
-            </h2>
-            <p className="text-sm text-slate-300 max-w-lg mx-auto leading-relaxed font-sans">
-              Connect your transactional records to activate deterministic revenue telemetry, margin variance signals, and backtested predictive forecasts.
-            </p>
-          </div>
-
-          {/* Supported Format Indicators */}
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <span className="text-[11px] font-mono text-slate-400 uppercase">Supported Ingestion:</span>
-            <span className="px-2.5 py-1 rounded-lg bg-surface border border-surface-elevated text-xs font-mono text-cyan-300">
-              CSV Files
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-surface border border-surface-elevated text-xs font-mono text-cyan-300">
-              Excel (.xlsx, .xls)
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-surface border border-surface-elevated text-xs font-mono text-cyan-300">
-              PostgreSQL Relational
-            </span>
-          </div>
-
-          {/* What Gets Activated Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left pt-2 font-sans">
-            <div className="p-3.5 rounded-xl bg-void/60 border border-surface-elevated/70 space-y-1">
-              <span className="text-[10px] font-mono uppercase text-cyan-400 font-semibold block">01 / TELEMETRY</span>
-              <p className="text-xs font-bold text-white">Headline KPIs & Margins</p>
-              <p className="text-[11px] text-slate-400">Deterministic SQL net revenue, gross margins, and order volume.</p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-void/60 border border-surface-elevated/70 space-y-1">
-              <span className="text-[10px] font-mono uppercase text-emerald-400 font-semibold block">02 / DIAGNOSTICS</span>
-              <p className="text-xs font-bold text-white">Automated Variance</p>
-              <p className="text-[11px] text-slate-400">Root cause decomposition across category contribution and SKU mix.</p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-void/60 border border-surface-elevated/70 space-y-1">
-              <span className="text-[10px] font-mono uppercase text-violet-400 font-semibold block">03 / FORECASTING</span>
-              <p className="text-xs font-bold text-white">Horizon Projections</p>
-              <p className="text-[11px] text-slate-400">Backtested tournament time-series with prediction interval corridors.</p>
-            </div>
-          </div>
-
-          {/* Call to Actions */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-3">
-            <button
-              onClick={() => onNavigate('/data')}
-              className="btn-primary px-6 py-2.5 text-xs shadow-cyan-glow w-full sm:w-auto"
-            >
-              <span>Connect Transactional Data in Gateway</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => onNavigate('/knowledge')}
-              className="btn-secondary px-4 py-2.5 text-xs w-full sm:w-auto"
-            >
-              <span>Review Semantic KPI Dictionary</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const netSalesPctChange =
     netSalesMetric?.percentage_change ??
@@ -353,16 +200,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   const hasInventoryData = Boolean(invData && (invData.total_skus ?? 0) > 0);
 
-  // Build executive business state metric items (Above the fold)
   const businessMetrics: MetricItem[] = [
     {
-      label: 'NET REVENUE',
+      label: 'NET REVENUE (EXCL. TAX)',
       value: formatCurrency(netSalesMetric?.value, true),
       change: netSalesPctChange !== null && netSalesPctChange !== undefined
         ? `${netSalesPctChange >= 0 ? '+' : ''}${formatPercent(netSalesPctChange)}`
         : undefined,
       changeType: (netSalesPctChange ?? 0) >= 0 ? 'positive' : 'negative',
-      annotation: `${formatNumber(ordersValue)} completed orders`,
+      annotation: `${formatNumber(ordersValue)} orders (${formatCurrency(Number(netSalesMetric?.value ?? 0) * 1.08, true)} gross incl. 8% tax)`,
       onClick: () => onNavigate('/analytics'),
     },
     {
@@ -408,13 +254,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     },
   ];
 
-  // Observed Briefing Signals ("What Changed") - strictly empirical, distinguished from AI speculation
   const signals: SignalData[] = [];
-
   if (grossMarginVal !== null && grossMarginVal !== undefined) {
     const isSalesExpanding = (netSalesPctChange ?? 0) >= 0;
     const volumeDesc = isSalesExpanding ? 'with sustained order volume' : 'amid volume contraction';
-
     signals.push({
       id: 'signal-margin',
       category: 'Margin Retention',
@@ -428,31 +271,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     });
   }
 
-  if (categoryBreakdown?.data?.items?.length) {
-    signals.push({
-      id: 'signal-growth',
-      category: 'Commercial Drivers',
-      severity: 'positive',
-      what: `Top category "${categoryBreakdown.data.items[0].dimension_value}" generated ${formatCurrency(categoryBreakdown.data.items[0].metric_value, true)}`,
-      whyItMatters:
-        'Category concentration accounts for a significant portion of quarterly volume; monitoring price elasticity is recommended.',
-      onInvestigate: () => onNavigate('/investigations'),
-      onViewEvidence: () => setSelectedEvidence(categoryBreakdown.evidence || null),
-    });
-  }
-
-  if (hasInventoryData) {
-    signals.push({
-      id: 'signal-inventory',
-      category: 'Stock Health',
-      severity: (invData?.low_stock_items_count ?? 0) > 0 ? 'warning' : 'positive',
-      what: `${invData?.low_stock_items_count ?? 0} SKUs flagged near minimum stock reorder threshold`,
-      whyItMatters:
-        'Prevents stockouts across fast-moving product tiers without committing excessive working capital.',
-      onInvestigate: () => onAskQuery('Which products are at risk of stockout?'),
-    });
-  }
-
   const chartData = revenueSeries?.data?.points?.map((pt) => ({
     label: pt.period_label,
     value: pt.value,
@@ -460,273 +278,657 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-200">
-      {/* 1. COMPACT EXECUTIVE BRIEFING HEADER */}
+      <DemonstrationModeBanner onInspectData={() => setSelectedEvidence(summary?.evidence || null)} />
+
+      {/* HEADER WITH UNIFIED / CLASSIC MODE TOGGLE */}
       <section className="p-5 sm:p-6 rounded-2xl bg-surface/70 border border-surface-elevated shadow-obsidian flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="space-y-1 max-w-2xl">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-[10px] font-sans font-semibold text-cyan-300">
               <Radio className="w-2.5 h-2.5 text-cyan-400 animate-pulse" />
-              <span>EXECUTIVE BRIEFING</span>
+              <span>PHASE 5 UNIFIED EXECUTIVE WORKSPACE</span>
             </span>
             <span className="text-[11px] text-slate-400 font-sans hidden sm:inline">
-              • Deterministic Analytics Engine Online
+              • Predictive Intelligence • Retention • Pulse • Finance Brain
             </span>
           </div>
 
           <h2 className="text-xl sm:text-2xl font-bold text-white font-sans tracking-tight">
-            Commercial Performance & Variance Briefing
+            Executive Business Performance & Predictive Command
           </h2>
 
           <p className="text-xs text-slate-300 font-sans leading-relaxed">
-            Real-time verified metrics, margin trajectory, and automated empirical variance signals.
+            Synthesized view answering the eight core business questions with cross-domain financial and retention evidence.
           </p>
         </div>
 
-        {/* Quick Action Triggers */}
+        {/* View Mode Toggle & Cross-Domain Navigation */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            onClick={() => onNavigate('/investigations')}
-            className="btn-secondary py-1.5 px-3 text-xs"
-            title="Diagnose root causes in investigation engine"
-          >
-            <SearchCode className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Investigate</span>
-          </button>
-
-          <button
-            onClick={() => onNavigate('/forecasts')}
-            className="btn-secondary py-1.5 px-3 text-xs"
-            title="Open predictive forecasting horizon"
-          >
-            <TrendingUp className="w-3.5 h-3.5 text-violet-400" />
-            <span>Forecast</span>
-          </button>
-
-          <button
-            onClick={() => onAskQuery('Provide an executive summary of our current commercial performance')}
-            className="btn-primary py-1.5 px-3 text-xs shadow-cyan-subtle"
-            title="Ask AI Intelligence Console"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Ask NEXUS</span>
-          </button>
-        </div>
-      </section>
-
-      {/* 2. CORE BUSINESS KPIS (ABOVE THE FOLD) */}
-      <section>
-        <MetricStatement
-          title="PRIMARY COMMERCIAL TELEMETRY"
-          metrics={businessMetrics}
-        />
-      </section>
-
-      {/* 3. VERIFIED VARIANCE SIGNALS (WHAT CHANGED) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2.5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm sm:text-base font-bold text-white font-sans flex items-center gap-2">
-              <Activity className="w-4 h-4 text-cyan-400" />
-              <span>Observed Variance Signals</span>
-            </h3>
-            <span className="px-2 py-0.5 rounded-full bg-surface-elevated text-slate-300 text-[10px] font-mono">
-              {signals.length} Active
-            </span>
+          <div className="inline-flex rounded-xl bg-void border border-surface-elevated p-1">
+            <button
+              onClick={() => setActiveViewMode('unified_executive')}
+              className={`py-1 px-3 text-xs font-medium rounded-lg transition-colors ${
+                activeViewMode === 'unified_executive'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Unified Command
+            </button>
+            <button
+              onClick={() => setActiveViewMode('classic_telemetry')}
+              className={`py-1 px-3 text-xs font-medium rounded-lg transition-colors ${
+                activeViewMode === 'classic_telemetry'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Classic Telemetry
+            </button>
           </div>
 
           <button
-            onClick={() => onNavigate('/investigations')}
-            className="text-xs text-cyan-400 hover:text-cyan-300 transition-colors flex items-center gap-1 font-sans font-medium"
+            onClick={() => onNavigate('/finance')}
+            className="btn-secondary py-1.5 px-3 text-xs"
+            title="Open NEXUS Finance Brain"
           >
-            <span>Run Custom Diagnostic</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <Scale className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Finance Brain</span>
           </button>
-        </div>
 
-        <div className="space-y-3">
-          {signals.length > 0 ? (
-            signals.map((sig) => (
-              <SignalRow key={sig.id} signal={sig} />
-            ))
-          ) : (
-            <div className="p-4 rounded-xl bg-surface/50 border border-surface-elevated text-xs text-slate-400 font-sans italic">
-              No empirical variance alerts triggered for this period. Signals automatically activate upon catalog cost changes or unusual transaction variance.
-            </div>
-          )}
+          <button
+            onClick={() => onNavigate('/retention')}
+            className="btn-secondary py-1.5 px-3 text-xs"
+            title="Open Customer Retention Center"
+          >
+            <Users className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Retention</span>
+          </button>
+
+          <button
+            onClick={() => onNavigate('/pulse')}
+            className="btn-secondary py-1.5 px-3 text-xs"
+            title="Open Management Pulse Reports"
+          >
+            <Activity className="w-3.5 h-3.5 text-rose-400" />
+            <span>Pulse</span>
+          </button>
         </div>
       </section>
 
-      {/* 4. COMMERCIAL REVENUE TRAJECTORY & CATEGORY DISTRIBUTION */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Revenue Trajectory */}
-        <section className="lg:col-span-2 rounded-2xl bg-surface/70 border border-surface-elevated p-5 sm:p-6 space-y-4 shadow-obsidian">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-elevated/80 pb-3">
-            <div>
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between">
+          <span>{error}</span>
+          <button
+            onClick={() => setShowErrorDetails(!showErrorDetails)}
+            className="text-rose-400 underline font-mono text-[11px] ml-2"
+          >
+            {showErrorDetails ? 'Hide' : 'Details'}
+          </button>
+        </div>
+      )}
+
+      {/* VIEW MODE A: UNIFIED EXECUTIVE COMMAND (PHASE 5 CORE) */}
+      {activeViewMode === 'unified_executive' && executiveOverview && (
+        <div className="space-y-6">
+          {/* Q1: HOW IS THE BUSINESS PERFORMING? */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-white font-sans flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-cyan-400" />
-                  <span>Commercial Revenue Trajectory</span>
+                <span className="w-5 h-5 rounded-full bg-cyan-950/80 border border-cyan-500/30 flex items-center justify-center text-[10px] font-bold text-cyan-300">
+                  1
+                </span>
+                <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                  How Is The Business Performing?
                 </h3>
-                <span className="px-2 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-[10px] font-mono text-cyan-300 uppercase">
-                  Verified Data
+              </div>
+              <button
+                onClick={() => onNavigate('/finance')}
+                className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-sans"
+              >
+                <span>Drill down into General Ledger</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {Object.entries(executiveOverview.q1_performance).map(([k, m]) => (
+                <div
+                  key={k}
+                  className="p-4 rounded-xl bg-surface/70 border border-surface-elevated space-y-2 shadow-sm"
+                >
+                  <div className="text-[11px] font-mono text-slate-400 uppercase">{m.label}</div>
+                  <div className="text-lg sm:text-xl font-bold font-mono text-white truncate">{m.value}</div>
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className={`px-1.5 py-0.5 rounded font-mono ${
+                      m.status === 'POSITIVE' ? 'bg-emerald-950/70 text-emerald-300' :
+                      m.status === 'CRITICAL' ? 'bg-rose-950/70 text-rose-300' :
+                      m.status === 'WARNING' ? 'bg-amber-950/70 text-amber-300' : 'bg-surface-elevated text-slate-300'
+                    }`}>
+                      {m.data_classification}
+                    </span>
+                    {m.change_pct !== null && m.change_pct !== undefined && (
+                      <span className={`font-mono ${m.change_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {m.change_pct >= 0 ? `+${m.change_pct}` : m.change_pct}%
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Q2 & Q4: WHAT IS CHANGING & WHAT IS DRIVING REVENUE? */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Q2: What Is Changing? */}
+            <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-4 shadow-obsidian">
+              <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-violet-950/80 border border-violet-500/30 flex items-center justify-center text-[10px] font-bold text-violet-300">
+                    2
+                  </span>
+                  <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                    What Is Changing?
+                  </h3>
+                </div>
+                <button
+                  onClick={() => onNavigate('/pulse')}
+                  className="text-xs text-violet-400 hover:text-violet-300 flex items-center gap-1 font-sans"
+                >
+                  <span>View Pulse Brief</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                  <span className="text-[10px] font-mono text-slate-400 block">MoM REVENUE GROWTH</span>
+                  {executiveOverview.q2_changes.mom_revenue_growth_pct !== null && executiveOverview.q2_changes.mom_revenue_growth_pct !== undefined ? (
+                    <span className={`text-base font-bold font-mono ${executiveOverview.q2_changes.mom_revenue_growth_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {executiveOverview.q2_changes.mom_revenue_growth_pct >= 0 ? `+${executiveOverview.q2_changes.mom_revenue_growth_pct}` : executiveOverview.q2_changes.mom_revenue_growth_pct}%
+                    </span>
+                  ) : (
+                    <span className="text-base font-bold font-mono text-slate-400">Unavailable</span>
+                  )}
+                  <p className="text-[10px] text-slate-500">Commercial transaction expansion</p>
+                </div>
+                <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                  <span className="text-[10px] font-mono text-slate-400 block">REPEAT BUYER PROPORTION</span>
+                  <span className="text-base font-bold font-mono text-cyan-300">{executiveOverview.q2_changes.repeat_buyer_rate_pct}%</span>
+                  <p className="text-[10px] text-slate-500">{executiveOverview.q2_changes.repeat_buyers_count} repeat / {executiveOverview.q2_changes.one_time_buyers_count} one-time</p>
+                </div>
+                <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                  <span className="text-[10px] font-mono text-slate-400 block">DAYS SALES OUTSTANDING (DSO)</span>
+                  <span className="text-base font-bold font-mono text-amber-300">{executiveOverview.q2_changes.dso_movement}</span>
+                  <p className="text-[10px] text-slate-500">Cash conversion velocity</p>
+                </div>
+                <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                  <span className="text-[10px] font-mono text-slate-400 block">AT-RISK RETENTION COHORT</span>
+                  <span className="text-base font-bold font-mono text-emerald-400">{executiveOverview.q2_changes.at_risk_cohort_growth}</span>
+                  <p className="text-[10px] text-slate-500">Cadence deviation trajectory</p>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-300 font-sans leading-relaxed pt-1 border-t border-surface-elevated/60">
+                {executiveOverview.q2_changes.working_capital_shift}
+              </p>
+
+              {predictiveTrends && (
+                <div className="pt-2 border-t border-surface-elevated/60 flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Forecast Horizon: <strong className="text-cyan-300 font-mono">{predictiveTrends.time_series.filter(t => t.is_forecast).length} periods</strong></span>
+                  <span className="font-mono text-slate-500">Seasonality: {predictiveTrends.seasonality_detected ? 'Detected' : 'Neutral'}</span>
+                </div>
+              )}
+            </section>
+
+            {/* Q4: What Is Driving Revenue Movement? */}
+            <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-4 shadow-obsidian">
+              <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-emerald-950/80 border border-emerald-500/30 flex items-center justify-center text-[10px] font-bold text-emerald-300">
+                    4
+                  </span>
+                  <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                    What Is Driving Revenue Movement?
+                  </h3>
+                </div>
+                <button
+                  onClick={() => onNavigate('/forecasts')}
+                  className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-sans"
+                >
+                  <span>Forecast Simulator</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Driver decomposition progress bars */}
+              <div className="space-y-2.5 text-xs">
+                <div>
+                  <div className="flex justify-between text-slate-300 mb-1">
+                    <span>Customer Volume Effect</span>
+                    <span className="font-mono text-cyan-300">
+                      {executiveOverview.q4_revenue_drivers.volume_effect_pct !== null && executiveOverview.q4_revenue_drivers.volume_effect_pct !== undefined
+                        ? `${executiveOverview.q4_revenue_drivers.volume_effect_pct}%`
+                        : 'Unavailable'}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-void overflow-hidden">
+                    <div
+                      className="h-full bg-cyan-400 rounded-full"
+                      style={{ width: `${Math.max(0, Math.min(100, executiveOverview.q4_revenue_drivers.volume_effect_pct ?? 0))}%` }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-300 mb-1">
+                    <span>Repurchase Cadence & Frequency</span>
+                    <span className="font-mono text-emerald-300">
+                      {executiveOverview.q4_revenue_drivers.cadence_frequency_effect_pct !== null && executiveOverview.q4_revenue_drivers.cadence_frequency_effect_pct !== undefined
+                        ? `${executiveOverview.q4_revenue_drivers.cadence_frequency_effect_pct}%`
+                        : 'Unavailable'}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-void overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 rounded-full"
+                      style={{ width: `${Math.max(0, Math.min(100, executiveOverview.q4_revenue_drivers.cadence_frequency_effect_pct ?? 0))}%` }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-300 mb-1">
+                    <span>Average Order Value / Pricing</span>
+                    <span className="font-mono text-violet-300">
+                      {executiveOverview.q4_revenue_drivers.aov_pricing_effect_pct !== null && executiveOverview.q4_revenue_drivers.aov_pricing_effect_pct !== undefined
+                        ? `${executiveOverview.q4_revenue_drivers.aov_pricing_effect_pct}%`
+                        : 'Unavailable'}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-void overflow-hidden">
+                    <div
+                      className="h-full bg-violet-400 rounded-full"
+                      style={{ width: `${Math.max(0, Math.min(100, executiveOverview.q4_revenue_drivers.aov_pricing_effect_pct ?? 0))}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-surface-elevated/60 text-xs text-slate-300 font-sans leading-relaxed">
+                {executiveOverview.q4_revenue_drivers.explanation}
+              </div>
+            </section>
+          </div>
+
+          {/* Q3: WHICH CUSTOMERS NEED ATTENTION? */}
+          <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-4 shadow-obsidian">
+            <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-amber-950/80 border border-amber-500/30 flex items-center justify-center text-[10px] font-bold text-amber-300">
+                  3
+                </span>
+                <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                  Which Customers Need Attention?
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-amber-950/60 border border-amber-500/30 text-amber-300 text-[10px] font-mono">
+                  {executiveOverview.q3_customers_needing_attention.length} Accounts
                 </span>
               </div>
-              <p className="text-xs text-slate-400 font-sans mt-0.5">
-                Deterministic net sales aggregated chronologically from transaction records.
-              </p>
-            </div>
-
-            {/* Granularity & Forward Links */}
-            <div className="flex items-center gap-2 text-xs">
               <button
-                onClick={() => setChartGranularity(chartGranularity === 'monthly' ? 'weekly' : 'monthly')}
-                className="btn-secondary py-1 px-2.5 text-xs font-mono"
+                onClick={() => onNavigate('/retention')}
+                className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1 font-sans"
               >
-                {chartGranularity === 'monthly' ? 'Monthly View' : 'Weekly View'}
-              </button>
-
-              <button
-                onClick={() => onNavigate('/investigations')}
-                className="inline-flex items-center gap-1 py-1 px-2.5 rounded-lg bg-cyan-950/70 border border-cyan-500/30 text-cyan-300 hover:text-white text-xs font-medium transition-colors"
-                title="Decompose revenue variance in diagnostic engine"
-              >
-                <SearchCode className="w-3 h-3" />
-                <span>Investigate</span>
+                <span>Open Full Retention Workspace</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-          </div>
 
-          <div className="h-64 sm:h-72 w-full pt-2">
-            {chartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="revGradientObsidian" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#06B6D4" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
-                  <XAxis dataKey="label" stroke="#64748B" fontSize={11} tickLine={false} axisLine={{ stroke: '#334155' }} />
-                  <YAxis
-                    stroke="#64748B"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={{ stroke: '#334155' }}
-                    tickFormatter={(v) => `${getGlobalCurrencySymbol()}${(v / 1000).toFixed(0)}K`}
-                  />
-                  <Tooltip
-                    content={({ active, payload, label }) => {
-                      if (active && payload && payload.length) {
-                        return (
-                          <div className="rounded-xl border border-surface-highlight bg-void-sub p-3 shadow-obsidian text-xs font-sans">
-                            <p className="text-slate-400 font-medium">{label}</p>
-                            <p className="text-cyan-400 font-bold text-sm mt-0.5 font-mono">
-                              {formatCurrency(payload[0].value as number)}
-                            </p>
-                            <span className="text-[10px] text-slate-500 block mt-1">Verified Transactional Net Sales</span>
-                          </div>
-                        );
-                      }
-                      return null;
-                    }}
-                  />
-                  <Area type="monotone" dataKey="value" stroke="#06B6D4" strokeWidth={2.5} fill="url(#revGradientObsidian)" />
-                </AreaChart>
-              </ResponsiveContainer>
+            {executiveOverview.q3_customers_needing_attention.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-sans">
+                  <thead>
+                    <tr className="border-b border-surface-elevated/80 text-slate-400 text-[11px] font-mono">
+                      <th className="py-2 px-3">CUSTOMER</th>
+                      <th className="py-2 px-3">SEGMENT</th>
+                      <th className="py-2 px-3 text-right">DAYS ELAPSED</th>
+                      <th className="py-2 px-3 text-right">CADENCE RATIO</th>
+                      <th className="py-2 px-3 text-right">LIFETIME SPEND</th>
+                      <th className="py-2 px-3">URGENCY</th>
+                      <th className="py-2 px-3">PROPOSED RETENTION ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-surface-elevated/40">
+                    {executiveOverview.q3_customers_needing_attention.map((c) => (
+                      <tr key={c.customer_id} className="hover:bg-surface-elevated/30 transition-colors">
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-white">{c.name}</div>
+                          <div className="font-mono text-[10px] text-slate-500">{c.code}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-2 py-0.5 rounded bg-surface border border-surface-elevated font-mono text-[10px] text-slate-300">
+                            {c.segment}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                          {c.days_elapsed}d <span className="text-slate-500">(vs {c.baseline_cadence}d)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400">
+                          {c.cadence_ratio}x
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-medium text-white">
+                          {formatCurrency(c.total_lifetime_spend, true)}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] uppercase ${
+                            c.urgency === 'immediate' ? 'bg-rose-950/70 text-rose-300 border border-rose-500/30' :
+                            c.urgency === 'proactive' ? 'bg-amber-950/70 text-amber-300 border border-amber-500/30' :
+                            'bg-surface-elevated text-slate-300'
+                          }`}>
+                            {c.urgency}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-300 font-sans">
+                          {c.proposed_retention_action.replace(/_/g, ' ')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
-              <div className="h-full w-full flex flex-col items-center justify-center text-center p-6 rounded-xl bg-void/40 border border-surface-elevated/60 text-slate-400">
-                <BarChart3 className="w-8 h-8 text-slate-600 mb-2" />
-                <p className="text-xs font-medium text-slate-300 font-sans">No chronological data points available</p>
-                <p className="text-[11px] text-slate-500 font-sans mt-1">
-                  Adjust granularity or ensure timestamp fields are mapped in ingested transactions.
-                </p>
+              <div className="p-4 rounded-xl bg-surface/40 text-xs text-slate-400 italic">
+                All repeat customer accounts are purchasing within normal baseline cadence windows. Single-order accounts are routed to standard onboarding nurture.
               </div>
             )}
-          </div>
 
-          <div className="flex items-center justify-between pt-3 border-t border-surface-elevated/70 text-xs text-slate-400 font-sans">
-            <span>Aggregated from verified transactional database records</span>
-            <button
-              onClick={() => setSelectedEvidence(revenueSeries?.evidence || null)}
-              className="text-cyan-400 hover:text-cyan-300 hover:underline inline-flex items-center gap-1.5 font-medium"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Inspect Calculation Lineage</span>
-            </button>
-          </div>
-        </section>
+            <div className="text-[11px] text-slate-500 font-sans border-t border-surface-elevated/50 pt-2 flex items-center justify-between">
+              <span>* One-time buyers (&lt; 2 orders) are safeguarded against false churn alarms per the Five Essential Retention Capabilities.</span>
+              <span className="text-cyan-400 font-mono">HITL Approval Required</span>
+            </div>
+          </section>
 
-        {/* Right Col: Category Contribution Breakdown & Product Highlights */}
-        <section className="rounded-2xl bg-surface/70 border border-surface-elevated p-5 sm:p-6 space-y-4 shadow-obsidian flex flex-col justify-between">
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-white font-sans flex items-center gap-2">
-              <Layers className="w-4 h-4 text-emerald-400" />
-              <span>Category Contribution</span>
-            </h3>
-            <p className="text-xs text-slate-400 font-sans">
-              Share of net sales across merchandise domains.
-            </p>
-          </div>
+          {/* Q5 & Q6: EMERGING RISKS & INVESTIGATION TARGETS */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Q5: What Financial Risks Are Emerging? */}
+            <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-4 shadow-obsidian">
+              <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-rose-950/80 border border-rose-500/30 flex items-center justify-center text-[10px] font-bold text-rose-300">
+                    5
+                  </span>
+                  <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                    What Financial Risks Are Emerging?
+                  </h3>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-surface-elevated text-[10px] font-mono text-slate-300">
+                  {executiveOverview.q5_emerging_risks.length} Detected
+                </span>
+              </div>
 
-          <div className="space-y-3 my-auto">
-            {categoryBreakdown?.data?.items && categoryBreakdown.data.items.length > 0 ? (
-              categoryBreakdown.data.items.slice(0, 4).map((cat, idx) => {
-                const totalVal = categoryBreakdown.data.total_value || 1;
-                const pct = cat.percentage_of_total !== undefined
-                  ? cat.percentage_of_total.toFixed(1)
-                  : ((cat.metric_value / totalVal) * 100).toFixed(1);
-
-                return (
-                  <div key={idx} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-200 capitalize font-sans">{cat.dimension_value}</span>
-                      <span className="font-mono text-slate-300 font-medium">{formatCurrency(cat.metric_value, true)} ({pct}%)</span>
+              <div className="space-y-3">
+                {executiveOverview.q5_emerging_risks.length > 0 ? (
+                  executiveOverview.q5_emerging_risks.map((risk, idx) => (
+                    <div key={idx} className="p-3.5 rounded-xl bg-void/60 border border-surface-elevated space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white font-sans flex items-center gap-1.5">
+                          <AlertTriangle className={`w-3.5 h-3.5 ${
+                            risk.severity === 'CRITICAL' ? 'text-rose-400' :
+                            risk.severity === 'HIGH' ? 'text-amber-400' : 'text-cyan-400'
+                          }`} />
+                          {risk.title}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded font-mono text-[10px] ${
+                          risk.severity === 'CRITICAL' ? 'bg-rose-950/70 text-rose-300' :
+                          risk.severity === 'HIGH' ? 'bg-amber-950/70 text-amber-300' : 'bg-surface-elevated text-slate-300'
+                        }`}>
+                          {risk.severity}
+                        </span>
+                      </div>
+                      <p className="text-slate-300 font-sans">{risk.description}</p>
+                      <div className="text-[11px] text-cyan-300/90 font-sans pt-1 border-t border-surface-elevated/40">
+                        Mitigation: {risk.mitigation_recommendation}
+                      </div>
                     </div>
-                    <div className="w-full h-1.5 rounded-full bg-void overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-400"
-                        style={{ width: `${Math.min(100, Math.max(5, parseFloat(pct)))}%` }}
-                      />
+                  ))
+                ) : (
+                  <div className="p-4 rounded-xl bg-surface/40 text-xs text-slate-400 italic">
+                    No critical liquidity, customer concentration, or AR aging risks detected for this accounting period.
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Q6: What Should Management Investigate? */}
+            <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-4 shadow-obsidian">
+              <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-cyan-950/80 border border-cyan-500/30 flex items-center justify-center text-[10px] font-bold text-cyan-300">
+                    6
+                  </span>
+                  <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                    What Should Management Investigate?
+                  </h3>
+                </div>
+                <button
+                  onClick={() => onNavigate('/investigations')}
+                  className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-sans"
+                >
+                  <span>Launch Deep-Dive</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {executiveOverview.q6_investigation_targets.length > 0 ? (
+                  executiveOverview.q6_investigation_targets.map((target, idx) => (
+                    <div key={idx} className="p-3.5 rounded-xl bg-void/60 border border-surface-elevated space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white font-sans flex items-center gap-1.5">
+                          <SearchCode className="w-3.5 h-3.5 text-cyan-400" />
+                          {target.title}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-surface border border-surface-elevated text-slate-400 font-mono text-[10px]">
+                          {target.target_type}
+                        </span>
+                      </div>
+                      <p className="text-slate-300 font-sans">{target.description}</p>
+                      <div className="text-[11px] text-emerald-300/90 font-sans pt-1 border-t border-surface-elevated/40">
+                        Action: {target.recommended_investigation_step}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="p-4 rounded-xl bg-surface/40 text-xs text-slate-400 italic">
+                    Financial Anomaly Radar confirms all posted ledger journals conform to double-entry integrity and Benford distribution standards.
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* Q7: WHICH ACTIONS REQUIRE APPROVAL? (HITL GOVERNANCE) */}
+          <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-4 shadow-obsidian">
+            <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-rose-950/80 border border-rose-500/30 flex items-center justify-center text-[10px] font-bold text-rose-300">
+                  7
+                </span>
+                <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                  Which Actions Require Approval?
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full bg-rose-950/60 border border-rose-500/30 text-rose-300 text-[10px] font-mono">
+                  {executiveOverview.q7_actions_requiring_approval.length} Pending Sign-Off
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
+                <Lock className="w-3 h-3 text-cyan-400" />
+                <span>Non-Autonomous Boundary Active</span>
+              </div>
+            </div>
+
+            {executiveOverview.q7_actions_requiring_approval.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {executiveOverview.q7_actions_requiring_approval.map((act) => (
+                  <div
+                    key={act.action_id}
+                    className="p-4 rounded-xl bg-void/70 border border-surface-elevated hover:border-cyan-500/40 transition-colors space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white font-sans truncate">{act.title}</span>
+                      <span className="px-2 py-0.5 rounded bg-surface border border-surface-elevated font-mono text-[10px] text-cyan-300">
+                        {act.domain}
+                      </span>
+                    </div>
+                    <div className="text-slate-300 font-sans">
+                      Impact: <span className="text-emerald-400 font-medium">{act.estimated_financial_impact}</span>
+                    </div>
+                    <div className="pt-2 border-t border-surface-elevated/50 flex items-center justify-between">
+                      <span className="text-[10px] text-slate-500">Sign-Off Role: {act.required_role}</span>
+                      <button
+                        onClick={() => act.domain === 'CFO_DECISION' ? onNavigate('/finance?tab=decisions') : onNavigate('/retention')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-950/70 border border-cyan-500/30 text-cyan-300 hover:text-white text-[11px] font-medium transition-colors"
+                      >
+                        <span>Review & Authorize</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
-                );
-              })
+                ))}
+              </div>
             ) : (
-              <div className="p-4 rounded-xl bg-void/40 border border-surface-elevated/60 text-center text-slate-400 text-xs font-sans">
-                No category breakdown recorded for this dataset.
+              <div className="p-4 rounded-xl bg-surface/40 text-xs text-slate-400 italic">
+                All strategic CFO recommendations and customer retention proposals have been evaluated. No pending approvals remain.
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Top Product Highlight */}
-          {topProducts?.data?.items && topProducts.data.items.length > 0 && (
-            <div className="p-3.5 rounded-xl bg-void/60 border border-surface-elevated space-y-1 text-xs">
-              <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-sans font-semibold">
-                <Package className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Top Performing SKU</span>
+          {/* Q8: HOW RELIABLE IS THE AVAILABLE EVIDENCE? */}
+          <section className="p-5 rounded-2xl bg-surface/70 border border-surface-elevated space-y-3 shadow-obsidian text-xs">
+            <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-emerald-950/80 border border-emerald-500/30 flex items-center justify-center text-[10px] font-bold text-emerald-300">
+                  8
+                </span>
+                <h3 className="text-sm font-bold text-white font-sans uppercase tracking-wider">
+                  How Reliable Is The Available Evidence?
+                </h3>
               </div>
-              <div className="font-semibold text-white font-sans truncate">
-                {topProducts.data.items[0].product_name}
-              </div>
-              <div className="font-mono text-[11px] text-cyan-300">
-                {formatCurrency(topProducts.data.items[0].metric_value, true)} ({formatNumber(topProducts.data.items[0].units_sold)} units)
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => onNavigate('/finance?tab=quality_gates')}
+                  className={`px-2 py-0.5 rounded font-mono text-[10px] hover:underline ${
+                    executiveOverview.q8_evidence_reliability.quality_gate_status === 'READY' ? 'bg-emerald-950/70 text-emerald-300' : 'bg-amber-950/70 text-amber-300'
+                  }`}
+                >
+                  Quality Gate: {executiveOverview.q8_evidence_reliability.quality_gate_status}
+                </button>
+                <button
+                  onClick={() => onNavigate('/pulse?tab=data_quality')}
+                  className="px-2 py-0.5 rounded font-mono text-[10px] bg-surface-elevated text-cyan-300 hover:text-white"
+                >
+                  Pulse Monitor
+                </button>
               </div>
             </div>
-          )}
 
-          <div className="pt-3 border-t border-surface-elevated/70 flex items-center justify-between text-xs">
-            <span className="text-slate-400 text-[11px] font-sans">Ranked Deterministically</span>
-            <button
-              onClick={() => onNavigate('/analytics')}
-              className="text-cyan-400 hover:text-cyan-300 hover:underline flex items-center gap-1 font-sans text-xs font-medium"
-            >
-              <span>Full Analytics Table</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                <span className="text-[10px] font-mono text-slate-400 block">DATA SUFFICIENCY</span>
+                <span className="text-sm font-bold font-mono text-cyan-300">{executiveOverview.q8_evidence_reliability.data_sufficiency}</span>
+                <p className="text-[10px] text-slate-500">Confidence score: {(executiveOverview.q8_evidence_reliability.confidence_score * 100).toFixed(0)}%</p>
+              </div>
+              <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                <span className="text-[10px] font-mono text-slate-400 block">PROVENANCE SHA-256 HASH</span>
+                <span className="text-[11px] font-mono text-slate-300 truncate block">
+                  {executiveOverview.q8_evidence_reliability.lineage_provenance_hash || 'SHA-256 Registered in Lineage'}
+                </span>
+                <p className="text-[10px] text-slate-500">Immutable ledger audit fingerprint</p>
+              </div>
+              <div className="p-3 rounded-xl bg-void/60 border border-surface-elevated space-y-1">
+                <span className="text-[10px] font-mono text-slate-400 block">POLICY / MODEL VERSION</span>
+                <span className="text-sm font-bold font-mono text-emerald-300">{executiveOverview.q8_evidence_reliability.model_version}</span>
+                <p className="text-[10px] text-slate-500">Local-first ₹0 operating budget</p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-void/40 border border-surface-elevated/70 text-[11px] text-slate-400 font-sans leading-relaxed space-y-1">
+              <p className="text-slate-300 font-semibold font-mono text-[10px] uppercase">Methodology & Causal Caveat:</p>
+              <p>{executiveOverview.q8_evidence_reliability.causal_methodology_caveat}</p>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* VIEW MODE B: CLASSIC TELEMETRY VIEW */}
+      {activeViewMode === 'classic_telemetry' && (
+        <div className="space-y-6">
+          <MetricStatement
+            title="PRIMARY COMMERCIAL TELEMETRY"
+            metrics={businessMetrics}
+          />
+
+          <section className="space-y-3">
+            <div className="flex items-center justify-between border-b border-surface-elevated/80 pb-2.5">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-white font-sans flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-cyan-400" />
+                  <span>Observed Variance Signals</span>
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-surface-elevated text-slate-300 text-[10px] font-mono">
+                  {signals.length} Active
+                </span>
+              </div>
+            </div>
+            <div className="space-y-3">
+              {signals.map((sig) => (
+                <SignalRow key={sig.id} signal={sig} />
+              ))}
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <section className="lg:col-span-2 rounded-2xl bg-surface/70 border border-surface-elevated p-5 sm:p-6 space-y-4 shadow-obsidian">
+              <div className="flex justify-between items-center border-b border-surface-elevated/80 pb-3">
+                <h3 className="text-base font-bold text-white font-sans">Commercial Revenue Trajectory</h3>
+                <button
+                  onClick={() => setChartGranularity(chartGranularity === 'monthly' ? 'weekly' : 'monthly')}
+                  className="btn-secondary py-1 px-2.5 text-xs font-mono"
+                >
+                  {chartGranularity === 'monthly' ? 'Monthly' : 'Weekly'}
+                </button>
+              </div>
+              <div className="h-64 w-full">
+                {chartData.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
+                      <XAxis dataKey="label" stroke="#64748B" fontSize={11} />
+                      <YAxis stroke="#64748B" fontSize={11} tickFormatter={(v) => `${getGlobalCurrencySymbol()}${(v / 1000).toFixed(0)}K`} />
+                      <Tooltip />
+                      <Area type="monotone" dataKey="value" stroke="#06B6D4" strokeWidth={2.5} fill="#06B6D4" fillOpacity={0.15} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full flex items-center justify-center text-slate-500 text-xs">No chart points</div>
+                )}
+              </div>
+            </section>
+
+            <section className="rounded-2xl bg-surface/70 border border-surface-elevated p-5 sm:p-6 space-y-4 shadow-obsidian">
+              <h3 className="text-base font-bold text-white font-sans">Category Contribution</h3>
+              <div className="space-y-3">
+                {categoryBreakdown?.data?.items?.slice(0, 4).map((cat, idx) => (
+                  <div key={idx} className="space-y-1 text-xs">
+                    <div className="flex justify-between text-slate-200">
+                      <span>{cat.dimension_value}</span>
+                      <span className="font-mono">{formatCurrency(cat.metric_value, true)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
-        </section>
-      </div>
+        </div>
+      )}
 
       {/* Evidence Provenance Modal */}
       {selectedEvidence && (

@@ -14,7 +14,7 @@ def test_far_future_date_temporal_boundary_notice(multi_period_db: Session):
     notice instead of silently returning an empty $0.00 result.
     """
     service = NexusAgentService(multi_period_db)
-    response = service.run_analysis("What was our revenue in December 2099?")
+    response = service.run_analysis("What was our revenue in December 2099?", business_id="biz_test_suite")
 
     assert response.status == "completed"
     assert response.intent == "metric_lookup"
@@ -32,7 +32,7 @@ def test_ambiguous_breakdown_requests_clarification(multi_period_db: Session):
     service = NexusAgentService(multi_period_db)
 
     # 1. "Give me a breakdown"
-    resp1 = service.run_analysis("Give me a breakdown")
+    resp1 = service.run_analysis("Give me a breakdown", business_id="biz_test_suite")
     assert resp1.status == "clarification_needed"
     assert resp1.needs_clarification is True
     assert resp1.clarification_prompt is not None
@@ -40,11 +40,11 @@ def test_ambiguous_breakdown_requests_clarification(multi_period_db: Session):
     assert "dimension" in resp1.clarification_prompt.lower()
 
     # 2. "Show me a breakdown"
-    resp2 = service.run_analysis("Show me a breakdown")
+    resp2 = service.run_analysis("Show me a breakdown", business_id="biz_test_suite")
     assert resp2.status == "clarification_needed"
     assert resp2.needs_clarification is True
 
     # 3. Explicit breakdown should succeed without clarification
-    resp3 = service.run_analysis("Break down revenue by category")
+    resp3 = service.run_analysis("Break down revenue by category", business_id="biz_test_suite")
     assert resp3.status == "completed"
     assert resp3.needs_clarification is False

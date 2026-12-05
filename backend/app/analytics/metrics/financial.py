@@ -115,8 +115,9 @@ class FinancialMetricsCalculator:
     def _apply_sale_filters(query, context: AnalysisContext, date_col):
         """Apply date range, status, and dimensional filters to Sale queries."""
         clauses = []
-        if context.business_id:
-            clauses.append(Sale.business_id == context.business_id)
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+        clauses.append(Sale.business_id == context.business_id)
         if context.date_from:
             clauses.append(date_col >= context.date_from)
         if context.date_to:
@@ -305,7 +306,7 @@ class FinancialMetricsCalculator:
         # 3. Check costed sale items (SaleItem joined to Product with unit_cost)
         cogs_stmt = (
             select(
-                func.count(SaleItem.id).label("costed_items_count"),
+                func.count(Product.unit_cost).label("costed_items_count"),
                 func.sum(SaleItem.quantity * Product.unit_cost).label("cogs"),
             )
             .join(Sale, SaleItem.sale_id == Sale.id)
@@ -357,8 +358,9 @@ class FinancialMetricsCalculator:
 
         stmt = select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")).label("opex"))
         clauses = []
-        if context.business_id:
-            clauses.append(Expense.business_id == context.business_id)
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+        clauses.append(Expense.business_id == context.business_id)
         if d_from:
             clauses.append(Expense.expense_date >= d_from.date())
         if d_to:

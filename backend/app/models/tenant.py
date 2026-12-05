@@ -178,6 +178,30 @@ class Business(Base, TimestampMixin):
     semantic_status: Mapped[str] = mapped_column(
         String(32), default="NOT_ACTIVATED", nullable=False
     )
+    maker_checker_policy: Mapped[str] = mapped_column(
+        String(32),
+        default="STRICT_DUAL_CONTROL",
+        server_default="STRICT_DUAL_CONTROL",
+        nullable=False,
+        doc="Governance mode: STRICT_DUAL_CONTROL or SOLE_PROPRIETOR_DISCLOSURE",
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+        index=True,
+        doc="Soft-deletion timestamp preserving compliance and authorization evidence",
+    )
+
+    @property
+    def is_deleted(self) -> bool:
+        """Indicates whether this business workspace has been soft-deleted."""
+        return self.deleted_at is not None
+
+    def soft_delete(self) -> None:
+        """Mark this business as soft-deleted without erasing compliance records."""
+        self.deleted_at = datetime.now(timezone.utc)
+        self.status = "archived"
 
     # Relationships
     organization: Mapped["Organization"] = relationship(

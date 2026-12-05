@@ -1,0 +1,2512 @@
+"""FastAPI REST API endpoints for NEXUS Finance Brain (Phase 4B Operational Accounting)."""
+
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+from sqlalchemy import desc, select
+from sqlalchemy.orm import Session
+
+from app.core.auth import (
+    FinanceAuthContext,
+    require_finance_approver,
+    require_finance_operator,
+    require_finance_owner,
+    require_finance_read,
+)
+from app.core.database import get_db
+from app.models.finance.audit import FinancialAuditEvent
+from app.schemas.finance import (
+    AssetDisposalRequest,
+    BillPaymentCreate,
+    BillPaymentResponse,
+    CapitalizeAssetRequest,
+    CreditNoteCreate,
+    CreditNoteResponse,
+    ExpenseRecordRequest,
+    ExpenseRecordResponse,
+    FixedAssetCreate,
+    FixedAssetResponse,
+    InventoryMovementResponse,
+    InvoiceCreate,
+    InvoiceResponse,
+    PaymentCreate,
+    PaymentResponse,
+    PeriodCloseRequest,
+    PeriodReopenRequest,
+    StockAdjustmentRequest,
+    StockReceiptRequest,
+    SupplierCreate,
+    SupplierCreditNoteCreate,
+    SupplierCreditNoteResponse,
+    SupplierResponse,
+    VendorBillCreate,
+    VendorBillResponse,
+)
+from app.services.finance.bank_reconciliation_service import (
+    BankReconciliationError,
+    BankReconciliationService,
+    DuplicateStatementImportError,
+)
+from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
+from app.services.finance.financial_statement_service import FinancialStatementService
+from app.services.finance.fixed_asset_service import FixedAssetError, FixedAssetService
+from app.services.finance.inventory_accounting_service import (
+    InventoryAccountingError,
+    InventoryAccountingService,
+)
+from app.services.finance.ledger_integrity import verify_business_ledger_chain
+from app.services.finance.ledger_service import (
+    LedgerError,
+    LedgerService,
+)
+from app.services.finance.legacy_cutover_service import (
+    LegacyCutoverError,
+    LegacyCutoverService,
+)
+from app.services.finance.maker_checker_service import (
+    MakerCheckerViolationError,
+    PostApprovalMutationError,
+    record_isolated_security_audit,
+)
+from app.services.finance.opening_balance_service import (
+    OpeningBalanceError,
+    OpeningBalanceService,
+)
+from app.services.finance.payables_service import (
+    DuplicateBillError,
+    PayablesError,
+    PayablesService,
+)
+from app.services.finance.period_closing_service import (
+    PeriodCloseError,
+    PeriodClosingService,
+)
+from app.services.finance.period_service import PeriodError
+from app.services.finance.pos_bridge_service import BridgeError, POSBridgeService
+from app.services.finance.purchases_and_expenses_service import (
+    ExpenseWorkflowError,
+    PurchasesAndExpensesService,
+)
+from app.services.finance.receivables_service import (
+    ReceivablesError,
+    ReceivablesService,
+)
+from app.services.finance.tax_and_fx_service import TaxAndFxError, TaxAndFxService
+from app.services.finance.trial_balance_service import TrialBalanceService
+
+router = APIRouter(dependencies=[Depends(require_finance_read)])
+
+
+class _DraftUpdateBody(BaseModel):
+    amount: Decimal | None = None
+    description: str | None = None
+    reference: str | None = None
+
+
+class _RejectBody(BaseModel):
+    rejection_reason: str
+
+
+class _ApproveBody(BaseModel):
+    allow_emergency_override: bool = False
+    emergency_reason: str | None = None
+
+
+def _raise_sod_403(
+    db: Session,
+    business_id: str,
+    auth_ctx: FinanceAuthContext,
+    target_entity: str,
+    target_id: str,
+    err: Exception,
+) -> None:
+    db.rollback()
+    record_isolated_security_audit(
+        business_id=business_id,
+        actor_id=auth_ctx.actor_id,
+        actor_role=auth_ctx.role,
+        event_category="SOD_VIOLATION_BLOCKED",
+        target_entity=target_entity,
+        target_id=target_id,
+        change_summary={"error": str(err)},
+        rationale="Maker/Checker separation of duties violation",
+        bind=db.get_bind(),
+    )
+    raise HTTPException(status_code=403, detail=str(err))
+
+
+# ==============================================================================
+# ACCOUNTS RECEIVABLE ENDPOINTS
+# ==============================================================================
+
+@router.post("/{business_id}/invoices", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED)
+def create_sales_invoice(
+    business_id: str,
+    payload: InvoiceCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a new sales invoice in DRAFT status."""
+    try:
+        lines_dict = [l.model_dump() for l in payload.lines]
+        inv = ReceivablesService.create_invoice(
+            db=db,
+            business_id=business_id,
+            customer_id=payload.customer_id,
+            invoice_date=payload.invoice_date,
+            due_date=payload.due_date,
+            lines_data=lines_dict,
+            payment_terms=payload.payment_terms,
+            currency=payload.currency,
+            discount_amount=payload.discount_amount,
+            notes=payload.notes,
+            invoice_number=payload.invoice_number,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        return inv
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoices/{invoice_id}/issue", response_model=InvoiceResponse)
+def issue_sales_invoice(
+    business_id: str,
+    invoice_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Issue invoice and post double-entry recognition voucher to General Ledger."""
+    try:
+        inv = ReceivablesService.issue_invoice(
+            db,
+            business_id,
+            invoice_id,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return inv
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="Invoice",
+            target_id=invoice_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoices/{invoice_id}/payments", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
+def record_invoice_payment(
+    business_id: str,
+    invoice_id: str,
+    payload: PaymentCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Record receipt against invoice and post settlement journal to General Ledger."""
+    try:
+        pmt = ReceivablesService.record_payment(
+            db=db,
+            business_id=business_id,
+            invoice_id=invoice_id,
+            amount=payload.amount,
+            payment_date=payload.payment_date,
+            payment_method=payload.payment_method,
+            reference=payload.reference,
+            payment_number=payload.payment_number,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="Invoice",
+            target_id=invoice_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoices/{invoice_id}/payments/draft", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
+def create_customer_payment_draft(
+    business_id: str,
+    invoice_id: str,
+    payload: PaymentCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Stage a customer receipt in DRAFT status for Maker/Checker verification."""
+    try:
+        pmt = ReceivablesService.create_payment_draft(
+            db=db, business_id=business_id, invoice_id=invoice_id,
+            amount=payload.amount, payment_date=payload.payment_date,
+            payment_method=payload.payment_method, reference=payload.reference,
+            payment_number=payload.payment_number,
+            created_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoice-payments/{payment_id}/submit", response_model=PaymentResponse)
+def submit_customer_payment(
+    business_id: str,
+    payment_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Submit a DRAFT customer receipt for checker verification."""
+    try:
+        pmt = ReceivablesService.submit_payment(
+            db=db, business_id=business_id, payment_id=payment_id,
+            submitted_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoice-payments/{payment_id}/verify", response_model=PaymentResponse)
+def verify_customer_payment(
+    business_id: str,
+    payment_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Verify a staged customer receipt under Maker/Checker SoD and post to GL."""
+    try:
+        pmt = ReceivablesService.verify_payment(
+            db=db, business_id=business_id, payment_id=payment_id,
+            verified_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+            allow_emergency_override=payload.allow_emergency_override if payload else False,
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        return pmt
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "InvoicePayment", payment_id, e)
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoice-payments/{payment_id}/reject", response_model=PaymentResponse)
+def reject_customer_payment(
+    business_id: str,
+    payment_id: str,
+    payload: _RejectBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reject a staged customer receipt with mandatory rationale."""
+    try:
+        pmt = ReceivablesService.reject_payment(
+            db=db, business_id=business_id, payment_id=payment_id,
+            rejected_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+            rejection_reason=payload.rejection_reason,
+        )
+        db.commit()
+        return pmt
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/credit-notes", response_model=CreditNoteResponse, status_code=status.HTTP_201_CREATED)
+def create_customer_credit_note(
+    business_id: str,
+    payload: CreditNoteCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a customer credit note in DRAFT status."""
+    try:
+        lines_dict = [l.model_dump() for l in payload.lines]
+        cn = ReceivablesService.create_credit_note(
+            db=db,
+            business_id=business_id,
+            customer_id=payload.customer_id,
+            credit_note_date=payload.credit_note_date,
+            reason=payload.reason,
+            lines_data=lines_dict,
+            invoice_id=payload.invoice_id,
+            currency=payload.currency,
+            credit_note_number=payload.credit_note_number,
+        )
+        db.commit()
+        return cn
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/credit-notes/{credit_note_id}/issue", response_model=CreditNoteResponse)
+def issue_customer_credit_note(
+    business_id: str,
+    credit_note_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Issue customer credit note and post reversal voucher to General Ledger."""
+    try:
+        cn = ReceivablesService.issue_credit_note(
+            db,
+            business_id,
+            credit_note_id,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return cn
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="CreditNote",
+            target_id=credit_note_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/customers/{customer_id}/statement")
+def get_customer_statement(
+    business_id: str,
+    customer_id: int,
+    as_of_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Compile customer statement of account."""
+    try:
+        return ReceivablesService.get_customer_statement(db, business_id, customer_id, as_of_date)
+    except ReceivablesError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/ar-aging")
+def get_ar_aging_report(
+    business_id: str,
+    as_of_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate Accounts Receivable aging schedule (0-30, 31-60, 61-90, 91+ days)."""
+    return ReceivablesService.get_ar_aging_report(db, business_id, as_of_date)
+
+
+# ==============================================================================
+# ACCOUNTS PAYABLE ENDPOINTS
+# ==============================================================================
+
+@router.post("/{business_id}/suppliers", response_model=SupplierResponse, status_code=status.HTTP_201_CREATED)
+def create_supplier(
+    business_id: str,
+    payload: SupplierCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Register a new trade creditor / vendor."""
+    try:
+        sup = PayablesService.create_supplier(
+            db=db,
+            business_id=business_id,
+            supplier_name=payload.supplier_name,
+            supplier_code=payload.supplier_code,
+            tax_id=payload.tax_id,
+            email=payload.email,
+            phone=payload.phone,
+            payment_terms=payload.payment_terms,
+        )
+        db.commit()
+        return sup
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-bills", response_model=VendorBillResponse, status_code=status.HTTP_201_CREATED)
+def create_vendor_bill(
+    business_id: str,
+    payload: VendorBillCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a new vendor bill in DRAFT status with duplicate invoice detection."""
+    try:
+        lines_dict = [l.model_dump() for l in payload.lines]
+        bill = PayablesService.create_vendor_bill(
+            db=db,
+            business_id=business_id,
+            supplier_id=payload.supplier_id,
+            bill_number=payload.bill_number,
+            bill_date=payload.bill_date,
+            due_date=payload.due_date,
+            lines_data=lines_dict,
+            payment_terms=payload.payment_terms,
+            currency=payload.currency,
+            expense_category=payload.expense_category,
+            tax_jurisdiction=payload.tax_jurisdiction,
+            tax_policy_reference=payload.tax_policy_reference,
+            is_tax_recoverable=payload.is_tax_recoverable,
+            document_reference=payload.document_reference,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        return bill
+    except DuplicateBillError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-bills/{bill_id}/approve", response_model=VendorBillResponse)
+def approve_vendor_bill(
+    business_id: str,
+    bill_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Approve vendor bill and post recognition voucher to General Ledger."""
+    try:
+        bill = PayablesService.approve_bill(
+            db,
+            business_id,
+            bill_id,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return bill
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="VendorBill",
+            target_id=bill_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-bills/{bill_id}/payments", response_model=BillPaymentResponse, status_code=status.HTTP_201_CREATED)
+def record_bill_payment(
+    business_id: str,
+    bill_id: str,
+    payload: BillPaymentCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Record supplier settlement and post disbursement voucher to General Ledger."""
+    try:
+        pmt = PayablesService.record_bill_payment(
+            db=db,
+            business_id=business_id,
+            bill_id=bill_id,
+            amount=payload.amount,
+            payment_date=payload.payment_date,
+            payment_method=payload.payment_method,
+            reference=payload.reference,
+            payment_number=payload.payment_number,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="SupplierCreditNote",
+            target_id=payload.credit_note_number,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-bills/{bill_id}/payments/draft", response_model=BillPaymentResponse, status_code=status.HTTP_201_CREATED)
+def create_bill_payment_draft(
+    business_id: str,
+    bill_id: str,
+    payload: BillPaymentCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Stage a supplier payment in DRAFT status for Maker/Checker authorization."""
+    try:
+        pmt = PayablesService.create_bill_payment_draft(
+            db=db, business_id=business_id, bill_id=bill_id,
+            amount=payload.amount, payment_date=payload.payment_date,
+            payment_method=payload.payment_method, reference=payload.reference,
+            payment_number=payload.payment_number,
+            created_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.patch("/{business_id}/bill-payments/{payment_id}", response_model=BillPaymentResponse)
+def update_bill_payment_draft(
+    business_id: str,
+    payment_id: str,
+    payload: _DraftUpdateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Modify a BillPayment while in DRAFT; blocked after submission or authorization."""
+    try:
+        pmt = PayablesService.update_bill_payment_draft(
+            db=db, business_id=business_id, payment_id=payment_id,
+            amount=payload.amount, reference=payload.reference,
+            actor_id=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "BillPayment", payment_id, e)
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bill-payments/{payment_id}/submit", response_model=BillPaymentResponse)
+def submit_bill_payment(
+    business_id: str,
+    payment_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Submit a DRAFT bill payment for checker authorization."""
+    try:
+        pmt = PayablesService.submit_bill_payment(
+            db=db, business_id=business_id, payment_id=payment_id,
+            submitted_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return pmt
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bill-payments/{payment_id}/authorize", response_model=BillPaymentResponse)
+def authorize_bill_payment(
+    business_id: str,
+    payment_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Authorize a staged bill payment under Maker/Checker SoD and post settlement to GL."""
+    try:
+        pmt = PayablesService.authorize_bill_payment(
+            db=db, business_id=business_id, payment_id=payment_id,
+            authorized_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+            allow_emergency_override=payload.allow_emergency_override if payload else False,
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        return pmt
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "BillPayment", payment_id, e)
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bill-payments/{payment_id}/reject", response_model=BillPaymentResponse)
+def reject_bill_payment(
+    business_id: str,
+    payment_id: str,
+    payload: _RejectBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reject a staged bill payment with mandatory rationale."""
+    try:
+        pmt = PayablesService.reject_bill_payment(
+            db=db, business_id=business_id, payment_id=payment_id,
+            rejected_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+            rejection_reason=payload.rejection_reason,
+        )
+        db.commit()
+        return pmt
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/supplier-credit-notes", response_model=SupplierCreditNoteResponse, status_code=status.HTTP_201_CREATED)
+def create_supplier_credit_note(
+    business_id: str,
+    payload: SupplierCreditNoteCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Record and post a supplier credit note."""
+    try:
+        cn = PayablesService.create_supplier_credit_note(
+            db=db,
+            business_id=business_id,
+            supplier_id=payload.supplier_id,
+            credit_note_number=payload.credit_note_number,
+            credit_note_date=payload.credit_note_date,
+            reason=payload.reason,
+            total_amount=payload.total_amount,
+            bill_id=payload.bill_id,
+            subtotal=payload.subtotal,
+            tax_amount=payload.tax_amount,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return cn
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="SupplierCreditNote",
+            target_id=payload.credit_note_number,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/ap-aging")
+def get_ap_aging_report(
+    business_id: str,
+    as_of_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate Accounts Payable aging schedule (0-30, 31-60, 61-90, 91+ days)."""
+    return PayablesService.get_ap_aging_report(db, business_id, as_of_date)
+
+
+# ==============================================================================
+# PURCHASES AND EXPENSES ENDPOINTS
+# ==============================================================================
+
+@router.post("/{business_id}/expenses", response_model=ExpenseRecordResponse, status_code=status.HTTP_201_CREATED)
+def record_operational_expense(
+    business_id: str,
+    payload: ExpenseRecordRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Record business expenditure, validate tax references, and post to General Ledger."""
+    try:
+        res = PurchasesAndExpensesService.record_and_post_expense(
+            db=db,
+            business_id=business_id,
+            expense_date=payload.expense_date,
+            category=payload.category,
+            description=payload.description,
+            amount=payload.amount,
+            tax_amount=payload.tax_amount,
+            tax_jurisdiction=payload.tax_jurisdiction,
+            tax_policy_reference=payload.tax_policy_reference,
+            is_tax_recoverable=payload.is_tax_recoverable,
+            payment_method=payload.payment_method,
+            document_reference=payload.document_reference,
+            approved_by=auth_ctx.actor_id,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return res
+    except (ExpenseWorkflowError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/expenses/draft", status_code=status.HTTP_201_CREATED)
+def create_operational_expense_draft(
+    business_id: str,
+    payload: ExpenseRecordRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create an operational expense in DRAFT status for Maker/Checker approval."""
+    try:
+        exp = PurchasesAndExpensesService.create_expense_draft(
+            db=db, business_id=business_id,
+            expense_date=payload.expense_date, category=payload.category,
+            description=payload.description, amount=payload.amount,
+            tax_amount=payload.tax_amount, tax_jurisdiction=payload.tax_jurisdiction,
+            tax_policy_reference=payload.tax_policy_reference,
+            is_tax_recoverable=payload.is_tax_recoverable,
+            payment_method=payload.payment_method,
+            document_reference=payload.document_reference,
+            created_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {"id": exp.id, "status": exp.status, "amount": str(exp.amount), "created_by": exp.created_by}
+    except (ExpenseWorkflowError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.patch("/{business_id}/expenses/{expense_id}")
+def update_operational_expense_draft(
+    business_id: str,
+    expense_id: int,
+    payload: _DraftUpdateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Modify an operational expense while in DRAFT; blocked after submission or approval."""
+    try:
+        exp = PurchasesAndExpensesService.update_expense_draft(
+            db=db, business_id=business_id, expense_id=expense_id,
+            amount=payload.amount, description=payload.description,
+            actor_id=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {"id": exp.id, "status": exp.status, "amount": str(exp.amount), "description": exp.description}
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "Expense", str(expense_id), e)
+    except (ExpenseWorkflowError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/expenses/{expense_id}/submit")
+def submit_operational_expense(
+    business_id: str,
+    expense_id: int,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Submit a DRAFT expense for checker approval."""
+    try:
+        exp = PurchasesAndExpensesService.submit_expense(
+            db=db, business_id=business_id, expense_id=expense_id,
+            submitted_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {"id": exp.id, "status": exp.status, "amount": str(exp.amount)}
+    except (ExpenseWorkflowError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/expenses/{expense_id}/approve", response_model=ExpenseRecordResponse)
+def approve_operational_expense(
+    business_id: str,
+    expense_id: int,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Approve a staged operational expense under Maker/Checker SoD and post to GL."""
+    try:
+        res = PurchasesAndExpensesService.approve_expense(
+            db=db, business_id=business_id, expense_id=expense_id,
+            approved_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+            allow_emergency_override=payload.allow_emergency_override if payload else False,
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        return res
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "Expense", str(expense_id), e)
+    except (ExpenseWorkflowError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/expenses/{expense_id}/reject")
+def reject_operational_expense(
+    business_id: str,
+    expense_id: int,
+    payload: _RejectBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reject a staged operational expense with mandatory rationale."""
+    try:
+        exp = PurchasesAndExpensesService.reject_expense(
+            db=db, business_id=business_id, expense_id=expense_id,
+            rejected_by=auth_ctx.actor_id, actor_role=auth_ctx.role,
+            rejection_reason=payload.rejection_reason,
+        )
+        db.commit()
+        return {"id": exp.id, "status": exp.status, "rejected_by": exp.rejected_by, "rejection_reason": exp.rejection_reason}
+    except (ExpenseWorkflowError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ==============================================================================
+# INVENTORY ACCOUNTING ENDPOINTS
+# ==============================================================================
+
+@router.post("/{business_id}/inventory/receipts", response_model=InventoryMovementResponse, status_code=status.HTTP_201_CREATED)
+def record_inventory_receipt(
+    business_id: str,
+    payload: StockReceiptRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Record physical stock receipt and post inventory asset capitalization."""
+    try:
+        mov = InventoryAccountingService.record_receipt(
+            db=db,
+            business_id=business_id,
+            product_id=payload.product_id,
+            quantity=payload.quantity,
+            unit_cost=payload.unit_cost,
+            reference=payload.reference,
+            movement_date=payload.movement_date,
+            payment_method=payload.payment_method,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return mov
+    except (InventoryAccountingError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/inventory/adjustments", response_model=InventoryMovementResponse, status_code=status.HTTP_201_CREATED)
+def create_stocktake_adjustment(
+    business_id: str,
+    payload: StockAdjustmentRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a draft physical stock adjustment pending approval."""
+    try:
+        mov = InventoryAccountingService.create_stock_adjustment(
+            db=db,
+            business_id=business_id,
+            product_id=payload.product_id,
+            counted_quantity=payload.counted_quantity,
+            reason_code=payload.reason_code,
+            movement_date=payload.movement_date,
+            reference=payload.reference,
+        )
+        db.commit()
+        return mov
+    except (InventoryAccountingError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/inventory/adjustments/{movement_id}/approve", response_model=InventoryMovementResponse)
+def approve_stocktake_adjustment(
+    business_id: str,
+    movement_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Approve stock adjustment and post shrinkage/gain journal to General Ledger."""
+    try:
+        mov = InventoryAccountingService.approve_and_post_adjustment(
+            db,
+            business_id,
+            movement_id,
+            approved_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return mov
+    except (InventoryAccountingError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/inventory/reconciliation")
+def reconcile_inventory(
+    business_id: str,
+    as_of_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reconcile operational stock records with General Ledger Account 1210."""
+    return InventoryAccountingService.reconcile_inventory_with_gl(db, business_id, as_of_date)
+
+
+# ==============================================================================
+# FIXED ASSETS ENDPOINTS
+# ==============================================================================
+
+@router.post("/{business_id}/fixed-assets", response_model=FixedAssetResponse, status_code=status.HTTP_201_CREATED)
+def create_fixed_asset(
+    business_id: str,
+    payload: FixedAssetCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Register a capital fixed asset in DRAFT status."""
+    try:
+        asset = FixedAssetService.create_asset(
+            db=db,
+            business_id=business_id,
+            name=payload.name,
+            acquisition_date=payload.acquisition_date,
+            acquisition_cost=payload.acquisition_cost,
+            useful_life_months=payload.useful_life_months,
+            category=payload.category,
+            salvage_value=payload.salvage_value,
+            asset_tag=payload.asset_tag,
+            notes=payload.notes,
+        )
+        db.commit()
+        return asset
+    except (FixedAssetError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/fixed-assets/{asset_id}/capitalize", response_model=FixedAssetResponse)
+def capitalize_fixed_asset(
+    business_id: str,
+    asset_id: str,
+    payload: CapitalizeAssetRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Capitalize asset, post initial GL voucher, and generate depreciation schedule."""
+    try:
+        asset = FixedAssetService.capitalize_asset(
+            db=db,
+            business_id=business_id,
+            asset_id=asset_id,
+            capitalized_by=auth_ctx.actor_id,
+            payment_source_account=payload.payment_source_account,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return asset
+    except (FixedAssetError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/fixed-assets/{asset_id}/depreciate/{period_number}")
+def post_asset_depreciation_period(
+    business_id: str,
+    asset_id: str,
+    period_number: int,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Post monthly depreciation schedule voucher to General Ledger."""
+    try:
+        sched = FixedAssetService.post_depreciation_entry(
+            db,
+            business_id,
+            asset_id,
+            period_number,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {
+            "schedule_id": sched.id,
+            "period_number": sched.period_number,
+            "depreciation_amount": str(sched.depreciation_amount),
+            "journal_entry_id": sched.journal_entry_id,
+            "status": "POSTED",
+        }
+    except (FixedAssetError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/fixed-assets/{asset_id}/dispose", response_model=FixedAssetResponse)
+def dispose_fixed_asset(
+    business_id: str,
+    asset_id: str,
+    payload: AssetDisposalRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Dispose of capital asset and recognize Gain/Loss on Disposal in General Ledger."""
+    try:
+        asset = FixedAssetService.dispose_asset(
+            db=db,
+            business_id=business_id,
+            asset_id=asset_id,
+            disposal_date=payload.disposal_date,
+            proceeds=payload.proceeds,
+            disposed_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return asset
+    except (FixedAssetError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/fixed-assets/reconciliation")
+def reconcile_fixed_assets(
+    business_id: str,
+    as_of_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reconcile fixed asset register totals with General Ledger accounts 1500 and 1700."""
+    return FixedAssetService.reconcile_assets_with_gl(db, business_id, as_of_date)
+
+
+# ==============================================================================
+# FINANCIAL STATEMENTS ENDPOINTS
+# ==============================================================================
+
+@router.get("/{business_id}/statements/income-statement")
+def get_income_statement(
+    business_id: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    comparative_start_date: date | None = Query(None),
+    comparative_end_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate formal Profit and Loss (Income Statement) directly from posted ledger lines."""
+    return FinancialStatementService.generate_income_statement(
+        db, business_id, start_date, end_date, comparative_start_date, comparative_end_date
+    )
+
+
+@router.get("/{business_id}/statements/balance-sheet")
+def get_balance_sheet(
+    business_id: str,
+    as_of_date: date | None = Query(None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate formal Balance Sheet directly from posted ledger balances."""
+    return FinancialStatementService.generate_balance_sheet(db, business_id, as_of_date)
+
+
+@router.get("/{business_id}/statements/cash-flow")
+def get_cash_flow_statement(
+    business_id: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate formal Statement of Cash Flows using direct cash movement analysis."""
+    return FinancialStatementService.generate_cash_flow_statement(db, business_id, start_date, end_date)
+
+
+@router.get("/{business_id}/statements/account-activity/{account_code}")
+def get_account_activity(
+    business_id: str,
+    account_code: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate chronological account ledger card with running balances."""
+    try:
+        return FinancialStatementService.get_account_ledger_activity(
+            db, business_id, account_code, start_date, end_date
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+# ==============================================================================
+# PERIOD CLOSING ENDPOINTS
+# ==============================================================================
+
+@router.get("/{business_id}/periods/{period_id}/pre-close-checks")
+def get_pre_close_checks(
+    business_id: str,
+    period_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Run comprehensive pre-close reconciliation and audit gates."""
+    try:
+        return PeriodClosingService.run_pre_close_checks(db, business_id, period_id)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="AccountingPeriod",
+            target_id=period_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except PeriodCloseError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/periods/{period_id}/close")
+def close_accounting_period(
+    business_id: str,
+    period_id: str,
+    payload: PeriodCloseRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Lock and close fiscal accounting period."""
+    try:
+        period = PeriodClosingService.close_period(
+            db,
+            business_id,
+            period_id,
+            closed_by=auth_ctx.actor_id,
+            force=payload.force,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {
+            "period_id": period.id,
+            "period_code": period.period_code,
+            "is_closed": period.is_closed,
+            "closed_at": period.closed_at.isoformat() if period.closed_at else None,
+            "closed_by": period.closed_by,
+        }
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="AccountingPeriod",
+            target_id=period_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except PeriodCloseError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/periods/{period_id}/reopen")
+def reopen_accounting_period(
+    business_id: str,
+    period_id: str,
+    payload: PeriodReopenRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_owner),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reopen closed accounting period through an owner-authorized audit process."""
+    try:
+        period = PeriodClosingService.reopen_period(
+            db,
+            business_id,
+            period_id,
+            reopened_by=auth_ctx.actor_id,
+            justification=payload.justification,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {
+            "period_id": period.id,
+            "period_code": period.period_code,
+            "is_closed": period.is_closed,
+            "status": "REOPENED",
+        }
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        record_isolated_security_audit(
+            business_id=business_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            event_category="SOD_VIOLATION_BLOCKED",
+            target_entity="AccountingPeriod",
+            target_id=period_id,
+            change_summary={"error": str(e)},
+            rationale="Maker/Checker separation of duties violation",
+            bind=db.get_bind(),
+        )
+        raise HTTPException(status_code=403, detail=str(e))
+    except PeriodCloseError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ==============================================================================
+# CORE GENERAL LEDGER, COA, AUDIT & POS BRIDGE ENDPOINTS (R4 INTEGRATION)
+# ==============================================================================
+
+
+class _JournalLineInput(BaseModel):
+    account_id: str
+    debit_amount: Decimal = Decimal("0.0000")
+    credit_amount: Decimal = Decimal("0.0000")
+    description: str | None = None
+
+
+class _JournalDraftCreateBody(BaseModel):
+    entry_date: date
+    accounting_date: date | None = None
+    description: str
+    lines: list[_JournalLineInput]
+    memo: str | None = None
+
+
+class _JournalReverseBody(BaseModel):
+    reversal_date: date | None = None
+    reason: str | None = None
+
+
+def _serialize_journal(entry: Any) -> dict[str, Any]:
+    return {
+        "id": entry.id,
+        "business_id": entry.business_id,
+        "entry_number": entry.entry_number,
+        "entry_date": entry.entry_date.isoformat() if entry.entry_date else None,
+        "accounting_date": entry.accounting_date.isoformat() if entry.accounting_date else None,
+        "description": entry.description,
+        "status": entry.status,
+        "source_type": entry.source_type,
+        "source_id": entry.source_id,
+        "created_by": entry.created_by,
+        "posted_by": entry.posted_by,
+        "is_self_approved": bool(getattr(entry, "is_self_approved", False)),
+        "chain_sequence": getattr(entry, "chain_sequence", None),
+        "entry_hash": getattr(entry, "entry_hash", None),
+        "lines": [
+            {
+                "id": ln.id,
+                "account_id": ln.account_id,
+                "debit_amount": str(ln.debit_amount),
+                "credit_amount": str(ln.credit_amount),
+                "description": ln.description,
+            }
+            for ln in getattr(entry, "lines", []) or []
+        ],
+    }
+
+
+@router.get("/{business_id}/coa")
+def get_chart_of_accounts(
+    business_id: str,
+    account_type: str | None = Query(None),
+    is_active: bool | None = Query(None),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List tenant Chart of Accounts."""
+    accounts = ChartOfAccountsService.list_accounts(
+        db, business_id, account_type=account_type, is_active=is_active
+    )
+    return [
+        {
+            "id": a.id,
+            "account_code": a.account_code,
+            "account_name": a.account_name,
+            "account_type": a.account_type,
+            "account_subtype": a.account_subtype,
+            "normal_balance": a.normal_balance,
+            "currency": a.currency,
+            "is_active": a.is_active,
+        }
+        for a in accounts
+    ]
+
+
+@router.get("/{business_id}/trial-balance")
+def get_trial_balance(
+    business_id: str,
+    as_of_date: date | None = Query(None),
+    start_date: date | None = Query(None),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Generate double-entry Trial Balance from posted GL activity."""
+    return TrialBalanceService.generate_trial_balance(
+        db, business_id, as_of_date=as_of_date, start_date=start_date
+    )
+
+
+@router.get("/{business_id}/journals")
+def list_journal_entries(
+    business_id: str,
+    entry_status: str | None = Query(None, alias="status"),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
+    source_type: str | None = Query(None),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List tenant journal entries filtered by status/date/source."""
+    entries = LedgerService.list_entries(
+        db,
+        business_id,
+        status=entry_status,
+        start_date=start_date,
+        end_date=end_date,
+        source_type=source_type,
+    )
+    return [_serialize_journal(e) for e in entries]
+
+
+@router.post("/{business_id}/journals", status_code=status.HTTP_201_CREATED)
+def create_draft_journal_entry(
+    business_id: str,
+    payload: _JournalDraftCreateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a DRAFT manual journal entry attributed to authenticated maker."""
+    try:
+        entry = LedgerService.create_journal_entry(
+            db=db,
+            business_id=business_id,
+            entry_date=payload.entry_date,
+            accounting_date=payload.accounting_date or payload.entry_date,
+            description=payload.description,
+            lines=[ln.model_dump() for ln in payload.lines],
+            memo=payload.memo,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        db.refresh(entry)
+        return _serialize_journal(entry)
+    except (LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/journals/{entry_id}/post")
+def post_draft_journal_entry(
+    business_id: str,
+    entry_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Post a DRAFT journal entry under R1 Maker/Checker dual control and V2 hash chaining."""
+    try:
+        entry = LedgerService.post_entry(
+            db=db,
+            business_id=business_id,
+            entry_id=entry_id,
+            posted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            allow_emergency_override=bool(payload and payload.allow_emergency_override),
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        db.refresh(entry)
+        return _serialize_journal(entry)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "JournalEntry", entry_id, e)
+    except (LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/journals/{entry_id}/reverse")
+def reverse_posted_journal_entry(
+    business_id: str,
+    entry_id: str,
+    payload: _JournalReverseBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create and post a linked compensating reversal entry for a POSTED journal."""
+    try:
+        original, reversal = LedgerService.reverse_entry(
+            db=db,
+            business_id=business_id,
+            entry_id=entry_id,
+            reversal_date=payload.reversal_date if payload else None,
+            reason=payload.reason if payload else None,
+            reversed_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {
+            "original_entry_id": original.id,
+            "reversal_entry_id": reversal.id,
+            "reversal_entry_number": reversal.entry_number,
+            "status": reversal.status,
+        }
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "JournalEntry", entry_id, e)
+    except (LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/ledger/verify")
+def verify_tenant_ledger_integrity(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    """Verify cryptographic V1/V2 hash chain and HMAC signatures for tenant ledger."""
+    chain_result = verify_business_ledger_chain(db, business_id)
+    return {
+        k: v for k, v in chain_result.items() if k != "posted_entries"
+    }
+
+
+@router.get("/{business_id}/audit-events")
+def list_financial_audit_events(
+    business_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List immutable append-only FinancialAuditEvent records for the tenant."""
+    events = (
+        db.execute(
+            select(FinancialAuditEvent)
+            .where(FinancialAuditEvent.business_id == business_id)
+            .order_by(desc(FinancialAuditEvent.event_timestamp), desc(FinancialAuditEvent.audit_sequence))
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "id": ev.id,
+            "actor_id": ev.actor_id,
+            "actor_role": ev.actor_role,
+            "event_timestamp": ev.event_timestamp.isoformat() if ev.event_timestamp else None,
+            "event_category": ev.event_category,
+            "target_entity": ev.target_entity,
+            "target_id": ev.target_id,
+            "change_summary": ev.change_summary,
+            "rationale": ev.rationale,
+            "audit_sequence": ev.audit_sequence,
+            "event_hash": ev.event_hash,
+        }
+        for ev in events
+    ]
+
+
+@router.post("/{business_id}/pos-bridge/sync-sale/{sale_id}")
+def sync_single_sale_to_ledger(
+    business_id: str,
+    sale_id: int,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Synchronize an operational retail Sale into a canonical double-entry journal idempotently."""
+    try:
+        res = POSBridgeService.sync_sale_to_ledger(
+            db, business_id, sale_id, posted_by=auth_ctx.actor_id
+        )
+        db.commit()
+        return res
+    except (BridgeError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/pos-bridge/sync-all")
+def sync_all_operational_sales_and_expenses(
+    business_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Batch-sync all unposted operational Sales and Expenses into the General Ledger."""
+    try:
+        res = POSBridgeService.sync_all_operational_data(
+            db, business_id, posted_by=auth_ctx.actor_id
+        )
+        db.commit()
+        return res
+    except (BridgeError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/pos-bridge/reconcile")
+def reconcile_pos_bridge_ledger(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reconcile completed operational sales and expenses against posted General Ledger vouchers."""
+    return POSBridgeService.reconcile_operational_vs_ledger(db, business_id)
+
+
+# ==============================================================================
+# R5 ESSENTIAL ACCOUNTING: OPENING BALANCES, BANK RECONCILIATION, TAX & FX
+# ==============================================================================
+
+
+class _OpeningBalanceLineInput(BaseModel):
+    account_id: str
+    debit_amount: Decimal = Decimal("0.0000")
+    credit_amount: Decimal = Decimal("0.0000")
+    source_reference: str | None = None
+    description: str | None = None
+
+
+class _OpeningBalanceCreateBody(BaseModel):
+    opening_date: date
+    period_id: str | None = None
+    currency: str = "AED"
+    source_reference: str | None = None
+    evidence_reference: str | None = None
+    notes: str | None = None
+    preserve_unknown_creator: bool = False
+    lines: list[_OpeningBalanceLineInput]
+
+
+class _BankAccountCreateBody(BaseModel):
+    gl_account_id: str
+    account_name: str
+    bank_name: str
+    currency: str = "AED"
+    account_number_last4: str | None = None
+
+
+class _BankCsvImportBody(BaseModel):
+    file_name: str
+    csv_content: str
+
+
+class _BankMatchBody(BaseModel):
+    journal_entry_id: str
+    journal_line_id: str
+
+
+class _BankUnmatchBody(BaseModel):
+    reason: str | None = None
+
+
+class _BankAdjustmentDraftBody(BaseModel):
+    adjustment_type: str  # BANK_CHARGE | BANK_INTEREST
+    counterpart_account_code: str | None = None
+    description: str | None = None
+
+
+class _TaxPolicyCreateBody(BaseModel):
+    policy_code: str
+    jurisdiction: str
+    tax_type: str
+    name: str
+    rate: Decimal
+    effective_from: date
+    effective_to: date | None = None
+    is_inclusive: bool = False
+    is_exempt: bool = False
+    output_tax_account_code: str = "2210"
+    input_tax_account_code: str = "2220"
+    evidence_reference: str | None = None
+
+
+class _TaxCalculateBody(BaseModel):
+    amount: Decimal
+    jurisdiction: str
+    tax_type: str
+    as_of_date: date
+    direction: str = "OUTPUT"
+
+
+class _FxRateCreateBody(BaseModel):
+    from_currency: str
+    to_currency: str
+    rate: Decimal
+    effective_date: date
+    source: str
+    source_reference: str | None = None
+
+
+class _FxRevaluationDraftBody(BaseModel):
+    period_id: str
+    revaluation_date: date
+
+
+def _serialize_ob_batch(batch: Any) -> dict[str, Any]:
+    return {
+        "id": batch.id,
+        "business_id": batch.business_id,
+        "period_id": batch.period_id,
+        "opening_date": batch.opening_date.isoformat(),
+        "currency": batch.currency,
+        "status": batch.status,
+        "source_reference": batch.source_reference,
+        "evidence_reference": batch.evidence_reference,
+        "notes": batch.notes,
+        "total_debits": str(batch.total_debits),
+        "total_credits": str(batch.total_credits),
+        "created_by": batch.created_by,
+        "submitted_by": batch.submitted_by,
+        "approved_by": batch.approved_by,
+        "posted_by": batch.posted_by,
+        "is_self_approved": batch.is_self_approved,
+        "journal_entry_id": batch.journal_entry_id,
+        "lines": [
+            {
+                "id": ln.id,
+                "account_id": ln.account_id,
+                "debit_amount": str(ln.debit_amount),
+                "credit_amount": str(ln.credit_amount),
+                "source_reference": ln.source_reference,
+                "description": ln.description,
+            }
+            for ln in (batch.lines or [])
+        ],
+    }
+
+
+def _serialize_bank_txn(t: Any) -> dict[str, Any]:
+    return {
+        "id": t.id,
+        "bank_account_id": t.bank_account_id,
+        "statement_import_id": t.statement_import_id,
+        "transaction_date": t.transaction_date.isoformat(),
+        "value_date": t.value_date.isoformat() if t.value_date else None,
+        "reference": t.reference,
+        "description": t.description,
+        "amount": str(t.amount),
+        "currency": t.currency,
+        "running_balance": str(t.running_balance) if t.running_balance is not None else None,
+        "reconciliation_status": t.reconciliation_status,
+        "matched_journal_entry_id": t.matched_journal_entry_id,
+        "matched_journal_line_id": t.matched_journal_line_id,
+        "matched_by": t.matched_by,
+        "adjustment_type": t.adjustment_type,
+        "adjustment_journal_entry_id": t.adjustment_journal_entry_id,
+    }
+
+
+@router.get("/{business_id}/opening-balances")
+def list_opening_balance_batches(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    return [_serialize_ob_batch(b) for b in OpeningBalanceService.list_batches(db, business_id)]
+
+
+@router.post("/{business_id}/opening-balances", status_code=status.HTTP_201_CREATED)
+def create_opening_balance_batch(
+    business_id: str,
+    payload: _OpeningBalanceCreateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        batch = OpeningBalanceService.create_batch(
+            db=db,
+            business_id=business_id,
+            opening_date=payload.opening_date,
+            lines=[ln.model_dump() for ln in payload.lines],
+            period_id=payload.period_id,
+            currency=payload.currency,
+            source_reference=payload.source_reference,
+            evidence_reference=payload.evidence_reference,
+            notes=payload.notes,
+            created_by=auth_ctx.actor_id,
+            preserve_unknown_creator=payload.preserve_unknown_creator,
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except OpeningBalanceError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/opening-balances/{batch_id}/submit")
+def submit_opening_balance_batch(
+    business_id: str,
+    batch_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        batch = OpeningBalanceService.submit_batch(
+            db, business_id, batch_id, submitted_by=auth_ctx.actor_id, actor_role=auth_ctx.role
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except OpeningBalanceError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/opening-balances/{batch_id}/approve-post")
+def approve_and_post_opening_balance_batch(
+    business_id: str,
+    batch_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        batch = OpeningBalanceService.approve_and_post_batch(
+            db=db,
+            business_id=business_id,
+            batch_id=batch_id,
+            approver_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            allow_emergency_override=bool(payload and payload.allow_emergency_override),
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "OpeningBalanceBatch", batch_id, e)
+    except (OpeningBalanceError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/opening-balances/{batch_id}/reject")
+def reject_opening_balance_batch(
+    business_id: str,
+    batch_id: str,
+    payload: _RejectBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        batch = OpeningBalanceService.reject_batch(
+            db,
+            business_id,
+            batch_id,
+            rejected_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            reason=payload.rejection_reason,
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except OpeningBalanceError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/opening-balances/{batch_id}/reconcile")
+def reconcile_opening_balance_batch(
+    business_id: str,
+    batch_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        return OpeningBalanceService.reconcile_to_trial_balance(db, business_id, batch_id)
+    except OpeningBalanceError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/{business_id}/bank-accounts")
+def list_finance_bank_accounts(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    accounts = BankReconciliationService.list_bank_accounts(db, business_id)
+    return [
+        {
+            "id": a.id,
+            "business_id": a.business_id,
+            "gl_account_id": a.gl_account_id,
+            "account_name": a.account_name,
+            "bank_name": a.bank_name,
+            "account_number_last4": a.account_number_last4,
+            "currency": a.currency,
+            "is_active": a.is_active,
+        }
+        for a in accounts
+    ]
+
+
+@router.post("/{business_id}/bank-accounts", status_code=status.HTTP_201_CREATED)
+def create_finance_bank_account(
+    business_id: str,
+    payload: _BankAccountCreateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        acct = BankReconciliationService.create_bank_account(
+            db=db,
+            business_id=business_id,
+            gl_account_id=payload.gl_account_id,
+            account_name=payload.account_name,
+            bank_name=payload.bank_name,
+            currency=payload.currency,
+            account_number_last4=payload.account_number_last4,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        db.refresh(acct)
+        return {
+            "id": acct.id,
+            "business_id": acct.business_id,
+            "gl_account_id": acct.gl_account_id,
+            "account_name": acct.account_name,
+            "bank_name": acct.bank_name,
+            "account_number_last4": acct.account_number_last4,
+            "currency": acct.currency,
+            "is_active": acct.is_active,
+        }
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/bank-accounts/{bank_account_id}/imports")
+def list_bank_statement_imports(
+    business_id: str,
+    bank_account_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    imports = BankReconciliationService.list_imports(db, business_id, bank_account_id)
+    return [
+        {
+            "id": imp.id,
+            "file_name": imp.file_name,
+            "file_format": imp.file_format,
+            "file_sha256": imp.file_sha256,
+            "statement_start_date": imp.statement_start_date.isoformat() if imp.statement_start_date else None,
+            "statement_end_date": imp.statement_end_date.isoformat() if imp.statement_end_date else None,
+            "currency": imp.currency,
+            "row_count": imp.row_count,
+            "imported_count": imp.imported_count,
+            "duplicate_skipped_count": imp.duplicate_skipped_count,
+            "status": imp.status,
+            "imported_by": imp.imported_by,
+        }
+        for imp in imports
+    ]
+
+
+@router.post("/{business_id}/bank-accounts/{bank_account_id}/import-csv", status_code=status.HTTP_201_CREATED)
+def import_bank_statement_csv(
+    business_id: str,
+    bank_account_id: str,
+    payload: _BankCsvImportBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        imp = BankReconciliationService.import_statement_csv(
+            db=db,
+            business_id=business_id,
+            bank_account_id=bank_account_id,
+            file_name=payload.file_name,
+            csv_content=payload.csv_content,
+            imported_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        db.refresh(imp)
+        return {
+            "id": imp.id,
+            "file_name": imp.file_name,
+            "file_sha256": imp.file_sha256,
+            "currency": imp.currency,
+            "row_count": imp.row_count,
+            "imported_count": imp.imported_count,
+            "duplicate_skipped_count": imp.duplicate_skipped_count,
+            "status": imp.status,
+        }
+    except DuplicateStatementImportError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/bank-accounts/{bank_account_id}/transactions")
+def list_bank_statement_transactions(
+    business_id: str,
+    bank_account_id: str,
+    txn_status: str | None = Query(None, alias="status"),
+    db: Session = Depends(get_db),
+) -> Any:
+    txns = BankReconciliationService.list_transactions(
+        db, business_id, bank_account_id, status_filter=txn_status
+    )
+    return [_serialize_bank_txn(t) for t in txns]
+
+
+@router.get("/{business_id}/bank-accounts/{bank_account_id}/summary")
+def get_bank_reconciliation_summary(
+    business_id: str,
+    bank_account_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        return BankReconciliationService.get_reconciliation_summary(db, business_id, bank_account_id)
+    except BankReconciliationError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/{business_id}/bank-accounts/{bank_account_id}/suggestions")
+def get_bank_match_suggestions(
+    business_id: str,
+    bank_account_id: str,
+    date_window_days: int = Query(5, ge=0, le=60),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        return BankReconciliationService.suggest_matches(
+            db, business_id, bank_account_id, date_window_days=date_window_days
+        )
+    except BankReconciliationError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{business_id}/bank-transactions/{txn_id}/match")
+def match_bank_statement_transaction(
+    business_id: str,
+    txn_id: str,
+    payload: _BankMatchBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        txn = BankReconciliationService.match_transaction(
+            db=db,
+            business_id=business_id,
+            txn_id=txn_id,
+            journal_entry_id=payload.journal_entry_id,
+            journal_line_id=payload.journal_line_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        db.refresh(txn)
+        return _serialize_bank_txn(txn)
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-transactions/{txn_id}/unmatch")
+def unmatch_bank_statement_transaction(
+    business_id: str,
+    txn_id: str,
+    payload: _BankUnmatchBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        txn = BankReconciliationService.unmatch_transaction(
+            db=db,
+            business_id=business_id,
+            txn_id=txn_id,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            reason=payload.reason if payload else None,
+        )
+        db.commit()
+        db.refresh(txn)
+        return _serialize_bank_txn(txn)
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-transactions/{txn_id}/adjustment-draft")
+def draft_bank_adjustment(
+    business_id: str,
+    txn_id: str,
+    payload: _BankAdjustmentDraftBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        txn = BankReconciliationService.create_adjustment_draft(
+            db=db,
+            business_id=business_id,
+            txn_id=txn_id,
+            adjustment_type=payload.adjustment_type,
+            counterpart_account_code=payload.counterpart_account_code,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            description=payload.description,
+        )
+        db.commit()
+        db.refresh(txn)
+        return _serialize_bank_txn(txn)
+    except (BankReconciliationError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-transactions/{txn_id}/adjustment-approve")
+def approve_and_post_bank_adjustment(
+    business_id: str,
+    txn_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        txn = BankReconciliationService.approve_and_post_adjustment(
+            db=db,
+            business_id=business_id,
+            txn_id=txn_id,
+            approver_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            allow_emergency_override=bool(payload and payload.allow_emergency_override),
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        db.refresh(txn)
+        return _serialize_bank_txn(txn)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "BankStatementTransaction", txn_id, e)
+    except (BankReconciliationError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/tax-policies")
+def list_tax_policies(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    policies = TaxAndFxService.list_tax_policies(db, business_id)
+    return [
+        {
+            "id": p.id,
+            "policy_code": p.policy_code,
+            "version": p.version,
+            "jurisdiction": p.jurisdiction,
+            "tax_type": p.tax_type,
+            "name": p.name,
+            "rate": str(p.rate),
+            "is_inclusive": p.is_inclusive,
+            "is_exempt": p.is_exempt,
+            "effective_from": p.effective_from.isoformat(),
+            "effective_to": p.effective_to.isoformat() if p.effective_to else None,
+            "output_tax_account_code": p.output_tax_account_code,
+            "input_tax_account_code": p.input_tax_account_code,
+            "evidence_reference": p.evidence_reference,
+            "is_active": p.is_active,
+        }
+        for p in policies
+    ]
+
+
+@router.post("/{business_id}/tax-policies", status_code=status.HTTP_201_CREATED)
+def create_tax_policy(
+    business_id: str,
+    payload: _TaxPolicyCreateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        p = TaxAndFxService.create_tax_policy(
+            db=db,
+            business_id=business_id,
+            policy_code=payload.policy_code,
+            jurisdiction=payload.jurisdiction,
+            tax_type=payload.tax_type,
+            name=payload.name,
+            rate=payload.rate,
+            effective_from=payload.effective_from,
+            effective_to=payload.effective_to,
+            is_inclusive=payload.is_inclusive,
+            is_exempt=payload.is_exempt,
+            output_tax_account_code=payload.output_tax_account_code,
+            input_tax_account_code=payload.input_tax_account_code,
+            evidence_reference=payload.evidence_reference,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        db.refresh(p)
+        return {
+            "id": p.id,
+            "policy_code": p.policy_code,
+            "version": p.version,
+            "jurisdiction": p.jurisdiction,
+            "tax_type": p.tax_type,
+            "rate": str(p.rate),
+        }
+    except TaxAndFxError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/tax-policies/calculate")
+def calculate_tax_preview(
+    business_id: str,
+    payload: _TaxCalculateBody,
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        return TaxAndFxService.calculate_tax(
+            db=db,
+            business_id=business_id,
+            amount=payload.amount,
+            jurisdiction=payload.jurisdiction,
+            tax_type=payload.tax_type,
+            as_of_date=payload.as_of_date,
+            direction=payload.direction,
+        )
+    except TaxAndFxError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/fx-rates")
+def list_fx_exchange_rates(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    rates = TaxAndFxService.list_exchange_rates(db, business_id)
+    return [
+        {
+            "id": r.id,
+            "from_currency": r.from_currency,
+            "to_currency": r.to_currency,
+            "rate": str(r.rate),
+            "effective_date": r.effective_date.isoformat(),
+            "source": r.source,
+            "source_reference": r.source_reference,
+            "created_by": r.created_by,
+        }
+        for r in rates
+    ]
+
+
+@router.post("/{business_id}/fx-rates", status_code=status.HTTP_201_CREATED)
+def record_fx_exchange_rate(
+    business_id: str,
+    payload: _FxRateCreateBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        r = TaxAndFxService.record_exchange_rate(
+            db=db,
+            business_id=business_id,
+            from_currency=payload.from_currency,
+            to_currency=payload.to_currency,
+            rate=payload.rate,
+            effective_date=payload.effective_date,
+            source=payload.source,
+            source_reference=payload.source_reference,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        db.refresh(r)
+        return {
+            "id": r.id,
+            "from_currency": r.from_currency,
+            "to_currency": r.to_currency,
+            "rate": str(r.rate),
+            "effective_date": r.effective_date.isoformat(),
+            "source": r.source,
+        }
+    except TaxAndFxError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/fx-revaluations")
+def list_fx_revaluation_runs(
+    business_id: str,
+    db: Session = Depends(get_db),
+) -> Any:
+    runs = TaxAndFxService.list_revaluation_runs(db, business_id)
+    return [
+        {
+            "id": r.id,
+            "period_id": r.period_id,
+            "revaluation_date": r.revaluation_date.isoformat(),
+            "functional_currency": r.functional_currency,
+            "status": r.status,
+            "unrealized_gain_loss": str(r.unrealized_gain_loss),
+            "details_json": r.details_json,
+            "created_by": r.created_by,
+            "approved_by": r.approved_by,
+            "journal_entry_id": r.journal_entry_id,
+        }
+        for r in runs
+    ]
+
+
+@router.post("/{business_id}/fx-revaluations/draft", status_code=status.HTTP_201_CREATED)
+def create_fx_revaluation_draft(
+    business_id: str,
+    payload: _FxRevaluationDraftBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        run = TaxAndFxService.create_revaluation_draft(
+            db=db,
+            business_id=business_id,
+            period_id=payload.period_id,
+            revaluation_date=payload.revaluation_date,
+            created_by=auth_ctx.actor_id,
+        )
+        db.commit()
+        db.refresh(run)
+        return {
+            "id": run.id,
+            "status": run.status,
+            "unrealized_gain_loss": str(run.unrealized_gain_loss),
+            "details_json": run.details_json,
+        }
+    except TaxAndFxError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/fx-revaluations/{run_id}/approve-post")
+def approve_and_post_fx_revaluation(
+    business_id: str,
+    run_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        run = TaxAndFxService.approve_and_post_revaluation(
+            db=db,
+            business_id=business_id,
+            run_id=run_id,
+            approver_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            allow_emergency_override=bool(payload and payload.allow_emergency_override),
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        db.refresh(run)
+        return {
+            "id": run.id,
+            "status": run.status,
+            "unrealized_gain_loss": str(run.unrealized_gain_loss),
+            "approved_by": run.approved_by,
+            "journal_entry_id": run.journal_entry_id,
+        }
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "FxRevaluationRun", run_id, e)
+    except (TaxAndFxError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ==============================================================================
+# LEGACY PRE-028 GL CUTOVER & INITIALIZATION BOUNDARY
+# ==============================================================================
+
+
+class _LegacyCoaInitBody(BaseModel):
+    cutover_date: date
+    account_mappings: dict[str, str] | None = None
+
+
+class _LegacyOpeningBalancePrepareBody(BaseModel):
+    opening_date: date
+    lines: list[_OpeningBalanceLineInput]
+    evidence_reference: str
+    source_reference: str
+    currency: str | None = None
+    notes: str | None = None
+    account_mappings: dict[str, str] | None = None
+
+
+@router.get("/{business_id}/legacy-cutover/status")
+def get_legacy_cutover_status(
+    business_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Inspect legacy pre-028 GL initialization status without fabricating historical entries."""
+    try:
+        return LegacyCutoverService.get_cutover_status(db, business_id)
+    except LegacyCutoverError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{business_id}/legacy-cutover/initialize-coa")
+def initialize_legacy_coa(
+    business_id: str,
+    payload: _LegacyCoaInitBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Idempotently seed COA, validate account mappings, and ensure an open cutover period."""
+    try:
+        res = LegacyCutoverService.initialize_coa_and_period(
+            db=db,
+            business_id=business_id,
+            cutover_date=payload.cutover_date,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            account_mappings=payload.account_mappings,
+        )
+        db.commit()
+        return res
+    except LegacyCutoverError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/legacy-cutover/prepare-opening-balances", status_code=status.HTTP_201_CREATED)
+def prepare_legacy_opening_balances(
+    business_id: str,
+    payload: _LegacyOpeningBalancePrepareBody,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Draft owner-authorized legacy opening balances with documentary evidence and COA validation."""
+    try:
+        batch = LegacyCutoverService.prepare_opening_balances(
+            db=db,
+            business_id=business_id,
+            opening_date=payload.opening_date,
+            lines=[ln.model_dump() for ln in payload.lines],
+            evidence_reference=payload.evidence_reference,
+            source_reference=payload.source_reference,
+            created_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            notes=payload.notes,
+            currency=payload.currency,
+            account_mappings=payload.account_mappings,
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except LegacyCutoverError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/legacy-cutover/{batch_id}/submit")
+def submit_legacy_cutover_batch(
+    business_id: str,
+    batch_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Submit a prepared legacy cutover opening-balance batch for independent Checker approval."""
+    try:
+        batch = OpeningBalanceService.submit_batch(
+            db=db,
+            business_id=business_id,
+            batch_id=batch_id,
+            submitted_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except OpeningBalanceError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/legacy-cutover/{batch_id}/approve-post")
+def approve_and_post_legacy_cutover_batch(
+    business_id: str,
+    batch_id: str,
+    payload: _ApproveBody | None = Body(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Independently approve and post legacy cutover opening balances via LedgerService."""
+    try:
+        batch = OpeningBalanceService.approve_and_post_batch(
+            db=db,
+            business_id=business_id,
+            batch_id=batch_id,
+            approver_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            allow_emergency_override=bool(payload and payload.allow_emergency_override),
+            emergency_reason=payload.emergency_reason if payload else None,
+        )
+        db.commit()
+        db.refresh(batch)
+        return _serialize_ob_batch(batch)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "OpeningBalanceBatch", batch_id, e)
+    except (OpeningBalanceError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/legacy-cutover/{batch_id}/verify")
+def verify_legacy_cutover_batch(
+    business_id: str,
+    batch_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Verify trial balance, ledger chain, and operational-vs-GL reconciliation after cutover posting."""
+    try:
+        return LegacyCutoverService.verify_cutover_reconciliation(db, business_id, batch_id)
+    except LegacyCutoverError as e:
+        raise HTTPException(status_code=404, detail=str(e))

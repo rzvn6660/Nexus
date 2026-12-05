@@ -31,6 +31,9 @@ class TimeSeriesAnalyzer:
         Aggregate transaction data into chronological buckets:
         daily, weekly, monthly, or quarterly.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         # Fetch relevant sales records with line items and product costs
         stmt = (
             select(

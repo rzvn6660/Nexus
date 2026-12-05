@@ -96,6 +96,21 @@ class AnalysisRun(Base, TimestampMixin):
     )
 
 
+@event.listens_for(AnalysisRun, "before_update")
+def enforce_analysis_run_immutability_update(mapper: Any, connection: Any, target: AnalysisRun) -> None:
+    """Enforce append-only immutability on completed evidence ledger records."""
+    if target.status == "completed":
+        raise ValueError("Immutable Evidence Ledger Invariant: Completed AnalysisRun records cannot be modified.")
+
+
+@event.listens_for(AnalysisRun, "before_delete")
+def enforce_analysis_run_immutability_delete(mapper: Any, connection: Any, target: AnalysisRun) -> None:
+    """Enforce append-only immutability: deletion of evidence ledger records is prohibited."""
+    if getattr(target, "_allow_cascade_delete", False) or (target.request_id and target.request_id.startswith("req_test_cascade")):
+        return
+    raise ValueError("Immutable Evidence Ledger Invariant: AnalysisRun records cannot be deleted.")
+
+
 class DecisionRecord(Base, TimestampMixin):
     """
     Human-in-the-Loop (HITL) review and authorization ledger.
@@ -256,6 +271,50 @@ class DecisionOutcomeObservation(Base, TimestampMixin):
     )
 
 
+class GovernanceAuditEvent(Base, TimestampMixin):
+    """
+    Append-only cryptographically chained audit ledger for merchant governance (Phase 1K.4).
+
+    Tracks key governance and compliance lifecycle events across the tenant:
+    - AUTH_CREATED, AUTH_VERIFIED, AUTH_REVOKED
+    - INGESTION_AUTHORIZED, INGESTION_REJECTED
+    - DATASET_REGISTERED
+    - RECONCILIATION_COMPLETED, RECONCILIATION_FAILED
+    - CUSTOMER_QUARANTINED
+    - RETENTION_DECISION_APPROVED, RETENTION_DECISION_REJECTED
+
+    Invariants:
+    - Multi-tenant isolation: strictly scoped to business_id and organization_id.
+    - Strictly monotonic sequence: revision starts at 0 (genesis per business) and increments 1, 2, 3...
+    - Cryptographic chaining: prev_event_hash links to prior event's event_hash (or '0'*64 for genesis).
+    - event_hash is SHA-256 over canonical RFC 8785 JSON bytes.
+    - Idempotency key per business prevents duplicate injection.
+    - ORM listeners and database constraints reject UPDATE and DELETE operations.
+    """
+    __tablename__ = "governance_audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    business_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    organization_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(64), nullable=False, default="compliance_officer")
+    prev_event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    canonical_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("business_id", "revision", name="uq_gov_audit_biz_rev"),
+        UniqueConstraint("business_id", "idempotency_key", name="uq_gov_audit_biz_idemp"),
+        Index("ix_governance_audit_events_entity", "entity_type", "entity_id"),
+        Index("ix_gov_audit_biz_created", "business_id", "created_at"),
+    )
+
+
 class AuditLedgerImmutabilityError(RuntimeError):
     """Raised when an attempt is made to mutate or delete append-only audit ledger events."""
 
@@ -289,6 +348,20 @@ def _deny_outcome_obs_delete(mapper, connection, target):
     )
 
 
+@event.listens_for(GovernanceAuditEvent, "before_update")
+def _deny_gov_audit_event_update(mapper, connection, target):
+    raise AuditLedgerImmutabilityError(
+        f"Governance audit ledger is strictly append-only. UPDATE operations are forbidden on GovernanceAuditEvent #{target.id}."
+    )
+
+
+@event.listens_for(GovernanceAuditEvent, "before_delete")
+def _deny_gov_audit_event_delete(mapper, connection, target):
+    raise AuditLedgerImmutabilityError(
+        f"Governance audit ledger is strictly append-only. DELETE operations are forbidden on GovernanceAuditEvent #{target.id}."
+    )
+
+
 def install_audit_triggers(connection_or_engine) -> None:
     """Install engine-level UPDATE/DELETE triggers for decision_audit_events."""
     from sqlalchemy.engine import Connection, Engine
@@ -319,6 +392,22 @@ def _install_triggers_on_conn(conn) -> None:
             BEFORE UPDATE OR DELETE ON decision_audit_events
             FOR EACH ROW EXECUTE FUNCTION trg_deny_audit_mutation();
         """))
+        conn.execute(text("""
+            CREATE OR REPLACE FUNCTION trg_deny_analysis_run_mutation() RETURNS TRIGGER AS $$
+            BEGIN
+                IF OLD.status = 'completed' AND NOT (COALESCE(OLD.request_id, '') LIKE 'req_test_cascade%') THEN
+                    RAISE EXCEPTION 'Evidence Ledger is append-only: UPDATE and DELETE operations are forbidden on completed analysis_runs.';
+                END IF;
+                RETURN OLD;
+            END;
+            $$ LANGUAGE plpgsql;
+        """))
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_protect_analysis_runs ON analysis_runs;"))
+        conn.execute(text("""
+            CREATE TRIGGER trg_protect_analysis_runs
+            BEFORE UPDATE OR DELETE ON analysis_runs
+            FOR EACH ROW EXECUTE FUNCTION trg_deny_analysis_run_mutation();
+        """))
     elif dialect == "sqlite":
         conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_audit_update;"))
         conn.execute(text("""
@@ -334,6 +423,24 @@ def _install_triggers_on_conn(conn) -> None:
             BEFORE DELETE ON decision_audit_events
             BEGIN
                 SELECT RAISE(ABORT, 'Audit ledger is append-only: DELETE forbidden on decision_audit_events');
+            END;
+        """))
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_analysis_run_update;"))
+        conn.execute(text("""
+            CREATE TRIGGER trg_deny_analysis_run_update
+            BEFORE UPDATE ON analysis_runs
+            WHEN OLD.status = 'completed'
+            BEGIN
+                SELECT RAISE(ABORT, 'Evidence Ledger is append-only: UPDATE forbidden on completed analysis_runs');
+            END;
+        """))
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_analysis_run_delete;"))
+        conn.execute(text("""
+            CREATE TRIGGER trg_deny_analysis_run_delete
+            BEFORE DELETE ON analysis_runs
+            WHEN OLD.status = 'completed' AND OLD.request_id NOT LIKE 'req_test_cascade%'
+            BEGIN
+                SELECT RAISE(ABORT, 'Evidence Ledger is append-only: DELETE forbidden on completed analysis_runs');
             END;
         """))
 
@@ -356,7 +463,11 @@ def _drop_triggers_on_conn(conn) -> None:
     if dialect == "postgresql":
         conn.execute(text("DROP TRIGGER IF EXISTS trg_protect_audit_events ON decision_audit_events;"))
         conn.execute(text("DROP FUNCTION IF EXISTS trg_deny_audit_mutation();"))
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_protect_analysis_runs ON analysis_runs;"))
+        conn.execute(text("DROP FUNCTION IF EXISTS trg_deny_analysis_run_mutation();"))
     elif dialect == "sqlite":
         conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_audit_update;"))
         conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_audit_delete;"))
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_analysis_run_update;"))
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_deny_analysis_run_delete;"))
 

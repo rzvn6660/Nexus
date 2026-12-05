@@ -12,6 +12,7 @@ from app.analytics.descriptive.time_series import TimeSeriesAnalyzer
 def test_monthly_timeseries_aggregation(multi_period_db: Session):
     """Verify monthly bucket aggregation and growth rate."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
         granularity=PeriodGranularity.MONTHLY,
@@ -38,6 +39,7 @@ def test_monthly_timeseries_aggregation(multi_period_db: Session):
 def test_empty_timeseries_returns_empty_points(multi_period_db: Session):
     """Verify clean response when no sales exist in interval."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2022, 1, 1, tzinfo=timezone.utc),
         date_to=datetime(2022, 1, 31, tzinfo=timezone.utc),
     )

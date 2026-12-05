@@ -42,6 +42,7 @@ def test_tool_execution_financial_summary(multi_period_db: Session) -> None:
         "get_financial_summary",
         multi_period_db,
         {
+            "business_id": "biz_test_suite",
             "date_from": "2024-08-01",
             "date_to": "2024-08-31",
             "comparison_date_from": "2024-07-01",
@@ -61,6 +62,7 @@ def test_tool_execution_product_rankings(multi_period_db: Session) -> None:
         "get_product_rankings",
         multi_period_db,
         {
+            "business_id": "biz_test_suite",
             "date_from": "2024-08-01",
             "date_to": "2024-08-31",
             "ranking_metric": "revenue",
@@ -77,6 +79,7 @@ def test_tool_execution_variance_analysis(multi_period_db: Session) -> None:
         "run_variance_analysis",
         multi_period_db,
         {
+            "business_id": "biz_test_suite",
             "date_from": "2024-08-01",
             "date_to": "2024-08-31",
             "comparison_date_from": "2024-07-01",
@@ -94,6 +97,7 @@ def test_tool_execution_pvm_decomposition(multi_period_db: Session) -> None:
         "run_price_volume_mix",
         multi_period_db,
         {
+            "business_id": "biz_test_suite",
             "date_from": "2024-08-01",
             "date_to": "2024-08-31",
             "comparison_date_from": "2024-07-01",

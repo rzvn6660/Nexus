@@ -41,6 +41,9 @@ class CustomerCohortAnalyzer:
         Cohort definition: Customer.acquisition_date truncated to YYYY-MM.
         Offset: Number of calendar months elapsed between acquisition and transaction date.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         # 1. Fetch customers and their acquisition month
         cust_stmt = select(
             Customer.id.label("customer_id"),

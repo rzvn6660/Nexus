@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
 from app.agents.providers.factory import get_llm_provider
 from app.agents.state.models import AgentState, IntentCategory
@@ -56,7 +57,10 @@ def create_plan_node(state: AgentState, config: RunnableConfig | None = None) ->
         }
 
     avail_status = semantic_context.get("availability_status")
-    if avail_status and avail_status in ("REQUIRES_COST_DATA", "INSUFFICIENT_HISTORY", "UNAVAILABLE"):
+    if avail_status and (
+        avail_status in ("REQUIRES_COST_DATA", "INSUFFICIENT_HISTORY")
+        or (avail_status == "UNAVAILABLE" and semantic_context.get("canonical_name"))
+    ):
         unsupp_msg = (
             semantic_context.get("unsupported_message")
             or state.get("unsupported_reason")
@@ -125,7 +129,7 @@ def create_plan_node(state: AgentState, config: RunnableConfig | None = None) ->
             session = state.get("db_session") or state.get("session")
 
         biz_id = state.get("business_id")
-        if session and biz_id:
+        if isinstance(session, Session) and biz_id:
             try:
                 from app.analytics.outcome.schemas import DecisionRetrievalFilter
                 from app.analytics.outcome.service import DecisionMemoryService
@@ -239,7 +243,7 @@ def validate_plan_node(state: AgentState) -> dict[str, Any]:
         return {"errors": errors, "evidence_status": "ERROR"}
 
     # Guard against unavailable metric execution
-    if semantic_context.get("availability_status") and semantic_context.get("availability_status") != "AVAILABLE":
+    if semantic_context.get("canonical_name") and semantic_context.get("availability_status") and semantic_context.get("availability_status") != "AVAILABLE":
         errors.append(
             f"Plan validation failed: Metric '{semantic_context.get('canonical_name')}' "
             f"is unavailable ({semantic_context.get('availability_status')})."

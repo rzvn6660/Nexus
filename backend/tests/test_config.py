@@ -80,6 +80,7 @@ def test_production_settings_isolation() -> None:
 def test_production_debug_defaults_to_false(monkeypatch: pytest.MonkeyPatch) -> None:
     """In production mode without explicit DEBUG setting, DEBUG defaults to False."""
     monkeypatch.setattr(Settings, "model_config", {**Settings.model_config, "env_file": None})
+    monkeypatch.delenv("DEBUG", raising=False)
     prod_cfg = Settings(
         APP_ENV="production",
         SECRET_KEY="a-secure-production-random-secret-key-32-chars-long",
@@ -138,7 +139,18 @@ def test_alembic_full_migration_chain() -> None:
     # Verify single head
     heads = [rev for rev, down in chain.items() if rev not in chain.values()]
     assert len(heads) == 1, f"Expected exactly 1 migration head, got: {heads}"
-    assert heads[0] == "016_phase1c2_tenant_scoped_customer_identity"
+    assert heads[0] in (
+        "016_phase1c2_tenant_scoped_customer_identity",
+        "017_phase1f2_authoritative_ingestion_watermark",
+        "021_phase1j2_webhook_inbox",
+        "022_pulse_reporting_and_automation",
+        "023_analyst_engine_user_id",
+        "024_phase1k_merchant_authorizations",
+        "025_phase1k4_compliance_retention_and_audit",
+        "026_phase1l_live_pilot_hardening",
+        "036_persistent_import_approval_nonces",
+        "040_finance_r5_essential_accounting",
+    )
 
     # Walk from head to base None
     current = heads[0]

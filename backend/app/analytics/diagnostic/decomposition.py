@@ -25,6 +25,9 @@ class PriceVolumeMixAnalyzer:
         2. Price Effect: Sum_i [ Units_Curr_i * (Avg_Price_Curr_i - Avg_Price_Prior_i) ]
         3. Mix Effect: Total_Variance - (Volume_Effect + Price_Effect)
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         if not context.has_comparison:
             raise InvalidContextError(
                 "Price/Volume/Mix decomposition requires comparison_date_from and comparison_date_to."
@@ -32,7 +35,7 @@ class PriceVolumeMixAnalyzer:
 
         # Helper to query product level quantity and revenue
         def _get_product_metrics(d_from, d_to) -> Dict[int, Dict[str, Any]]:
-            clauses = [
+            clauses: list[Any] = [
                 Sale.status.in_(context.statuses if context.statuses else ["completed", "shipped"])
             ]
             if context.business_id:

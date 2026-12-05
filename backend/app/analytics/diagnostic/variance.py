@@ -32,6 +32,9 @@ class VarianceDiagnosticAnalyzer:
         Dissect revenue change between current and baseline comparison period
         into top positive and negative contributing entities.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         if not context.has_comparison:
             raise InvalidContextError(
                 "Variance analysis requires comparison_date_from and comparison_date_to."
@@ -39,7 +42,7 @@ class VarianceDiagnosticAnalyzer:
 
         # Helper to query revenue by dimension
         def _get_dim_revenue(d_from, d_to) -> Dict[str, Dict[str, Any]]:
-            clauses = [
+            clauses: list[Any] = [
                 Sale.status.in_(context.statuses if context.statuses else ["completed", "shipped"])
             ]
             if context.business_id:

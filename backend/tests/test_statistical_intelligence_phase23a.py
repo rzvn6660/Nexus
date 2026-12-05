@@ -594,7 +594,7 @@ def test_insufficient_sample_size_exceptions():
 def test_analytics_service_statistical_methods_and_evidence(multi_period_db):
     """Verify that AnalyticsService executes all statistical operations and attaches complete EvidenceRecords."""
     service = AnalyticsService(multi_period_db)
-    context = AnalysisContext()
+    context = AnalysisContext(business_id="biz_test_suite")
 
     # 1. Extended descriptive stats
     vals = [10.0, 15.0, 12.0, 18.0, 14.0, 16.0, 20.0, 11.0]

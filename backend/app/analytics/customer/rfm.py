@@ -64,6 +64,9 @@ class RFMAnalyzer:
         Compute Recency (days), Frequency (count), and Monetary (sum) for each customer.
         Assigns 1-N quantile scores.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         ref_date = as_of_date or datetime.now(timezone.utc)
         if ref_date.tzinfo is None:
             ref_date = ref_date.replace(tzinfo=timezone.utc)

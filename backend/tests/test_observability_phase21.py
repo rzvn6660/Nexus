@@ -253,13 +253,15 @@ def test_readiness_probe_503_when_db_down():
 # ---------------------------------------------------------------------------
 
 def test_ingestion_lifecycle_logs_started_and_completed(db_session):
+    from datetime import date
     from app.services.data_gateway_service import DataGatewayService
+    from app.models.customer import Customer
     from app.models.tenant import UploadedDataset, Organization, Business
 
     rows = [
-        ["transaction_date", "amount", "order_id"],
-        ["2024-01-01", "100.00", "TXN-OBS-001"],
-        ["2024-01-02", "200.00", "TXN-OBS-002"],
+        ["transaction_date", "amount", "order_id", "customer_code"],
+        ["2024-01-01", "100.00", "TXN-OBS-001", "CUST-OBS-001"],
+        ["2024-01-02", "200.00", "TXN-OBS-002", "CUST-OBS-001"],
     ]
     buf = io.StringIO()
     csv_mod.writer(buf).writerows(rows)
@@ -279,6 +281,18 @@ def test_ingestion_lifecycle_logs_started_and_completed(db_session):
     )
     db_session.add(biz)
     db_session.flush()
+    db_session.add(
+        Customer(
+            business_id=biz_id,
+            customer_code="CUST-OBS-001",
+            name="Observability Synthetic Customer",
+            email="obs@lcbiz.local",
+            city="Austin",
+            customer_segment="Retail",
+            acquisition_date=date(2024, 1, 1),
+        )
+    )
+    db_session.flush()
 
     tmp = tempfile.NamedTemporaryFile(suffix=".csv", delete=False, mode="wb")
     tmp.write(csv_bytes)
@@ -291,6 +305,7 @@ def test_ingestion_lifecycle_logs_started_and_completed(db_session):
                 "transaction_date": "date",
                 "amount": "amount",
                 "order_id": "order_number",
+                "customer_code": "customer_code",
             },
             "missing_required_fields": [],
         },
@@ -300,7 +315,7 @@ def test_ingestion_lifecycle_logs_started_and_completed(db_session):
         id=dataset_id, organization_id=org_id, business_id=biz_id,
         filename="sales.csv", file_type="csv",
         storage_key=tmp.name.replace("\\", "/"),
-        file_size_bytes=len(csv_bytes), row_count=2, column_count=3,
+        file_size_bytes=len(csv_bytes), row_count=2, column_count=4,
         content_hash="obs-hash-001",
         schema_json=schema_json,
         quality_report_json={"readiness_score": 90},

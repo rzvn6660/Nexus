@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.analytics.core.context import AnalysisContext
@@ -211,6 +211,9 @@ class CustomerCadenceAnalyzer:
             as_of_date: Evaluation cutoff timestamp. Defaults to context.date_to or current UTC time.
             config: Operational thresholds and fallback settings. Defaults to standard CadenceConfig.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         # 1. Resolve cutoff timestamp (UTC)
         if as_of_date is not None:
             if isinstance(as_of_date, datetime):
@@ -233,20 +236,38 @@ class CustomerCadenceAnalyzer:
             )
             ref_date = ref_date.astimezone(UTC)
         else:
-            ref_date = datetime.now(UTC)
+            latest_txn = None
+            if context and context.business_id:
+                latest_txn = session.execute(
+                    select(func.max(Sale.transaction_date)).where(Sale.business_id == context.business_id)
+                ).scalar()
+            now_utc = datetime.now(UTC)
+            if latest_txn:
+                latest_utc = latest_txn if latest_txn.tzinfo is not None else latest_txn.replace(tzinfo=UTC)
+                if (now_utc - latest_utc).days > 30:
+                    ref_date = latest_utc
+                else:
+                    ref_date = now_utc
+            else:
+                ref_date = now_utc
 
         # 2. Resolve configuration and valid purchase statuses
         cfg = config or CadenceConfig()
         statuses = context.statuses if (context and context.statuses) else cfg.eligible_statuses
 
         # 3. Query customers in scope (strictly scoped to tenant and acquired at/before cutoff)
+        # Phase 1K.1: Exclude anonymous customer accounts from customer-level cadence scoring
         cust_stmt = select(
             Customer.id,
             Customer.customer_code,
             Customer.name,
             Customer.customer_segment,
             Customer.business_id,
-        ).where(Customer.acquisition_date <= ref_date.date())
+        ).where(
+            Customer.acquisition_date <= ref_date.date(),
+            ~Customer.customer_code.ilike("anon_%"),
+            ~Customer.customer_code.ilike("cust-default%"),
+        )
 
         if context and context.business_id:
             cust_stmt = cust_stmt.where(Customer.business_id == context.business_id)

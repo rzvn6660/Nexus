@@ -5,17 +5,24 @@ from fastapi import APIRouter, Depends
 from app.api.v1.endpoints import (
     agent,
     analytics,
+    analyst,
     auth,
+    bi,
     businesses,
+    connectors,
     continuous,
     data,
+    finance,
+    finance_intelligence,
     forecast,
     gateway,
     health,
     history,
     investigation,
     knowledge,
+    merchant_onboarding,
     onboarding,
+    pulse,
     semantic,
 )
 from app.core.security import verify_api_key
@@ -37,4 +44,12 @@ api_v1_router.include_router(knowledge.router, prefix="/knowledge", tags=["knowl
 api_v1_router.include_router(forecast.router, prefix="/forecast", tags=["forecast"])
 api_v1_router.include_router(history.router, prefix="/history", tags=["history", "decisions"])
 api_v1_router.include_router(continuous.router, prefix="/continuous", tags=["continuous"])
+api_v1_router.include_router(connectors.router, prefix="/connectors", tags=["connectors"])
+api_v1_router.include_router(pulse.router, prefix="/pulse", tags=["pulse"])
+api_v1_router.include_router(analyst.router, prefix="/analyst", tags=["analyst"])
+api_v1_router.include_router(finance.router, prefix="/finance", tags=["finance"])
+api_v1_router.include_router(finance_intelligence.router, prefix="/finance/intelligence", tags=["finance-intelligence"])
+api_v1_router.include_router(bi.router, prefix="/bi", tags=["bi"])
+api_v1_router.include_router(merchant_onboarding.router, prefix="/merchant-onboarding", tags=["merchant-onboarding"])
+
 

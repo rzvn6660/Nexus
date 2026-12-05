@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -12,8 +13,8 @@ class ProductBase(BaseModel):
     name: str = Field(..., max_length=255, description="Product catalog name")
     category: str = Field(..., max_length=128, description="Primary product category")
     subcategory: str = Field(..., max_length=128, description="Secondary product subcategory")
-    unit_cost: Decimal = Field(..., ge=0, description="Cost of Goods Sold (COGS) per unit")
-    selling_price: Decimal = Field(..., ge=0, description="Catalog unit selling price")
+    unit_cost: Optional[Decimal] = Field(default=None, ge=Decimal("0.00"), description="Cost of Goods Sold (COGS) per unit (None if unknown/unprovided)")
+    selling_price: Decimal = Field(..., ge=Decimal("0.00"), description="Catalog unit selling price")
     active: bool = Field(True, description="Whether product is active for sales")
 
 

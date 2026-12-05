@@ -18,6 +18,9 @@ class RepeatPurchaseAnalyzer:
         """
         Evaluate customer repeat purchase rate and distribution of completed transaction counts.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         stmt = (
             select(
                 Sale.customer_id.label("customer_id"),

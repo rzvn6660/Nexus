@@ -56,6 +56,7 @@ def test_temporal_feature_outcome_separation_and_no_leakage(db_session: Session)
         city="Denver",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -68,6 +69,7 @@ def test_temporal_feature_outcome_separation_and_no_leakage(db_session: Session)
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_hist2 = Sale(
         transaction_number="TXN-H-02",
@@ -76,6 +78,7 @@ def test_temporal_feature_outcome_separation_and_no_leakage(db_session: Session)
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
 
     # Future order inside the outcome horizon (March 1)
@@ -86,6 +89,7 @@ def test_temporal_feature_outcome_separation_and_no_leakage(db_session: Session)
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     # Extra future order far out (July 1) to ensure full complete follow-up
     s_far = Sale(
@@ -95,6 +99,7 @@ def test_temporal_feature_outcome_separation_and_no_leakage(db_session: Session)
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s_hist1, s_hist2, s_future, s_far])
     db_session.commit()
@@ -109,6 +114,7 @@ def test_temporal_feature_outcome_separation_and_no_leakage(db_session: Session)
         cutoff_date=cutoff,
         buffer_days=7,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert result.is_complete_followup is True
@@ -141,6 +147,7 @@ def test_buffer_window_and_horizon_boundaries(db_session: Session):
         city="Seattle",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -153,6 +160,7 @@ def test_buffer_window_and_horizon_boundaries(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-BUF-02",
@@ -161,6 +169,7 @@ def test_buffer_window_and_horizon_boundaries(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     # Order placed during the buffer window (Jan 22, inside 7-day buffer Jan 20 to Jan 27)
     s_buffer = Sale(
@@ -170,6 +179,7 @@ def test_buffer_window_and_horizon_boundaries(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     # Complete follow-up anchor
     s_anchor = Sale(
@@ -179,6 +189,7 @@ def test_buffer_window_and_horizon_boundaries(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2, s_buffer, s_anchor])
     db_session.commit()
@@ -189,6 +200,7 @@ def test_buffer_window_and_horizon_boundaries(db_session: Session):
         cutoff_date=cutoff,
         buffer_days=7,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     rec = result.customer_records[0]
@@ -210,6 +222,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         city="Portland",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -221,6 +234,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-SO-02",
@@ -229,6 +243,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
 
     # Future orders in outcome window: cancelled and refunded
@@ -239,6 +254,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         status="cancelled",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_ref = Sale(
         transaction_number="TXN-SO-REF",
@@ -247,6 +263,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         status="refunded",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_anchor = Sale(
         transaction_number="TXN-SO-ANCHOR",
@@ -255,6 +272,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2, s_canc, s_ref, s_anchor])
     db_session.commit()
@@ -265,6 +283,7 @@ def test_outcome_transaction_status_eligibility(db_session: Session):
         cutoff_date=cutoff,
         buffer_days=3,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     rec = result.customer_records[0]
@@ -373,6 +392,7 @@ def test_right_censoring_detection_on_incomplete_followup(db_session: Session):
         city="Chicago",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -385,6 +405,7 @@ def test_right_censoring_detection_on_incomplete_followup(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-CEN-02",
@@ -393,6 +414,7 @@ def test_right_censoring_detection_on_incomplete_followup(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2])
     db_session.commit()
@@ -404,6 +426,7 @@ def test_right_censoring_detection_on_incomplete_followup(db_session: Session):
         cutoff_date=cutoff,
         buffer_days=3,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert result.is_complete_followup is False
@@ -431,6 +454,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
             city="Chicago",
             customer_segment="Corporate",
             acquisition_date=date(2023, 1, 1),
+            business_id="biz-validation-test",
         )
         db_session.add(c)
         customers.append(c)
@@ -445,6 +469,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
             status="completed",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-validation-test",
         )
         s2 = Sale(
             transaction_number=f"TXN-M2-{c.id}",
@@ -453,6 +478,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
             status="completed",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-validation-test",
         )
         db_session.add_all([s1, s2])
 
@@ -467,6 +493,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
             status="completed",
             subtotal=Decimal("50.00"),
             total_amount=Decimal("50.00"),
+            business_id="biz-validation-test",
         )
         db_session.add(s_recent)
 
@@ -481,6 +508,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_c4_fut = Sale(
         transaction_number="TXN-C4-FUT",
@@ -489,6 +517,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_anchor = Sale(
         transaction_number="TXN-M-ANCHOR",
@@ -497,6 +526,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s_c2_fut, s_c4_fut, s_anchor])
     db_session.commit()
@@ -507,6 +537,7 @@ def test_classification_metrics_confusion_matrix_and_lift(db_session: Session):
         cutoff_date=cutoff,
         buffer_days=3,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert result.scored_customers_count == 4
@@ -540,6 +571,7 @@ def test_empty_dataset_and_undefined_metrics(db_session: Session):
         cutoff_date=cutoff,
         buffer_days=7,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert result.total_customers_evaluated == 0
@@ -564,6 +596,7 @@ def test_multi_cutoff_validation_summary_and_overlapping_notice(db_session: Sess
         city="Dallas",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -575,6 +608,7 @@ def test_multi_cutoff_validation_summary_and_overlapping_notice(db_session: Sess
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-MC-02",
@@ -583,6 +617,7 @@ def test_multi_cutoff_validation_summary_and_overlapping_notice(db_session: Sess
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     # Long future anchor ensuring complete follow-up across cutoffs
     s_anchor = Sale(
@@ -592,6 +627,7 @@ def test_multi_cutoff_validation_summary_and_overlapping_notice(db_session: Sess
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2, s_anchor])
     db_session.commit()
@@ -607,6 +643,7 @@ def test_multi_cutoff_validation_summary_and_overlapping_notice(db_session: Sess
         cutoff_dates=cutoffs,
         buffer_days=3,
         horizon_days=30,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert summary.cutoffs_evaluated == 3
@@ -632,6 +669,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         city="Miami",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     # Customer 2: One-time buyer (insufficient history when fallback disabled)
     c_insuff = Customer(
@@ -641,6 +679,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         city="Miami",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add_all([c_scored, c_insuff])
     db_session.flush()
@@ -652,6 +691,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-SC-02",
@@ -660,6 +700,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_single = Sale(
         transaction_number="TXN-IN-01",
@@ -668,6 +709,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_anchor = Sale(
         transaction_number="TXN-IN-ANCHOR",
@@ -676,6 +718,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2, s_single, s_anchor])
     db_session.commit()
@@ -688,6 +731,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         buffer_days=3,
         horizon_days=60,
         cadence_config=cfg,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert result.total_customers_evaluated == 2
@@ -716,6 +760,7 @@ def test_insufficient_history_customers_tracked_separately_from_scored_metrics(
         buffer_days=3,
         horizon_days=60,
         cadence_config=CadenceConfig(use_segment_fallback=True),
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
     assert res_fallback_enabled.scored_customers_count == 1
     assert res_fallback_enabled.insufficient_history_count == 1
@@ -736,6 +781,7 @@ def test_authoritative_ingestion_watermark_enforcement(db_session: Session):
         city="Denver",
         customer_segment="Corporate",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -747,6 +793,7 @@ def test_authoritative_ingestion_watermark_enforcement(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-WM-02",
@@ -755,6 +802,7 @@ def test_authoritative_ingestion_watermark_enforcement(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     # Stray order in database far into the future (e.g. July)
     s_far = Sale(
@@ -764,6 +812,7 @@ def test_authoritative_ingestion_watermark_enforcement(db_session: Session):
         status="completed",
         subtotal=Decimal("100.00"),
         total_amount=Decimal("100.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2, s_far])
     db_session.commit()
@@ -777,6 +826,7 @@ def test_authoritative_ingestion_watermark_enforcement(db_session: Session):
         buffer_days=7,
         horizon_days=60,
         ingestion_watermark=datetime(2023, 2, 28, 23, 59, tzinfo=UTC),
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
     assert res_censored.is_complete_followup is False
     assert res_censored.is_followup_verified is True
@@ -790,6 +840,7 @@ def test_authoritative_ingestion_watermark_enforcement(db_session: Session):
         buffer_days=7,
         horizon_days=60,
         ingestion_watermark=datetime(2023, 4, 15, 23, 59, tzinfo=UTC),
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
     assert res_verified.is_complete_followup is True
     assert res_verified.is_followup_verified is True
@@ -891,6 +942,7 @@ def test_unverified_completeness_flag_and_limitation(db_session: Session):
         city="Phoenix",
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
+        business_id="biz-validation-test",
     )
     db_session.add(c)
     db_session.flush()
@@ -902,6 +954,7 @@ def test_unverified_completeness_flag_and_limitation(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s2 = Sale(
         transaction_number="TXN-UNV-02",
@@ -910,6 +963,7 @@ def test_unverified_completeness_flag_and_limitation(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     s_far = Sale(
         transaction_number="TXN-UNV-FAR",
@@ -918,6 +972,7 @@ def test_unverified_completeness_flag_and_limitation(db_session: Session):
         status="completed",
         subtotal=Decimal("50.00"),
         total_amount=Decimal("50.00"),
+        business_id="biz-validation-test",
     )
     db_session.add_all([s1, s2, s_far])
     db_session.commit()
@@ -928,6 +983,7 @@ def test_unverified_completeness_flag_and_limitation(db_session: Session):
         cutoff_date=cutoff,
         buffer_days=7,
         horizon_days=60,
+        context=AnalysisContext(business_id="biz-validation-test"),
     )
 
     assert result.is_complete_followup is True

@@ -17,7 +17,7 @@ def test_inventory_overview(multi_period_db: Session):
     # Product 1 (SKU-A): unit_cost = 15.00, stock = 50, threshold = 10 -> valuation = 750.00 (in_stock)
     # Product 2 (SKU-B): unit_cost = 6.00, stock = 3, threshold = 10 -> valuation = 18.00 (low_stock)
 
-    overview = InventoryStockAnalyzer.evaluate(multi_period_db)
+    overview = InventoryStockAnalyzer.evaluate(multi_period_db, business_id="biz_test_suite")
 
     assert overview.total_skus == 2
     assert overview.total_physical_units == 53
@@ -31,6 +31,7 @@ def test_inventory_overview(multi_period_db: Session):
 def test_inventory_turnover(multi_period_db: Session):
     """Verify inventory turnover ratio and DSI calculation."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
     )

@@ -1,6 +1,12 @@
 """ORM models package for NEXUS business domain."""
 
+from app.models.authorization import MerchantAuthorizationRecord
 from app.models.base import Base, TimestampMixin
+from app.models.connector import (
+    ConnectorSyncCheckpoint,
+    ConnectorWebhookInbox,
+    TenantConnectorCredential,
+)
 from app.models.continuous import (
     ContinuousFinding,
     FindingFeedback,
@@ -8,11 +14,18 @@ from app.models.continuous import (
 )
 from app.models.customer import Customer
 from app.models.expense import Expense
-from app.models.history import AnalysisRun, DecisionRecord
+from app.models.history import AnalysisRun, DecisionAuditEvent, DecisionRecord, GovernanceAuditEvent
 from app.models.inventory import Inventory
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
+from app.models.manifest import ManifestSubmission, TenantTrustedKey
 from app.models.okf import OKFBundleModel, OKFItemModel
 from app.models.product import Product
+from app.models.pulse import (
+    PulseDeliveryLog,
+    PulseGeneratedReport,
+    PulseRecipientPreference,
+    PulseReportSchedule,
+)
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 from app.models.tenant import (
@@ -24,30 +37,166 @@ from app.models.tenant import (
     UploadedDataset,
     UserIdentity,
 )
+from app.models.watermark import TenantIngestionWatermark
+from app.models.finance import (
+    Account,
+    AccountSubtype,
+    AccountType,
+    AccountingPeriod,
+    AssetCategory,
+    AssetStatus,
+    BillPayment,
+    BillStatus,
+    CreditNote,
+    CreditNoteLine,
+    CreditNoteStatus,
+    DepreciationMethod,
+    DepreciationSchedule,
+    FinancialAuditEvent,
+    FixedAsset,
+    InventoryMovement,
+    Invoice,
+    InvoiceLine,
+    InvoicePayment,
+    InvoiceStatus,
+    JournalEntry,
+    JournalEntryStatus,
+    JournalLine,
+    JournalSourceType,
+    MovementReasonCode,
+    MovementStatus,
+    MovementType,
+    NormalBalance,
+    PaymentMethod,
+    PaymentTerms,
+    Supplier,
+    SupplierCreditNote,
+    VendorBill,
+    VendorBillLine,
+    # Phase 4C Financial Intelligence & CFO Engine
+    FinancialBudget,
+    FinancialBudgetLine,
+    FinancialForecast,
+    FinancialForecastItem,
+    FinancialScenario,
+    FinancialScenarioAssumption,
+    FinancialHealthSnapshot,
+    FinancialAnomalyAlert,
+    ValuationModel,
+    CFODecisionRecommendation,
+    # Phase 4D Governance, Quality & Traceability
+    FinanceDataLineage,
+    FinanceForecastActualVariance,
+    FinanceForecastRevision,
+    FinanceForecastAccuracyEvaluation,
+    FinanceQualityGateEvaluation,
+)
+from app.models.bi_unified import (
+    BIExecutiveSnapshot,
+    BIPredictiveTrend,
+)
+from app.models.merchant_onboarding import (
+    MerchantImportApprovalNonce,
+    MerchantImportBatch,
+    MerchantImportMappingTemplate,
+    MerchantImportQuarantineRow,
+)
 
 __all__ = [
+    "Account",
+    "AccountSubtype",
+    "AccountType",
+    "AccountingPeriod",
     "AnalysisRun",
+    "AssetCategory",
+    "AssetStatus",
     "Base",
+    "BillPayment",
+    "BillStatus",
     "Business",
+    "ConnectorSyncCheckpoint",
+    "ConnectorWebhookInbox",
     "ContinuousFinding",
+    "CreditNote",
+    "CreditNoteLine",
+    "CreditNoteStatus",
     "Customer",
+    "DecisionAuditEvent",
     "DecisionRecord",
+    "DepreciationMethod",
+    "DepreciationSchedule",
     "Expense",
+    "FinancialAuditEvent",
     "FindingFeedback",
     "FindingScanRun",
+    "FixedAsset",
+    "GovernanceAuditEvent",
     "IngestionJob",
     "Inventory",
+    "InventoryMovement",
+    "Invoice",
+    "InvoiceLine",
+    "InvoicePayment",
+    "InvoiceStatus",
+    "JournalEntry",
+    "JournalEntryStatus",
+    "JournalLine",
+    "JournalSourceType",
     "KnowledgeChunk",
     "KnowledgeDocument",
+    "ManifestSubmission",
+    "MerchantAuthorizationRecord",
+    "MovementReasonCode",
+    "MovementStatus",
+    "MovementType",
+    "NormalBalance",
     "OKFBundleModel",
     "OKFItemModel",
     "Organization",
     "OrganizationMembership",
+    "PaymentMethod",
+    "PaymentTerms",
     "Product",
+    "PulseDeliveryLog",
+    "PulseGeneratedReport",
+    "PulseRecipientPreference",
+    "PulseReportSchedule",
     "Sale",
     "SaleItem",
+    "Supplier",
+    "SupplierCreditNote",
+    "TenantConnectorCredential",
+    "TenantIngestionWatermark",
     "TenantSemanticModel",
+    "TenantTrustedKey",
     "TimestampMixin",
     "UploadedDataset",
     "UserIdentity",
+    "VendorBill",
+    "VendorBillLine",
+    # Phase 4C Financial Intelligence & CFO Engine
+    "FinancialBudget",
+    "FinancialBudgetLine",
+    "FinancialForecast",
+    "FinancialForecastItem",
+    "FinancialScenario",
+    "FinancialScenarioAssumption",
+    "FinancialHealthSnapshot",
+    "FinancialAnomalyAlert",
+    "ValuationModel",
+    "CFODecisionRecommendation",
+    # Phase 4D Governance, Quality & Traceability
+    "FinanceDataLineage",
+    "FinanceForecastActualVariance",
+    "FinanceForecastRevision",
+    "FinanceForecastAccuracyEvaluation",
+    "FinanceQualityGateEvaluation",
+    # Phase 5 Unified Business Intelligence & Predictive Decision Support
+    "BIExecutiveSnapshot",
+    "BIPredictiveTrend",
+    # Phase 6 Secure Merchant Data Onboarding & Operational Readiness
+    "MerchantImportApprovalNonce",
+    "MerchantImportBatch",
+    "MerchantImportMappingTemplate",
+    "MerchantImportQuarantineRow",
 ]

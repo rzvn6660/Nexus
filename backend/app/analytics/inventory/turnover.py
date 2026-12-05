@@ -42,6 +42,9 @@ class InventoryTurnoverCalculator:
         - Uses current inventory snapshot as proxy for average inventory over the period.
         - Requires a non-zero time interval.
         """
+        if not context or not context.business_id:
+            raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
+
         days = 365.0
         if context.date_from and context.date_to:
             diff = (context.date_to - context.date_from).total_seconds() / 86400.0

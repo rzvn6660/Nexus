@@ -11,11 +11,11 @@ def test_security_sql_injection_attempt_in_query(multi_period_db: Session) -> No
     service = NexusAgentService(multi_period_db)
     # Attacker attempts SQL injection via query string
     malicious_query = "What was revenue'; DROP TABLE sales; --"
-    response = service.run_analysis(malicious_query)
+    response = service.run_analysis(malicious_query, business_id="biz_test_suite")
 
     assert response.status == "completed"
     # Verify sales table is completely intact and accessible
-    res = tool_registry.execute("get_financial_summary", multi_period_db, {})
+    res = tool_registry.execute("get_financial_summary", multi_period_db, {"business_id": "biz_test_suite"})
     assert res.status == "success"
     assert "net_sales" in res.result
 

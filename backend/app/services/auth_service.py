@@ -282,7 +282,8 @@ class AuthService:
         business_name: str | None = None,
         session: Session | None = None,
         db: Session | None = None,
-    ) -> tuple[UserIdentity, Organization, Business, str]:
+        operator_approved: bool = False,
+    ) -> tuple[UserIdentity, Organization, Business]:
         """
         Register a new user, create their root Organization, grant Owner role,
         and provision an initial Business workspace.
@@ -290,6 +291,35 @@ class AuthService:
         s = session or db
         if not s:
             raise ValueError("Database session must be provided.")
+
+        # Controlled Live Merchant Pilot Governance: enforce operator-controlled
+        # provisioning and hard maximum of LIVE_PILOT_MAX_ORGANIZATIONS (default 2).
+        if settings.LIVE_PILOT_MODE:
+            if not settings.LIVE_PILOT_ALLOW_SELF_SIGNUP and not operator_approved:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "Public self-signup is disabled in LIVE_PILOT_MODE. "
+                        "Merchant organizations must be provisioned by an authorized operator "
+                        "after legal agreement, DPA, and written authorization verification."
+                    ),
+                )
+            from sqlalchemy import func as sa_func
+            active_org_count = s.execute(
+                select(sa_func.count(Organization.id)).where(
+                    Organization.status == "active",
+                    Organization.id != "org_system_service",
+                )
+            ).scalar() or 0
+            max_orgs = max(1, min(int(settings.LIVE_PILOT_MAX_ORGANIZATIONS), 2))
+            if active_org_count >= max_orgs:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        f"Live pilot organization capacity reached ({active_org_count}/{max_orgs} active organizations). "
+                        "Onboarding additional organizations is blocked during the controlled 2-organization pilot."
+                    ),
+                )
         clean_email = email.lower().strip()
         name = full_name.strip() if full_name and full_name.strip() else "User"
         if not re.match(r"^[^@]+@[^@]+\.[^@]+$", clean_email):

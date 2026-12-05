@@ -1,0 +1,40 @@
+# ==============================================================================
+# NEXUS — Terraform Input Variables Example for AWS Controlled-Beta
+# Copy this file to terraform.tfvars and customize for your AWS environment.
+# ==============================================================================
+
+aws_region           = "us-east-1"
+environment          = "controlled-beta"
+project_name         = "nexus"
+
+# VPC & Networking
+vpc_cidr             = "10.0.0.0/16"
+availability_zones   = ["us-east-1a", "us-east-1b"]
+
+# Restrict ingress to your company VPN or office CIDR during controlled beta
+allowed_ingress_cidrs = ["0.0.0.0/0"]
+
+# Domain & SSL (Provide valid ACM certificate ARN when ready for HTTPS domain)
+domain_name         = "beta.nexus.internal"
+acm_certificate_arn = "" # e.g. "arn:aws:acm:us-east-1:123456789012:certificate/uuid"
+
+# Sizing for Controlled-Beta (Cost-optimized)
+db_instance_class        = "db.t4g.medium"
+db_allocated_storage     = 50
+db_max_allocated_storage = 200
+db_multi_az              = false # Set true for high availability production
+db_backup_retention_days = 7
+
+redis_node_type       = "cache.t4g.small"
+redis_num_cache_nodes = 1
+
+api_cpu               = 1024 # 1 vCPU
+api_memory            = 2048 # 2 GB
+api_desired_count     = 2
+
+scheduler_cpu         = 512  # 0.5 vCPU
+scheduler_memory      = 1024 # 1 GB
+
+backend_image_tag     = "v0.1.0-beta"
+frontend_image_tag    = "v0.1.0-beta"
+

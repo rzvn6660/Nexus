@@ -31,6 +31,7 @@ from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 from app.models.inventory import Inventory
 from app.models.expense import Expense
+from app.models.tenant import Business, IngestionJob, Organization, TenantSemanticModel, UploadedDataset
 
 from app.agents.service import NexusAgentService
 from app.rag.semantic.ontology import SemanticResolver
@@ -59,8 +60,16 @@ def create_evaluation_database() -> Session:
 
     now_utc = datetime.now(timezone.utc)
 
+    org = Organization(id="org_eval_harness", name="Eval Harness Org", slug="eval-harness-org")
+    session.add(org)
+    session.flush()
+    biz = Business(id="biz_eval_harness", organization_id=org.id, name="Eval Harness Biz", status="active")
+    session.add(biz)
+    session.flush()
+
     # 1. Customers
     c1 = Customer(
+        business_id="biz_eval_harness",
         customer_code="CUST-001",
         name="Acme Corp",
         email="corp@acme.com",
@@ -71,6 +80,7 @@ def create_evaluation_database() -> Session:
         updated_at=now_utc,
     )
     c2 = Customer(
+        business_id="biz_eval_harness",
         customer_code="CUST-002",
         name="Retail Buyer Jane",
         email="jane@example.com",
@@ -85,6 +95,7 @@ def create_evaluation_database() -> Session:
 
     # 2. Products
     p1 = Product(
+        business_id="biz_eval_harness",
         sku="SKU-A",
         name="Pro Audio Cable #1",
         category="Electronics",
@@ -96,6 +107,7 @@ def create_evaluation_database() -> Session:
         updated_at=now_utc,
     )
     p2 = Product(
+        business_id="biz_eval_harness",
         sku="SKU-B",
         name="Gadget B",
         category="Electronics",
@@ -107,6 +119,7 @@ def create_evaluation_database() -> Session:
         updated_at=now_utc,
     )
     p3 = Product(
+        business_id="biz_eval_harness",
         sku="SKU-OFF-0002",
         name="Desk Organizer Box #2",
         category="Office Supplies",
@@ -122,6 +135,7 @@ def create_evaluation_database() -> Session:
 
     # 3. Inventory
     inv1 = Inventory(
+        business_id="biz_eval_harness",
         product_id=p1.id,
         stock_quantity=80,
         reorder_threshold=15,
@@ -130,6 +144,7 @@ def create_evaluation_database() -> Session:
         updated_at=now_utc,
     )
     inv2 = Inventory(
+        business_id="biz_eval_harness",
         product_id=p2.id,
         stock_quantity=3,  # Low stock alert
         reorder_threshold=10,
@@ -138,6 +153,7 @@ def create_evaluation_database() -> Session:
         updated_at=now_utc,
     )
     inv3 = Inventory(
+        business_id="biz_eval_harness",
         product_id=p3.id,
         stock_quantity=4,  # Low stock
         reorder_threshold=15,
@@ -151,6 +167,7 @@ def create_evaluation_database() -> Session:
     # 4. Multi-period Sales & SaleItems
     # May 2023 (Baseline)
     s1 = Sale(
+        business_id="biz_eval_harness",
         transaction_number="TXN-202305-01",
         customer_id=c1.id,
         transaction_date=datetime(2023, 5, 10, 10, 0, tzinfo=timezone.utc),
@@ -177,6 +194,7 @@ def create_evaluation_database() -> Session:
     session.add(i1)
 
     s2 = Sale(
+        business_id="biz_eval_harness",
         transaction_number="TXN-202305-02",
         customer_id=c2.id,
         transaction_date=datetime(2023, 5, 20, 14, 0, tzinfo=timezone.utc),
@@ -204,6 +222,7 @@ def create_evaluation_database() -> Session:
 
     # August 2024 / June 2023 (Reference Periods)
     s3 = Sale(
+        business_id="biz_eval_harness",
         transaction_number="TXN-202408-01",
         customer_id=c1.id,
         transaction_date=datetime(2024, 8, 5, 11, 0, tzinfo=timezone.utc),
@@ -230,6 +249,7 @@ def create_evaluation_database() -> Session:
     session.add(i3)
 
     s4 = Sale(
+        business_id="biz_eval_harness",
         transaction_number="TXN-202408-02",
         customer_id=c1.id,
         transaction_date=datetime(2024, 8, 20, 16, 0, tzinfo=timezone.utc),
@@ -262,6 +282,7 @@ def create_evaluation_database() -> Session:
         qty = base_qty[month_idx - 1]
         amt = Decimal(str(qty * 35))
         sf = Sale(
+            business_id="biz_eval_harness",
             transaction_number=f"TXN-FCST-2023{month_idx:02d}",
             customer_id=c1.id,
             transaction_date=dt,
@@ -289,6 +310,7 @@ def create_evaluation_database() -> Session:
 
     # 5. Expenses
     exp1 = Expense(
+        business_id="biz_eval_harness",
         expense_date=date(2024, 8, 1),
         category="Rent",
         description="Warehouse Rent",
@@ -298,6 +320,44 @@ def create_evaluation_database() -> Session:
         updated_at=now_utc,
     )
     session.add(exp1)
+
+    ds = UploadedDataset(
+        business_id="biz_eval_harness",
+        organization_id="org_eval_harness",
+        filename="eval_seed.csv",
+        file_type="csv",
+        storage_key="eval/eval_seed.csv",
+        file_size_bytes=1024,
+        readiness_status="READY",
+    )
+    session.add(ds)
+    session.flush()
+    session.add(
+        IngestionJob(
+            organization_id="org_eval_harness",
+            business_id="biz_eval_harness",
+            dataset_id=ds.id,
+            status="COMPLETED",
+        )
+    )
+    session.flush()
+
+    from app.services.tenant_semantic_service import TenantSemanticService
+
+    rev = TenantSemanticService.generate_business_understanding(
+        business_id="biz_eval_harness",
+        organization_id="org_eval_harness",
+        db=session,
+        source_dataset_id=ds.id,
+    )
+    if rev.status != "ACTIVE":
+        TenantSemanticService.approve_revision(
+            revision_id=rev.id,
+            business_id="biz_eval_harness",
+            reviewer_user_id="eval-reviewer",
+            reviewer_email="eval@test.local",
+            db=session,
+        )
 
     session.commit()
     return session
@@ -390,6 +450,7 @@ class EvaluationRunner:
                     explanation_level="manager",
                     reference_date=ref_date,
                     is_investigation=is_inv,
+                    business_id=case.get("business_id", "biz_eval_harness"),
                 )
 
                 actual_intent = resp.intent

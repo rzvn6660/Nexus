@@ -89,7 +89,7 @@ def _generate_realistic_retail_csv() -> str:
     - Seasonal surge in December (holiday gift baskets, beans, grinders)
     - Commercial adjustments (customer return of broken mug, order cancellation)
     """
-    lines = ["order_id,order_date,amount,channel,notes"]
+    lines = ["order_id,order_date,amount,channel,notes,customer_code"]
 
     # 6 months of daily representative transactions
     order_num = 1
@@ -124,7 +124,7 @@ def _generate_realistic_retail_csv() -> str:
                 amt = 15.00
                 note = "clearance accessory"
 
-            lines.append(f"NWD-{order_num:04d},{date_val},{amt:.2f},{channel},{note}")
+            lines.append(f"NWD-{order_num:04d},{date_val},{amt:.2f},{channel},{note},CUST-NWD-001")
             order_num += 1
 
     return "\n".join(lines) + "\n"
@@ -187,8 +187,23 @@ class TestPhase23_5_BusinessOwnerAcceptance:
         assert empty_runs.status_code == 200
         assert empty_runs.json() == []
 
-    def test_02_dataset_upload_and_ingestion(self, client: TestClient):
+    def test_02_dataset_upload_and_ingestion(self, client: TestClient, db_session: Session):
         """2. Dataset upload + ingestion with realistic retail data."""
+        from datetime import date as _date
+        from app.models.customer import Customer as _Customer
+        db_session.add(
+            _Customer(
+                business_id=TestPhase23_5_BusinessOwnerAcceptance.elena_biz_id,
+                customer_code="CUST-NWD-001",
+                name="Northwind Synthetic Customer",
+                email="customer@northwindprovisions.com",
+                city="Portland",
+                customer_segment="Retail",
+                acquisition_date=_date(2025, 1, 1),
+            )
+        )
+        db_session.commit()
+
         headers = {
             "Authorization": f"Bearer {TestPhase23_5_BusinessOwnerAcceptance.elena_token}",
             "X-Business-ID": TestPhase23_5_BusinessOwnerAcceptance.elena_biz_id,
@@ -209,7 +224,7 @@ class TestPhase23_5_BusinessOwnerAcceptance:
         up_data = upload_res.json()
 
         assert up_data["row_count"] == 180
-        assert up_data["column_count"] == 5
+        assert up_data["column_count"] == 6
         assert up_data["readiness_status"] in ["ready", "READY", "ready_with_warnings"]
         assert up_data["readiness_score"] >= 80
 
@@ -564,8 +579,27 @@ class TestPhase23_5_BusinessOwnerAcceptance:
         assert tampered_res.status_code in [403, 404]
 
         # 9f. CRITICAL DATA ISOLATION: Marcus's analytics must NOT include Elena's sales!
-        # Upload a separate small dataset for Marcus (3 rows = $300 total)
-        marcus_csv = "order_id,date,amount,channel\nBHS-001,2026-01-10,100.00,Direct\nBHS-002,2026-01-11,100.00,Direct\nBHS-003,2026-01-12,100.00,Direct\n"
+        # Seed Marcus's synthetic identified customer and upload a separate small dataset (3 rows = $300 total)
+        from datetime import date as _date
+        from app.models.customer import Customer as _Customer
+        db_session.add(
+            _Customer(
+                business_id=m_data["business"]["id"],
+                customer_code="CUST-BHS-001",
+                name="Bay Harbor Synthetic Customer",
+                email="customer@bayharborseafood.com",
+                city="Miami",
+                customer_segment="Retail",
+                acquisition_date=_date(2026, 1, 1),
+            )
+        )
+        db_session.commit()
+        marcus_csv = (
+            "order_id,date,amount,channel,customer_code\n"
+            "BHS-001,2026-01-10,100.00,Direct,CUST-BHS-001\n"
+            "BHS-002,2026-01-11,100.00,Direct,CUST-BHS-001\n"
+            "BHS-003,2026-01-12,100.00,Direct,CUST-BHS-001\n"
+        )
         up_m = client.post(
             "/api/v1/gateway/upload",
             files={"file": ("seafood.csv", io.BytesIO(marcus_csv.encode("utf-8")), "text/csv")},

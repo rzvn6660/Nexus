@@ -517,13 +517,32 @@ def test_14_dataset_semantic_update_via_gateway(
     client: TestClient, tenant_fixture: dict[str, Any], db_session: Session
 ) -> None:
     """14. Ingesting new data updates Business Understanding record counts."""
+    from datetime import date as _date
+    from app.models.customer import Customer as _Customer
     token_a = tenant_fixture["token_a"]
     biz_a = tenant_fixture["biz_a"]
 
+    existing_cust = db_session.execute(
+        select(_Customer).where(_Customer.business_id == biz_a.id, _Customer.customer_code == "CUST-SEM-A1")
+    ).scalar_one_or_none()
+    if existing_cust is None:
+        db_session.add(
+            _Customer(
+                business_id=biz_a.id,
+                customer_code="CUST-SEM-A1",
+                name="Semantic Synthetic Customer A",
+                email="sema1@tenant-a.local",
+                city="Chicago",
+                customer_segment="Retail",
+                acquisition_date=_date(2025, 1, 1),
+            )
+        )
+        db_session.commit()
+
     csv_data = (
-        "transaction_id,transaction_date,total_amount,payment_method,channel\n"
-        "TX-201,2025-02-01,310.00,Credit Card,Online\n"
-        "TX-202,2025-02-02,420.00,Debit Card,In-Store\n"
+        "transaction_id,transaction_date,total_amount,payment_method,channel,customer_code\n"
+        "TX-201,2025-02-01,310.00,Credit Card,Online,CUST-SEM-A1\n"
+        "TX-202,2025-02-02,420.00,Debit Card,In-Store,CUST-SEM-A1\n"
     )
     files = {"file": ("sales_batch2.csv", io.BytesIO(csv_data.encode("utf-8")), "text/csv")}
     upload_res = client.post(
@@ -712,12 +731,27 @@ def test_20_end_to_end_customer_semantic_journey(
         business_id=biz.id,
     )
 
-    # 2. Upload CSV
+    # 2. Seed synthetic customer & Upload CSV
+    from datetime import date as _date
+    from app.models.customer import Customer as _Customer
+    db_session.add(
+        _Customer(
+            business_id=biz.id,
+            customer_code="CUST-E2E-SEM1",
+            name="E2E Semantic Synthetic Customer",
+            email="e2esem@retailcorp.com",
+            city="Chicago",
+            customer_segment="Retail",
+            acquisition_date=_date(2025, 1, 1),
+        )
+    )
+    db_session.commit()
+
     csv_content = (
-        "transaction_id,transaction_date,total_amount,payment_method,channel\n"
-        "TX-901,2025-08-01,500.00,Credit Card,Online\n"
-        "TX-902,2025-08-15,350.00,Cash,Retail Store\n"
-        "TX-903,2025-08-30,650.00,Debit Card,Online\n"
+        "transaction_id,transaction_date,total_amount,payment_method,channel,customer_code\n"
+        "TX-901,2025-08-01,500.00,Credit Card,Online,CUST-E2E-SEM1\n"
+        "TX-902,2025-08-15,350.00,Cash,Retail Store,CUST-E2E-SEM1\n"
+        "TX-903,2025-08-30,650.00,Debit Card,Online,CUST-E2E-SEM1\n"
     )
     files = {"file": ("august_sales.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
     upload_res = client.post(

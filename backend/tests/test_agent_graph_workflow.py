@@ -14,6 +14,7 @@ def test_agent_workflow_single_tool_revenue_lookup(multi_period_db: Session) -> 
         query="What was our revenue in August 2024?",
         explanation_level="manager",
         reference_date=ref,
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"
@@ -34,6 +35,7 @@ def test_agent_workflow_multi_step_diagnostic(multi_period_db: Session) -> None:
         query="Why did revenue change and which category contributed most?",
         explanation_level="analyst",
         reference_date=ref,
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"
@@ -51,6 +53,7 @@ def test_agent_workflow_unsupported_request(multi_period_db: Session) -> None:
     response = service.run_analysis(
         query="Can you tell me a joke about finance?",
         explanation_level="simple",
+        business_id="biz_test_suite",
     )
 
     assert response.status == "unsupported"
@@ -65,6 +68,7 @@ def test_agent_workflow_clarification_path(multi_period_db: Session) -> None:
     response = service.run_analysis(
         query="   ",
         explanation_level="manager",
+        business_id="biz_test_suite",
     )
 
     assert response.status == "clarification_needed"
@@ -78,6 +82,7 @@ def test_agent_workflow_inventory_overview(multi_period_db: Session) -> None:
     response = service.run_analysis(
         query="What is our current inventory valuation and stock status?",
         explanation_level="manager",
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"

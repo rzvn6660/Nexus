@@ -31,8 +31,8 @@ class Product(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     subcategory: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
-    unit_cost: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, doc="Cost of Goods Sold (COGS) per unit"
+    unit_cost: Mapped[Optional[Decimal]] = mapped_column(
+        Numeric(12, 2), nullable=True, default=None, doc="Cost of Goods Sold (COGS) per unit (None if unknown/unprovided)"
     )
     selling_price: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, doc="Base retail catalog selling price"

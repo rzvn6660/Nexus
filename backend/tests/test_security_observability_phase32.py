@@ -54,7 +54,7 @@ def test_idor_cross_tenant_access_blocked_and_logged(db_session, caplog) -> None
     db_session.add(mem_b)
     db_session.commit()
 
-    user_b = UserIdentity(id=user_b_id, email="user_b@example.com")
+    user_b = UserIdentity(id=user_b_id, email="user_b@example.com", is_active=True, is_verified=True)
 
     auth_logger = logging.getLogger("app.core.auth")
     auth_logger.disabled = False
