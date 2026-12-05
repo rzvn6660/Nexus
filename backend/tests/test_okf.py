@@ -573,7 +573,7 @@ class TestOKFAgentIntegration:
         """Without OKF context, NEXUS functions normally using core data and semantic layer."""
         from app.agents.service import NexusAgentService
         service = NexusAgentService(seeded_db_session)
-        response = service.run_analysis("What was our net revenue last month?")
+        response = service.run_analysis("What was our net revenue last month?", business_id="biz_test_suite")
 
         assert response.status == "completed"
         assert response.semantic_context is not None
@@ -587,7 +587,7 @@ class TestOKFAgentIntegration:
         OKFService.import_bundle(SAMPLE_VALID_BUNDLE_MD, seeded_db_session, sync_rag=True)
 
         service = NexusAgentService(seeded_db_session)
-        response = service.run_analysis("What does repeat customer mean in our business?")
+        response = service.run_analysis("What does repeat customer mean in our business?", business_id="biz_test_suite")
 
         assert response.status == "completed"
         # Definitional inquiry should not require arithmetic tool execution
@@ -614,6 +614,7 @@ class TestOKFAgentIntegration:
                 business_domain="customer",
                 source="policy_a.md",
             ),
+            business_id="biz_test_suite",
         )
         # Document 2: 3 orders
         ingest_service.ingest_text(
@@ -624,10 +625,11 @@ class TestOKFAgentIntegration:
                 business_domain="customer",
                 source="policy_b.md",
             ),
+            business_id="biz_test_suite",
         )
 
         agent_service = NexusAgentService(seeded_db_session)
-        response = agent_service.run_analysis("What is our definition of repeat customer?")
+        response = agent_service.run_analysis("What is our definition of repeat customer?", business_id="biz_test_suite")
 
         assert response.status == "completed"
         # Conflict should be surfaced in final answer or state
@@ -642,7 +644,7 @@ class TestOKFAgentIntegration:
         OKFService.import_bundle(SAMPLE_VALID_BUNDLE_MD, seeded_db_session, sync_rag=True)
 
         service = NexusAgentService(seeded_db_session)
-        response = service.run_analysis("What was our net revenue last month?")
+        response = service.run_analysis("What was our net revenue last month?", business_id="biz_test_suite")
 
         assert response.status == "completed"
         assert "get_financial_summary" in response.tools_used

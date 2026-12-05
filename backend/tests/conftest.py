@@ -37,7 +37,7 @@ from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 from app.models.inventory import Inventory
 from app.models.expense import Expense
-from app.models.tenant import Business, Organization
+from app.models.tenant import Business, IngestionJob, Organization, TenantSemanticModel, UploadedDataset
 from app.main import create_application
 
 # Dedicated in-memory SQLite engine for unit tests
@@ -211,6 +211,59 @@ def authenticated_client(api_client: TestClient, auth_headers: dict[str, str]) -
     return api_client
 
 
+def _ensure_active_workspace_readiness(
+    db_session: Session, org_id: str, biz_id: str
+) -> None:
+    """Seed an active semantic model and completed dataset/job for test workspace readiness."""
+    from app.services.tenant_semantic_service import TenantSemanticService
+
+    ds = db_session.execute(
+        select(UploadedDataset).where(UploadedDataset.business_id == biz_id)
+    ).scalar_one_or_none()
+    if not ds:
+        ds = UploadedDataset(
+            business_id=biz_id,
+            organization_id=org_id,
+            filename="test_seed.csv",
+            file_type="csv",
+            storage_key=f"test/{biz_id}_seed.csv",
+            file_size_bytes=1024,
+            readiness_status="READY",
+        )
+        db_session.add(ds)
+        db_session.flush()
+        db_session.add(
+            IngestionJob(
+                organization_id=org_id,
+                business_id=biz_id,
+                dataset_id=ds.id,
+                status="COMPLETED",
+            )
+        )
+        db_session.flush()
+
+    if not db_session.execute(
+        select(TenantSemanticModel).where(
+            TenantSemanticModel.business_id == biz_id,
+            TenantSemanticModel.status == "ACTIVE",
+        )
+    ).scalar_one_or_none():
+        rev = TenantSemanticService.generate_business_understanding(
+            business_id=biz_id,
+            organization_id=org_id,
+            db=db_session,
+            source_dataset_id=ds.id,
+        )
+        if rev.status != "ACTIVE":
+            TenantSemanticService.approve_revision(
+                revision_id=rev.id,
+                business_id=biz_id,
+                reviewer_user_id="test-reviewer",
+                reviewer_email="reviewer@test.local",
+                db=db_session,
+            )
+
+
 @pytest.fixture(scope="function")
 def seeded_db_session(db_session: Session) -> Session:
     """Populate test database with a small representative retail dataset."""
@@ -358,6 +411,7 @@ def seeded_db_session(db_session: Session) -> Session:
         updated_at=now_utc,
     )
     db_session.add(exp1)
+    _ensure_active_workspace_readiness(db_session, "org_test_suite", "biz_test_suite")
 
     db_session.commit()
     return db_session
@@ -578,6 +632,8 @@ def multi_period_db(db_session: Session) -> Session:
         recurring=True,
     )
     db_session.add_all([exp_may, exp_june])
+    _ensure_active_workspace_readiness(db_session, "org_test_suite", "biz_test_suite")
+
     db_session.commit()
     return db_session
 
@@ -691,6 +747,7 @@ def predictive_db_session(db_session: Session) -> Session:
             line_total=subtotal2,
         )
         db_session.add_all([item1, item2])
+    _ensure_active_workspace_readiness(db_session, "org_test_suite", "biz_test_suite")
 
     db_session.commit()
     return db_session

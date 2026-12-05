@@ -23,7 +23,7 @@ from app.models.sale import Sale
 # ---------------------------------------------------------------------------
 
 
-def _make_engine(db: Session, business_id=None) -> InvestigationEngine:
+def _make_engine(db: Session, business_id="biz_test_suite") -> InvestigationEngine:
     return InvestigationEngine(db, business_id=business_id)
 
 
@@ -104,6 +104,7 @@ class TestRecalibrateDatesForTenantData:
     def test_january_recalibration_wraps_to_december_prior_year(self, db_session: Session):
         """January as anchor month -> comparison wraps back to December of previous year."""
         c = Customer(
+            business_id="biz-jan-test",
             customer_code="CUST-JAN",
             name="Jan Tester",
             email="jan@test.com",
@@ -114,6 +115,7 @@ class TestRecalibrateDatesForTenantData:
         db_session.add(c)
         db_session.flush()
         s = Sale(
+            business_id="biz-jan-test",
             transaction_number="TXN-JAN-01",
             customer_id=c.id,
             transaction_date=datetime(2023, 1, 15, tzinfo=timezone.utc),
@@ -126,7 +128,7 @@ class TestRecalibrateDatesForTenantData:
         db_session.add(s)
         db_session.commit()
 
-        engine = _make_engine(db_session)
+        engine = _make_engine(db_session, business_id="biz-jan-test")
         resolved = {
             "date_from": "2025-09-01",
             "date_to": "2025-09-30",

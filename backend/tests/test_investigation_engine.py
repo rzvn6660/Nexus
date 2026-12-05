@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 def test_investigation_engine_end_to_end_revenue_decline(multi_period_db: Session):
     """Verify full multi-step diagnostic investigation against multi-period test database."""
-    engine = InvestigationEngine(multi_period_db)
+    engine = InvestigationEngine(multi_period_db, business_id="biz_test_suite")
     ref = date(2023, 8, 1)
 
     response = engine.investigate(
@@ -39,7 +39,7 @@ def test_investigation_engine_end_to_end_revenue_decline(multi_period_db: Sessio
 
 def test_investigation_engine_clarification_on_ambiguous_term(multi_period_db: Session):
     """Verify semantic ambiguity stops investigation cleanly and requests clarification."""
-    engine = InvestigationEngine(multi_period_db)
+    engine = InvestigationEngine(multi_period_db, business_id="biz_test_suite")
     response = engine.investigate(
         query="Why did our turnover fall?",
         explanation_level="manager",
@@ -73,7 +73,7 @@ def test_investigation_api_endpoint(authenticated_client: TestClient, multi_peri
 
 def test_investigation_profit_decline_strategy(multi_period_db: Session):
     """Verify profit decline investigation executes expense and PVM analytics."""
-    engine = InvestigationEngine(multi_period_db)
+    engine = InvestigationEngine(multi_period_db, business_id="biz_test_suite")
     ref = date(2024, 9, 1)
 
     response = engine.investigate(

@@ -34,6 +34,7 @@ def test_agent_workflow_routes_to_forecasting(predictive_db_session):
     response = service.run_analysis(
         query="Forecast revenue for the next 3 months",
         explanation_level="manager",
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"
@@ -51,6 +52,7 @@ def test_agent_workflow_preserves_simple_analytics(multi_period_db):
         query="What was our revenue in August 2024?",
         explanation_level="manager",
         reference_date=date(2024, 9, 1),
+        business_id="biz_test_suite",
     )
 
     assert response.status == "completed"
