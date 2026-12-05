@@ -1,0 +1,476 @@
+{
+  "provenance": "SYNTHETIC",
+  "is_real_accounting_evidence": false,
+  "total_businesses": 58,
+  "profile_counts": {
+    "MEDIUM": 3,
+    "SMALL": 54,
+    "COMPLEX": 1
+  },
+  "businesses": [
+    {
+      "business_id": "1650b100-913f-4670-a091-dfffa1a56d5a",
+      "business_name": "Apex Global Retail Pilot 2ea5c1ce",
+      "currency": "USD",
+      "profile": "MEDIUM",
+      "provenance": "SYNTHETIC",
+      "seed": 1
+    },
+    {
+      "business_id": "biz_demo_b1ee8ed1",
+      "business_name": "Apex Outfitters Demo Store",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 2
+    },
+    {
+      "business_id": "ab044b1a-835a-4a38-bf45-62fe38624151",
+      "business_name": "Apex Specialty Commerce 64ea641d",
+      "currency": "USD",
+      "profile": "MEDIUM",
+      "provenance": "SYNTHETIC",
+      "seed": 3
+    },
+    {
+      "business_id": "4da21278-ffbb-436f-bc72-fb163f373af1",
+      "business_name": "Apex Specialty Commerce Sandbox Renamed f603ed15",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 4
+    },
+    {
+      "business_id": "4d01476d-ec98-482e-9c93-c5a52ce9ed32",
+      "business_name": "Biz B 9cf557",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 5
+    },
+    {
+      "business_id": "88b6bd49-be5b-4ef5-aefb-8b9ecbead700",
+      "business_name": "Biz B b773c6",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 6
+    },
+    {
+      "business_id": "d21fd50d-a94a-44ec-8e60-661f312331c2",
+      "business_name": "Biz B e6bd22",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 7
+    },
+    {
+      "business_id": "c38d2171-ef11-4a24-a954-2cec895818a9",
+      "business_name": "Competitor Business 79112a91",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 8
+    },
+    {
+      "business_id": "ea76d309-aecf-4a1a-95fd-79d6336c3f73",
+      "business_name": "Competitor Business 9858ee5c",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 9
+    },
+    {
+      "business_id": "biz-e2e-6cf6f8ee",
+      "business_name": "E2E Synthetic Business 6cf6f8ee",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 10
+    },
+    {
+      "business_id": "a65c59f1-d1c1-47c3-8cf5-f8987c28efa3",
+      "business_name": "Harbor & Thread \u2014 NEXUS Synthetic Pilot",
+      "currency": "AED",
+      "profile": "COMPLEX",
+      "provenance": "SYNTHETIC",
+      "seed": 11
+    },
+    {
+      "business_id": "70a53a1b-27c0-4980-92ba-6cbe315c626d",
+      "business_name": "Northstar Fashion & Retail \u2014 NEXUS Sandbox",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 12
+    },
+    {
+      "business_id": "a40d3df0-7a28-4b93-b722-3f6090eb985d",
+      "business_name": "PG Retail 0054d2",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 13
+    },
+    {
+      "business_id": "0ab9afec-f713-4b36-90a4-32a3b8c86317",
+      "business_name": "PG Retail 085eda",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 14
+    },
+    {
+      "business_id": "e1391a2d-57f6-4de2-895d-613ebbbf1a30",
+      "business_name": "PG Retail 087691",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 15
+    },
+    {
+      "business_id": "9e8a620f-246a-4bcf-a2cc-be114b9dfe66",
+      "business_name": "PG Retail 0949ff",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 16
+    },
+    {
+      "business_id": "a6a9a672-d6c3-438e-b414-426f534f565a",
+      "business_name": "PG Retail 202c9b",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 17
+    },
+    {
+      "business_id": "6bfd95da-5e8d-466a-9ecd-a0220c74166d",
+      "business_name": "PG Retail 2d5db8",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 18
+    },
+    {
+      "business_id": "7314fafe-1bfe-4096-b425-e60733f4f0ec",
+      "business_name": "PG Retail 393dd7",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 19
+    },
+    {
+      "business_id": "0b1413cd-ceeb-4df3-ab91-4a720bcf2072",
+      "business_name": "PG Retail 3bdfb3",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 20
+    },
+    {
+      "business_id": "ec2a7c6d-cd1f-47dd-bc4c-4ab0c9a2d25f",
+      "business_name": "PG Retail 3fd9a7",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 21
+    },
+    {
+      "business_id": "bccdd5fa-f387-4cf1-9343-20c0ee88211e",
+      "business_name": "PG Retail 5f6942",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 22
+    },
+    {
+      "business_id": "25ec608f-9ebe-407a-837e-cb3a03d8fa4e",
+      "business_name": "PG Retail 5f8eea",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 23
+    },
+    {
+      "business_id": "c17f4382-f9e0-40fd-b1a7-6354fed1e30a",
+      "business_name": "PG Retail 831f42",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 24
+    },
+    {
+      "business_id": "f541e6b5-2cfb-4fe9-8008-7efcd0b076d6",
+      "business_name": "PG Retail 8e1f93",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 25
+    },
+    {
+      "business_id": "d779802b-ed35-4a91-ba08-6070f6ff57c9",
+      "business_name": "PG Retail 95e531",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 26
+    },
+    {
+      "business_id": "14c00fbb-7d3a-4e3b-94d7-a8dab9984bdd",
+      "business_name": "PG Retail aba54a",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 27
+    },
+    {
+      "business_id": "bf7a53b6-4798-48c8-85bc-62c7057f3af2",
+      "business_name": "PG Retail af1bb4",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 28
+    },
+    {
+      "business_id": "c49cb8ce-4631-48c4-bbb8-b5e3cfa9c814",
+      "business_name": "PG Retail b011f2",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 29
+    },
+    {
+      "business_id": "ec5965e0-8f9a-46a4-bc17-f066022203da",
+      "business_name": "PG Retail b279a8",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 30
+    },
+    {
+      "business_id": "2fd1d663-c2fc-4deb-aa86-44c33abe0c87",
+      "business_name": "PG Retail b4b40e",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 31
+    },
+    {
+      "business_id": "1b5c764d-96ad-4002-8b82-295c479a8bd0",
+      "business_name": "PG Retail c304c9",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 32
+    },
+    {
+      "business_id": "63bd6b70-8593-4979-af0a-ade55e75d741",
+      "business_name": "PG Retail c3d348",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 33
+    },
+    {
+      "business_id": "b2bd6e59-b927-4bd7-a840-1185d7408de2",
+      "business_name": "PG Retail ce98f2",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 34
+    },
+    {
+      "business_id": "298c7a6f-bbdb-485f-8e8d-05a49a190d7e",
+      "business_name": "PG Retail d1d551",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 35
+    },
+    {
+      "business_id": "206f10b5-4e1d-447e-8d3b-9387fb88318c",
+      "business_name": "PG Retail d71300",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 36
+    },
+    {
+      "business_id": "c19dcdbc-1ea2-47ae-8ee9-c354adceedd3",
+      "business_name": "PG Retail e37a45",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 37
+    },
+    {
+      "business_id": "7933223d-546e-496e-837e-56823f2e49c8",
+      "business_name": "PG Retail e3db58",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 38
+    },
+    {
+      "business_id": "1c0de773-dfc1-4441-bc89-be2c4afaf1c7",
+      "business_name": "PG Retail f09950",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 39
+    },
+    {
+      "business_id": "6a11154b-48e2-41cf-bcc9-95853a9002b2",
+      "business_name": "PG Retail f4619d",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 40
+    },
+    {
+      "business_id": "34098b28-79d9-47f1-9b58-9ba84faa9781",
+      "business_name": "PG Retail f964d7",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 41
+    },
+    {
+      "business_id": "6ec149aa-7374-46b0-8d35-5406138cd31b",
+      "business_name": "PG Retail fe1bb0",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 42
+    },
+    {
+      "business_id": "biz-04ca3fe4",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 43
+    },
+    {
+      "business_id": "biz-072429fa",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 44
+    },
+    {
+      "business_id": "biz-206f21ff",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 45
+    },
+    {
+      "business_id": "biz-2b11e36d",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 46
+    },
+    {
+      "business_id": "biz-448eec10",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 47
+    },
+    {
+      "business_id": "biz-47ad89dc",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 48
+    },
+    {
+      "business_id": "biz-60bc6179",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 49
+    },
+    {
+      "business_id": "biz-695d58a0",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 50
+    },
+    {
+      "business_id": "biz-9068d790",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 51
+    },
+    {
+      "business_id": "biz-91453cac",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 52
+    },
+    {
+      "business_id": "biz-92f9ed43",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 53
+    },
+    {
+      "business_id": "biz-cddc610a",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 54
+    },
+    {
+      "business_id": "biz-f98975b8",
+      "business_name": "Remediation Retail",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 55
+    },
+    {
+      "business_id": "biz-syn-c1ac13bd",
+      "business_name": "Synthetic Sandbox Audit Store Ltd",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 56
+    },
+    {
+      "business_id": "biz-b-f98975b8",
+      "business_name": "Tenant B Business",
+      "currency": "USD",
+      "profile": "SMALL",
+      "provenance": "SYNTHETIC",
+      "seed": 57
+    },
+    {
+      "business_id": "biz-synth-val-phase1f",
+      "business_name": "Workspace biz-synth-val-phase1f",
+      "currency": "USD",
+      "profile": "MEDIUM",
+      "provenance": "SYNTHETIC",
+      "seed": 58
+    }
+  ]
+}

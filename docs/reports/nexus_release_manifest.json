@@ -1,0 +1,1877 @@
+{
+  "manifest_metadata": {
+    "schema_version": "1.1.0",
+    "generated_at": "2026-11-09T13:28:56.753714",
+    "repository": "c:\\Users\\rizvi\\nexus",
+    "branch": "feat/phase1g-watermark-migration-rehearsal",
+    "head_commit": "1898cd2 docs(migration): finalize Phase 1G.0 readiness report with verified PostgreSQL 16 CI evidence",
+    "status": "uncommitted_verified_ready_for_review",
+    "release_configuration": "Option 3: Cleanest Product Release",
+    "release_scope": "Zero-Cost Local Developer Release (Docker Compose, PostgreSQL 16.15 Staging, Redis, FastAPI, React Vite)",
+    "target_environment": "Docker Compose Local Staging (PostgreSQL 16.15, Redis 7, Backend FastAPI, Frontend React Vite)"
+  },
+  "summary_metrics": {
+    "total_working_tree_paths": 258,
+    "category_counts": {
+      "Category A (REQUIRED FOR THE NEXT COMMIT)": 183,
+      "Category B (KEEP LOCALLY BUT DO NOT COMMIT)": 75,
+      "Category C (SAFE TO DELETE)": 0,
+      "Category D (NEEDS MY REVIEW)": 0
+    },
+    "action_counts": {
+      "modifications": 42,
+      "additions": 216,
+      "deletions": 0
+    },
+    "category_a_breakdown": {
+      "total_category_a": 183,
+      "tracked_modifications": 42,
+      "untracked_additions": 141,
+      "deletions": 0
+    },
+    "category_a_subsystems": {
+      "Architecture Contracts & Specifications": 3,
+      "Authoritative Milestone Reports": 2,
+      "Automated Test Suites": 47,
+      "Backend Analyst Intelligence Engine": 17,
+      "Backend Application Core, Services & Schemas": 47,
+      "Backend Pulse Automated Reporting Engine": 11,
+      "Backend Source Connectors": 5,
+      "Database Migrations (Alembic 018-023)": 6,
+      "Frontend User Interface (SPA)": 28,
+      "Infrastructure Deployment & Preflight": 1,
+      "Operational Automation Scripts": 11,
+      "Operational Runbooks": 2,
+      "Root Configuration & Docker Compose": 3
+    },
+    "category_b_breakdown": {
+      "excluded_production_environment_template": 1,
+      "excluded_local_example_template": 1,
+      "excluded_aws_terraform_cloud_provisioning": 18,
+      "excluded_intermediate_phase_and_rehearsal_reports": 49,
+      "excluded_task_specific_sprint_reports": 3,
+      "excluded_development_rehearsal_script": 1,
+      "excluded_local_manifest_deliverables": 2,
+      "total_category_b": 75
+    }
+  },
+  "verification_invariants": {
+    "all_paths_exist_on_disk": true,
+    "unique_path_count": 258,
+    "duplicate_path_count": 0,
+    "git_status_reconciliation": "100% exact match against git status --porcelain -uall",
+    "staging_command_line_count": 183
+  },
+  "category_a_files": [
+    {
+      "path": "docs/architecture/authoritative_source_completeness_contract.md",
+      "subsystem": "Architecture Contracts & Specifications",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "docs/architecture/connector_credential_key_management.md",
+      "subsystem": "Architecture Contracts & Specifications",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "docs/architecture/source_connector_interface.md",
+      "subsystem": "Architecture Contracts & Specifications",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "docs/reports/nexus_harbor_thread_synthetic_merchant_acceptance.md",
+      "subsystem": "Authoritative Milestone Reports",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Essential milestone acceptance, trust, cleanup, or release manifest report"
+    },
+    {
+      "path": "docs/reports/nexus_sandbox_merchant_end_to_end_validation.md",
+      "subsystem": "Authoritative Milestone Reports",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Essential milestone acceptance, trust, cleanup, or release manifest report"
+    },
+    {
+      "path": "backend/tests/test_adaptive_analyst_engine.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_analytical_trust_and_certification_hardening.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_analytics_cadence_recalibration.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_analytics_cadence_safety_gates.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_analytics_customer_readiness.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_analytics_watermark.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_config.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_connector_credential_security_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_cross_source_reconciliation_audit_phase1j2_3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_cross_source_reconciliation_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_customer_retention_intelligence.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_data_gateway_customer_resolution.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_end_to_end_production_readiness_phase1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_harbor_thread_synthetic_pilot_acceptance.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_immutable_snapshots_and_historical_verification_phase1j3_2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_kms_production_providers.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_manifest_api_auth_phase1i5.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_merchant_onboarding_governance_finalization.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_multi_source_period_close_rehearsal_phase1j3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_observability_phase32a.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_period_close_evidence_integrity_audit_phase1j3_1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_pulse_channel_settings.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_pulse_management_intelligence.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_readiness_governance_phase1i3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_real_merchant_onboarding_rehearsal.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_sandbox_merchant_end_to_end_validation.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_shopify_adapter_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_shopify_graphql_adapter_phase1j2_4.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_shopify_integration_audit_phase1j2_3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_shopify_webhook_security_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_signed_period_close_manifest.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_source_connector_phase1j1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_source_sync_concurrency_phase1j1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_source_sync_persistence_phase1j1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_source_sync_recovery_phase1j1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_source_sync_security_phase1j1.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_staging_period_close_rehearsal_phase1i2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_stripe_adapter_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_stripe_integration_audit_phase1j2_3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_stripe_settlement_reconciliation_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_stripe_webhook_security_phase1j2.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_watermark_lifecycle_rehearsal_phase1h7.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_watermark_remediation_phase1i4.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_watermark_security_phase1i5.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_webhook_inbox_durability_postgres_phase1j2_3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_webhook_inbox_durability_postgres_phase1j2_4.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/tests/test_writer_enforcement_and_ledger_audit_phase1j3_3.py",
+      "subsystem": "Automated Test Suites",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/__init__.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/base.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/lead_analyst.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/ledger.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/models.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/orchestrator.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/registry.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/service.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/__init__.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/commercial.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/customer.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/diagnostic.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/discovery.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/predictive.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/quality.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/reporting.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/analyst/skills/retention.py",
+      "subsystem": "Backend Analyst Intelligence Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/continuous/scheduler.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/customer/__init__.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/customer/cadence.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/customer/readiness.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/customer/retention.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/customer/safety.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/customer/validation.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/onboarding/__init__.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/onboarding/harbor_thread_generator.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/onboarding/postgres_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/onboarding/sandbox_merchant_generator.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/api/v1/api.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/api/v1/endpoints/analyst.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/api/v1/endpoints/analytics.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/api/v1/endpoints/connectors.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/api/v1/endpoints/gateway.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/api/v1/endpoints/pulse.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/core/config.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/core/kms.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/data/connectors/__init__.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/main.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/models/__init__.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/models/connector.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/models/history.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/models/manifest.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/models/pulse.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/analytics.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/data_gateway.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/manifest.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/period_close_evidence.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/pulse.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/retention.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/schemas/source_sync.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/canonical_dataset_digest_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/cross_source_reconciliation_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/data_gateway_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/historical_evidence_package_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/ingestion_writer_coordinator.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/manifest_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/multi_source_period_close_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/source_sync_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/tenant_certification_policy.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/tenant_readiness_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/watermark_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/services/webhook_inbox_service.py",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/requirements.txt",
+      "subsystem": "Backend Application Core, Services & Schemas",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/insights.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/kpi_catalogue.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/notifications/__init__.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/notifications/base.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/notifications/dispatcher.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/notifications/email.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/notifications/telegram.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/notifications/whatsapp.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/pdf_generator.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/scheduler.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/analytics/pulse/service.py",
+      "subsystem": "Backend Pulse Automated Reporting Engine",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/connectors/__init__.py",
+      "subsystem": "Backend Source Connectors",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/connectors/shopify_adapter.py",
+      "subsystem": "Backend Source Connectors",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/connectors/source_connector_adapter.py",
+      "subsystem": "Backend Source Connectors",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/connectors/stripe_adapter.py",
+      "subsystem": "Backend Source Connectors",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/app/connectors/synthetic_source_adapter.py",
+      "subsystem": "Backend Source Connectors",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/alembic/versions/018_phase1i4_trusted_keys_and_manifest_history.py",
+      "subsystem": "Database Migrations (Alembic 018-023)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/alembic/versions/019_phase1i5_manifest_audit_hardening.py",
+      "subsystem": "Database Migrations (Alembic 018-023)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/alembic/versions/020_phase1j1_connector_persistence_and_checkpoints.py",
+      "subsystem": "Database Migrations (Alembic 018-023)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/alembic/versions/021_phase1j2_webhook_inbox.py",
+      "subsystem": "Database Migrations (Alembic 018-023)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/alembic/versions/022_pulse_reporting_and_automation.py",
+      "subsystem": "Database Migrations (Alembic 018-023)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "backend/alembic/versions/023_analyst_engine_user_id.py",
+      "subsystem": "Database Migrations (Alembic 018-023)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/App.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/common/CadenceSafetyBadge.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/common/DemonstrationModeBanner.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/common/EvidencePanel.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/common/SeasonalCautionBanner.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/layout/AppShell.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/layout/Sidebar.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/layout/TopBar.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/components/settings/NotificationChannelHub.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/context/ThemeContext.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/index.css",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/main.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/AnalystStudioPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/AnalyticsPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/ConnectorsPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/DataPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/OnboardingPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/OverviewPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/PulsePage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/RetentionPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/pages/SettingsPage.tsx",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/services/analyst.ts",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/services/analytics.ts",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/services/auth.ts",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/services/connectors.ts",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/services/pulse.ts",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/src/types/api.ts",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "frontend/tailwind.config.js",
+      "subsystem": "Frontend User Interface (SPA)",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "infra/deployment/verify_production_readiness.py",
+      "subsystem": "Infrastructure Deployment & Preflight",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/backup_local.ps1",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/backup_local.sh",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/restore_local.ps1",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/restore_local.sh",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/seed_demo_business.py",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/seed_harbor_thread_pilot.py",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/start_local.ps1",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/start_local.sh",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/stop_local.ps1",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/stop_local.sh",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "scripts/verify_harbor_thread_browser.py",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "docs/runbooks/local_backup_and_recovery.md",
+      "subsystem": "Operational Runbooks",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "docs/runbooks/production_deployment_and_operations.md",
+      "subsystem": "Operational Runbooks",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": ".env.zero_cost.template",
+      "subsystem": "Root Configuration & Docker Compose",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": ".gitignore",
+      "subsystem": "Root Configuration & Docker Compose",
+      "git_status": "M",
+      "action": "modified",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    },
+    {
+      "path": "docker-compose.local.yml",
+      "subsystem": "Root Configuration & Docker Compose",
+      "git_status": "??",
+      "action": "added",
+      "reason": "Core product, test, operational, migration, or root configuration file"
+    }
+  ],
+  "category_b_files": [
+    {
+      "path": ".env.local.example",
+      "subsystem": "Root Configuration & Docker Compose",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (.env.local.example)"
+    },
+    {
+      "path": ".env.production.template",
+      "subsystem": "Root Configuration & Docker Compose",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded cloud production template (per zero-cost local release decision)"
+    },
+    {
+      "path": "backend/scripts/run_real_merchant_rehearsal.py",
+      "subsystem": "Operational Automation Scripts",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (backend/scripts/run_real_merchant_rehearsal.py)"
+    },
+    {
+      "path": "docs/reports/nexus_aws_controlled_beta_launch_readiness.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_aws_deployment_preflight.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_churn_and_retention_system_completion.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_experience_transformation_final_report.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_final_full_system_completion.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_final_gap_closure_and_release_signoff.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_final_pulse_dark_theme_consistency_repair.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_final_release_manifest.md",
+      "subsystem": "Release Curation Manifests",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (docs/reports/nexus_final_release_manifest.md)"
+    },
+    {
+      "path": "docs/reports/nexus_final_staging_and_beta_readiness.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_first_authorized_merchant_onboarding.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_local_live_operational_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_local_postgres_readiness_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_master_integration_verification_gap_closure_report.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_master_trust_integrity_and_experience_correction.md",
+      "subsystem": "Authoritative Milestone Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (docs/reports/nexus_master_trust_integrity_and_experience_correction.md)"
+    },
+    {
+      "path": "docs/reports/nexus_phase1_end_to_end_completion.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1g1_staging_migration.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1g2_watermark_lifecycle.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1g3_staging_integration_rehearsal.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h1_sequence_integrity_repair.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h2_pilot_safety_gates.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h3_source_onboarding.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h4_customer_identity_root_cause.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h5_staging_customer_identity_repair.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h6_authoritative_source_completeness.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h7_watermark_lifecycle_integration_rehearsal.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1h_cadence_recalibration.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1i0_source_integration_discovery.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1i1_signed_period_close_manifest.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1i2_staging_period_close_rehearsal.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1i3_readiness_governance_review.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1i4_watermark_certification_remediation.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1i5_adversarial_security_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j0_authoritative_source_discovery.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j1_1_connector_persistence_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j1_sandbox_connector_foundation.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j2_0_credential_security.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j2_1_stripe_sandbox_adapter.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j2_2_shopify_sandbox_adapter.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j2_3_integration_audit.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j2_4_shopify_graphql_and_postgres_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j3_1_evidence_integrity_audit.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j3_2_immutable_snapshot_and_historical_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j3_3_writer_enforcement_and_historical_ledger_audit.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_phase_1j3_multisource_period_close_rehearsal.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_professional_repository_cleanup.md",
+      "subsystem": "Authoritative Milestone Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (docs/reports/nexus_professional_repository_cleanup.md)"
+    },
+    {
+      "path": "docs/reports/nexus_pulse_final_verification.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_pulse_pdf_final_acceptance.md",
+      "subsystem": "Authoritative Milestone Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (docs/reports/nexus_pulse_pdf_final_acceptance.md)"
+    },
+    {
+      "path": "docs/reports/nexus_pulse_pre_beta_completion.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_pulse_report_integrity_and_pdf_repair.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_real_merchant_onboarding_rehearsal.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_release_manifest.json",
+      "subsystem": "Release Curation Manifests",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Option 3 clean release exclusion: preserved locally unstaged (docs/reports/nexus_release_manifest.json)"
+    },
+    {
+      "path": "docs/reports/nexus_static_analysis_cleanup.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_unified_data_intelligence_adaptive_analyst_engine_final_report.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "docs/reports/nexus_zero_cost_deployment_readiness.md",
+      "subsystem": "Intermediate Phase & Rehearsal Reports",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Intermediate rehearsal, phase, or gap-closure report"
+    },
+    {
+      "path": "infra/aws/terraform/.terraform.lock.hcl",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/.terraform/providers/registry.terraform.io/hashicorp/aws/5.100.0/linux_amd64/LICENSE.txt",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/.terraform/providers/registry.terraform.io/hashicorp/aws/5.100.0/linux_amd64/terraform-provider-aws_v5.100.0_x5",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/.terraform/providers/registry.terraform.io/hashicorp/random/3.9.1/linux_amd64/LICENSE.txt",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/.terraform/providers/registry.terraform.io/hashicorp/random/3.9.1/linux_amd64/terraform-provider-random_v3.9.1_x5",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/alb.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/ecs.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/elasticache.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/iam.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/kms.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/main.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/monitoring.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/outputs.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/rds.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/s3.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/secrets.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/terraform.tfvars.example",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    },
+    {
+      "path": "infra/aws/terraform/variables.tf",
+      "subsystem": "Cloud Provisioning (AWS Terraform)",
+      "git_status": "??",
+      "action": "added",
+      "exclusion_reason": "Excluded AWS Terraform cloud provisioning (preserved locally for Phase 2)"
+    }
+  ],
+  "category_c_files": [],
+  "category_d_files": []
+}

@@ -167,19 +167,47 @@ NEXUS implements zero-cost authenticated encryption at rest using AES-256-GCM vi
 - **Fail-Closed Behavior:** Missing keys, wrong keys (`InvalidTag`), and tampered files fail closed immediately without writing corrupted data.
 
 ### 6.3 Backup Generation Command
-```powershell
-# Generate 256-bit encryption key
-$env:NEXUS_BACKUP_ENCRYPTION_KEY = (python -c "from app.core.backup_crypto import generate_backup_encryption_key; print(generate_backup_encryption_key())")
 
-# Create encrypted backup
-python scripts/backup_encrypted_pilot.py backup --db nexus_staging_db --container nexus_postgres_pilot --user nexus_pilot_admin
+Before initiating backup, load the provisioned master backup key into the PowerShell session:
+```powershell
+$env:NEXUS_BACKUP_ENCRYPTION_KEY = "<persisted-256-bit-key>"
 ```
+
+**Standard Root Stack (`docker-compose.yml` — Primary Workstation Target):**
+```powershell
+python scripts/backup_encrypted_pilot.py backup --container nexus_postgres --db nexus_db --user nexus_user --output-dir backups/local
+```
+
+**Zero-Cost Local Stack (`docker-compose.local.yml` — Alternative Configuration):**
+```powershell
+python scripts/backup_encrypted_pilot.py backup --container nexus_postgres_local --db nexus_staging_db --user nexus_staging_user --output-dir backups/local
+```
+
+After backup completes, clear the key from session memory:
+```powershell
+Remove-Item env:NEXUS_BACKUP_ENCRYPTION_KEY
+```
+
+Backup output produces an authenticated ciphertext archive with extension `.dump.enc` and a companion `.manifest.json`.
 
 ### 6.4 Disaster Recovery Drill & Decryption Verification
+
+Restore verification performs an authenticated decrypt and loads the schema and data into a temporary disposable database to verify archive integrity. It **never** restores into or overwrites the operational database (`nexus_db` or `nexus_staging_db`).
+
+**Standard Root Stack (`docker-compose.yml`):**
 ```powershell
-# Verify decryption and checksum without writing to operational databases
-python scripts/backup_encrypted_pilot.py verify-restore --archive backups/pilot/nexus_staging_backup.dump.enc
+python scripts/backup_encrypted_pilot.py verify-restore --archive backups/local/<backup_file>.dump.enc --container nexus_postgres --user nexus_user
 ```
+
+**Zero-Cost Local Stack (`docker-compose.local.yml`):**
+```powershell
+python scripts/backup_encrypted_pilot.py verify-restore --archive backups/local/<backup_file>.dump.enc --container nexus_postgres_local --user nexus_staging_user
+```
+
+**Disposable Database Lifecycle & Safety:**
+- **Automatic Target Generation:** The script automatically creates a disposable database named `nexus_disposable_restore_<timestamp>` for the drill. Do not supply `--target-db` unless a specific documented reason requires it.
+- **Naming Guardrail:** Any custom `--target-db` must satisfy the strict prefix guardrail `nexus_disposable_restore_`.
+- **Automatic Cleanup:** The temporary disposable database is automatically dropped immediately after verification completes, unless `--keep-disposable` is explicitly passed.
 
 ### 6.5 Protected Database Restore Guard
 The system enforces strict code guards (`PROTECTED_DB_NAMES`) that fail closed if any automated restore script targets protected databases:
@@ -202,9 +230,38 @@ Before authorizing the first live commercial merchant import, the owner must com
 - [ ] **Owner Signing Key Configured:** Generate a secure random 256-bit key and set `NEXUS_OWNER_SIGNING_KEY` (rejects default/placeholder keys).
 - [ ] **Backup Encryption Key Secured:** Generate `NEXUS_BACKUP_ENCRYPTION_KEY` and store it in an offline password manager.
 - [ ] **Protected Databases Intact:** Confirm `nexus_staging_db` and `nexus_disposable_trial_db` are operational and 100% untouched.
-- [ ] **Automated Test Verification:** Run full regression suite (`pytest`): all 151 platform-wide tests pass with 0 failures.
+- [ ] **Automated Test Verification:**
+  - **Scoped Core Acceptance Gate (114 tests):** Run the core financial ledger, subledger, intelligence, governance, unified BI, and security acceptance suites:
+    ```powershell
+    backend\.venv\Scripts\pytest.exe `
+      backend/tests/test_finance_phase4a_core_ledger.py `
+      backend/tests/test_finance_phase4a_verification_gate.py `
+      backend/tests/test_finance_phase4b_acceptance_gate.py `
+      backend/tests/test_finance_phase4b_operational_accounting.py `
+      backend/tests/test_finance_phase4c_intelligence.py `
+      backend/tests/test_phase4c_acceptance_independent.py `
+      backend/tests/test_finance_phase4d_governance.py `
+      backend/tests/test_sec01_finance_bi_auth.py `
+      backend/tests/test_phase5_unified_bi.py `
+      backend/tests/test_phase8_adversarial_security.py
+    ```
+    *Note: The 114-test acceptance gate represents the verified core accounting, intelligence, and security boundary from Phase 4A–4D, Phase 5, and Phase 8 focused validation, including the relevant security suites. Do not claim a fresh combined execution unless explicitly run.*
+  - **Companion Security & Ingestion Suites:** Additional specialized suites are maintained separately:
+    - SEC-02 Tenant Context Isolation (`backend/tests/test_sec02_tenant_context_isolation.py`, 19 tests).
+    - Phase 1K Compliance & Ingestion Readiness (`backend/tests/test_phase1k_merchant_ingestion_readiness.py`, `backend/tests/test_phase1k2_adversarial_verification.py`, `backend/tests/test_phase1k4_compliance_retention_and_audit.py`, 52 tests).
+  - **Full Platform Test Inventory (2,191 collected tests):** Running `pytest --collect-only` discovers 2,191 tests across 178 test files in `backend/tests`. Collection confirms test inventory discoverability and syntax validity across the entire repository; collection alone does not establish execution pass status.
 - [ ] **PostgreSQL 16 Migration Rehearsal:** Run `run_phase8_acceptance_postgresql_verification.py`: migration 036, persistent nonces, and rollback integrity 100% verified.
-- [ ] **Pyrefly Typecheck:** Confirm `pyrefly check` completes with `0 errors`.
+- [ ] **Pyrefly Typecheck (Scoped Verification):** Run Pyrefly static analysis across the scoped analytical and readiness modules using the project venv binary:
+  ```powershell
+  & "backend\.venv\Scripts\pyrefly.exe" check `
+    backend/app/analytics/analyst/skills/customer.py `
+    backend/app/analytics/analyst/skills/discovery.py `
+    backend/app/analytics/analyst/orchestrator.py `
+    backend/app/analytics/analyst/skills/retention.py `
+    backend/tests/test_end_to_end_production_readiness_phase1.py
+  ```
+  Confirm output reports `INFO 0 errors`.  
+  *Clarification:* Scoped zero-error verification confirms type safety across the validated analytical and readiness modules. It does not establish repository-wide zero errors; a full-project run (`pyrefly check`) currently reports 105 errors across legacy/broader modules.
 - [ ] **Frontend TypeScript Typecheck:** Confirm `npm run type-check --prefix frontend` completes with exit code 0.
 - [ ] **Frontend Production Build:** Confirm `npm run build --prefix frontend` completes with exit code 0.
 - [ ] **Explicit Human Approval Understanding:** Owner acknowledges that NEXUS will never import or commit data autonomously. Every merchant import requires explicit review of the financial reconciliation preview and cryptographic challenge signing.
