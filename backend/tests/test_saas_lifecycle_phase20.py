@@ -111,12 +111,27 @@ class TestEndToEndSaaSLifecycle:
         assert hist_empty_res.status_code == 200
         assert hist_empty_res.json() == []
 
+        # 2b. Seed synthetic identified customer for Phase 1K strict customer governance
+        from datetime import date as _date
+        from app.models.customer import Customer as _Customer
+        apex_cust = _Customer(
+            business_id=biz_id,
+            customer_code="CUST-APEX-001",
+            name="Apex Synthetic Customer",
+            email="customer@apexretail.io",
+            city="Seattle",
+            customer_segment="Retail",
+            acquisition_date=_date(2026, 1, 1),
+        )
+        db_session.add(apex_cust)
+        db_session.commit()
+
         # 3. Upload Tabular Dataset
         csv_payload = (
-            "order_id,order_date,amount,channel\n"
-            "APEX-001,2026-01-15,450.00,Online\n"
-            "APEX-002,2026-01-16,1200.00,In-Store\n"
-            "APEX-003,2026-01-17,850.00,Online\n"
+            "order_id,order_date,amount,channel,customer_code\n"
+            "APEX-001,2026-01-15,450.00,Online,CUST-APEX-001\n"
+            "APEX-002,2026-01-16,1200.00,In-Store,CUST-APEX-001\n"
+            "APEX-003,2026-01-17,850.00,Online,CUST-APEX-001\n"
         )
         files = {"file": ("apex_q1_sales.csv", io.BytesIO(csv_payload.encode("utf-8")), "text/csv")}
         upload_res = client.post("/api/v1/gateway/upload", files=files, headers=headers)

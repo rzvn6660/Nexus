@@ -747,3 +747,84 @@ def test_database_level_unique_nonce_constraint(phase8_setup, db_session: Sessio
     with pytest.raises(IntegrityError):
         db_session.commit()
     db_session.rollback()
+
+
+def test_malformed_challenge_and_partial_signature_rejected(phase8_setup, db_session: Session):
+    """
+    Verify fail-closed rejection when challenge payloads or signature pairs are malformed
+    or partially supplied across sign_authorization_challenge and execute_authorized_import.
+    """
+    biz_a = phase8_setup["biz_a"]
+    owner_a = phase8_setup["owner_a"]
+
+    csv_bytes = (
+        b"transaction_number,customer_code,transaction_date,subtotal,discount_amount,tax_amount,total_amount\n"
+        b"TX-MAL-01,CUST-MAL-1,2026-03-10,140.00,0.00,10.00,150.00\n"
+    )
+    intake = MerchantOnboardingService.inspect_and_stage_file(
+        filename="malformed_guard.csv",
+        content_bytes=csv_bytes,
+        business_id=biz_a.id,
+    )
+    preview = MerchantOnboardingService.validate_and_preview_batch(
+        db=db_session,
+        business_id=biz_a.id,
+        organization_id=biz_a.organization_id,
+        owner_user_id=owner_a.id,
+        file_id=intake.file_id,
+        target_domain="sales",
+        column_mapping={
+            "transaction_number": "transaction_number",
+            "customer_code": "customer_code",
+            "transaction_date": "transaction_date",
+            "subtotal": "subtotal",
+            "discount_amount": "discount_amount",
+            "tax_amount": "tax_amount",
+            "total_amount": "total_amount",
+        },
+    )
+
+    # Corrupt persisted active_challenge type in DB
+    batch = db_session.execute(
+        select(MerchantImportBatch).where(MerchantImportBatch.id == preview.batch_id)
+    ).scalar_one()
+    batch.authorization_record = {"active_challenge": "corrupted-non-dict"}
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="payload is missing or invalid"):
+        MerchantOnboardingService.sign_authorization_challenge(
+            db=db_session,
+            business_id=biz_a.id,
+            organization_id=biz_a.organization_id,
+            owner_user_id=owner_a.id,
+            batch_id=preview.batch_id,
+            owner_signature="Owner Malformed Check",
+        )
+
+    # Partial signature without challenge_payload must fail closed
+    with pytest.raises(ValueError, match="Both signature_hex and challenge_payload"):
+        MerchantOnboardingService.execute_authorized_import(
+            db=db_session,
+            business_id=biz_a.id,
+            organization_id=biz_a.organization_id,
+            owner_user_id=owner_a.id,
+            batch_id=preview.batch_id,
+            authorized=True,
+            owner_signature="Owner Partial Check",
+            signature_hex="deadbeef",
+            challenge_payload=None,
+        )
+
+    # Non-string / missing nonce inside challenge_payload must fail closed
+    with pytest.raises(ValueError, match="Challenge nonce is missing"):
+        MerchantOnboardingService.execute_authorized_import(
+            db=db_session,
+            business_id=biz_a.id,
+            organization_id=biz_a.organization_id,
+            owner_user_id=owner_a.id,
+            batch_id=preview.batch_id,
+            authorized=True,
+            owner_signature="Owner Bad Nonce Check",
+            signature_hex="deadbeef",
+            challenge_payload={"batch_id": preview.batch_id, "nonce": 12345},
+        )

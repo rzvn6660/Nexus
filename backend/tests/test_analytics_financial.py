@@ -23,6 +23,7 @@ from app.analytics.service import AnalyticsService
 def test_financial_summary_single_period(multi_period_db: Session):
     """Verify single-period GAAP financial metric calculations against manual arithmetic."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 5, 31, 23, 59, 59, tzinfo=timezone.utc),
     )
@@ -60,6 +61,7 @@ def test_financial_summary_single_period(multi_period_db: Session):
 def test_financial_summary_period_over_period(multi_period_db: Session):
     """Verify period-over-period comparison calculations."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, 23, 59, 59, tzinfo=timezone.utc),
         comparison_date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),
@@ -122,6 +124,7 @@ def test_financial_summary_sales_only_no_products(db_session: Session):
     must be marked incomplete rather than falsely reporting 100% margin.
     """
     customer = Customer(
+        business_id="biz_sales_only",
         customer_code="CUST-SALES-ONLY",
         name="Sales Only Customer",
         email="salesonly@example.com",
@@ -133,6 +136,7 @@ def test_financial_summary_sales_only_no_products(db_session: Session):
     db_session.flush()
 
     sale = Sale(
+        business_id="biz_sales_only",
         transaction_number="TXN-SALES-ONLY-01",
         customer_id=customer.id,
         transaction_date=datetime(2023, 7, 10, 10, 0, tzinfo=timezone.utc),
@@ -146,6 +150,7 @@ def test_financial_summary_sales_only_no_products(db_session: Session):
     db_session.commit()
 
     context = AnalysisContext(
+        business_id="biz_sales_only",
         date_from=datetime(2023, 7, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 7, 31, 23, 59, 59, tzinfo=timezone.utc),
     )
@@ -261,6 +266,7 @@ def test_financial_summary_sales_only_period_over_period(db_session: Session):
     do not crash and handle None metric values safely.
     """
     customer = Customer(
+        business_id="biz_pop",
         customer_code="CUST-POP",
         name="POP Customer",
         email="pop@example.com",
@@ -272,6 +278,7 @@ def test_financial_summary_sales_only_period_over_period(db_session: Session):
     db_session.flush()
 
     s_may = Sale(
+        business_id="biz_pop",
         transaction_number="TXN-POP-MAY",
         customer_id=customer.id,
         transaction_date=datetime(2023, 5, 15, 10, 0, tzinfo=timezone.utc),
@@ -282,6 +289,7 @@ def test_financial_summary_sales_only_period_over_period(db_session: Session):
         total_amount=Decimal("108.00"),
     )
     s_june = Sale(
+        business_id="biz_pop",
         transaction_number="TXN-POP-JUNE",
         customer_id=customer.id,
         transaction_date=datetime(2023, 6, 15, 10, 0, tzinfo=timezone.utc),
@@ -295,6 +303,7 @@ def test_financial_summary_sales_only_period_over_period(db_session: Session):
     db_session.commit()
 
     context = AnalysisContext(
+        business_id="biz_pop",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, 23, 59, 59, tzinfo=timezone.utc),
         comparison_date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),

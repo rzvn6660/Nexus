@@ -673,8 +673,7 @@ def test_retention_api_endpoints(authenticated_client: TestClient):
     assert "intervened_customers_count" in json_eval["data"]
     assert "retention_lift_pct_points" in json_eval["data"]
 
-    # 4. Tenant isolation check: without X-Business-ID header returns 400
+    # 4. Tenant isolation check: unauthenticated request is rejected with 401
     unauth_client = TestClient(app)
     unauth_res = unauth_client.get("/api/v1/analytics/retention/overview")
-    assert unauth_res.status_code == 400
-    assert "Tenant context is required" in unauth_res.json()["detail"]
+    assert unauth_res.status_code == 401

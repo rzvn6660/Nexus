@@ -320,7 +320,7 @@ def test_02b_unauthenticated_forged_x_business_id_blocked(api_client: TestClient
     # Analytics summary
     res_analytics = api_client.get("/api/v1/analytics/summary", headers=unauth_headers)
     assert res_analytics.status_code == 401
-    assert "Authentication credentials required" in res_analytics.json()["detail"]
+    assert "Authentication credentials" in res_analytics.json()["detail"]
 
     # Agent analyze
     res_agent = api_client.post(

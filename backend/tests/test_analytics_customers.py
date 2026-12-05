@@ -15,7 +15,8 @@ def test_repeat_purchase_metrics(multi_period_db: Session):
     # Across both May and June:
     # Customer 1 (CUST-001) placed TXN-202305-01, TXN-202306-01, TXN-202306-02 (3 orders) -> repeat customer
     # Customer 2 (CUST-002) placed TXN-202305-02 (1 order) -> one-time customer
-    res = RepeatPurchaseAnalyzer.evaluate(multi_period_db)
+    context = AnalysisContext(business_id="biz_test_suite")
+    res = RepeatPurchaseAnalyzer.evaluate(multi_period_db, context=context)
 
     assert res.total_customers_with_orders == 2
     assert res.repeat_customers == 1
@@ -29,8 +30,9 @@ def test_repeat_purchase_metrics(multi_period_db: Session):
 def test_rfm_analysis(multi_period_db: Session):
     """Verify RFM calculation and scoring."""
     ref_date = datetime(2023, 7, 1, tzinfo=timezone.utc)
+    context = AnalysisContext(business_id="biz_test_suite")
     summary = RFMAnalyzer.evaluate(
-        multi_period_db, as_of_date=ref_date, quantile_bins=3, limit_top=10
+        multi_period_db, context=context, as_of_date=ref_date, quantile_bins=3, limit_top=10
     )
 
     assert summary.total_customers_analyzed == 2
@@ -49,7 +51,8 @@ def test_cohort_retention(multi_period_db: Session):
     # C1 acquired 2023-01 -> cohort 2023-01
     # C2 acquired 2023-02 -> cohort 2023-02
     # Sales in May (M+4 for C1, M+3 for C2), June (M+5 for C1)
-    res = CustomerCohortAnalyzer.evaluate(multi_period_db, max_period_offset=6)
+    context = AnalysisContext(business_id="biz_test_suite")
+    res = CustomerCohortAnalyzer.evaluate(multi_period_db, context=context, max_period_offset=6)
 
     assert res.total_cohorts == 2
     cohort_01 = next(c for c in res.cohorts if c.cohort_period == "2023-01")

@@ -190,9 +190,11 @@ def test_auto_created_product_in_gateway_sets_zero_cost(db_session: Session, har
     biz_id = hardening_biz.id
     now = datetime.now(UTC)
 
+    _make_customer(db_session, biz_id, "C-SKU-01", "SKU Cust", "sku-cust@test.com")
+
     csv_content = (
-        "order_id,date,amount,sku,status\n"
-        f"ORD-TEST-999,{(now - timedelta(days=2)).strftime('%Y-%m-%d %H:%M:%S')},200.00,SKU-NEW999,completed\n"
+        "order_id,date,amount,sku,status,customer_code\n"
+        f"ORD-TEST-999,{(now - timedelta(days=2)).strftime('%Y-%m-%d %H:%M:%S')},200.00,SKU-NEW999,completed,C-SKU-01\n"
     )
 
     dataset = DataGatewayService.save_raw_dataset(

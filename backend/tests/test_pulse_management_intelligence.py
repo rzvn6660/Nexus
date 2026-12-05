@@ -662,7 +662,7 @@ def test_unverified_watermark_warning_in_pulse_report(pulse_db_session: Session)
 # 8. FASTAPI REST ENDPOINTS INTEGRATION
 # ==============================================================================
 
-def test_fastapi_pulse_endpoints(api_client: TestClient, auth_headers: dict[str, str]):
+def test_fastapi_pulse_endpoints(api_client: TestClient, auth_headers: dict[str, str], db_session: Session):
     """
     Test FastAPI endpoints under /api/v1/pulse/*.
     """
@@ -726,9 +726,36 @@ def test_fastapi_pulse_endpoints(api_client: TestClient, auth_headers: dict[str,
     res_pdf_401 = client.get(f"/api/v1/pulse/reports/{rep_id}/pdf", headers={"X-Business-ID": "biz_test_suite"})
     assert res_pdf_401.status_code == 401
 
-    # 5c. Request without any headers raises 400 (tenant context missing)
-    res_pdf_no_tenant = client.get(f"/api/v1/pulse/reports/{rep_id}/pdf")
+    # 5c. Unauthenticated request without any headers raises 401
+    res_pdf_no_auth = client.get(f"/api/v1/pulse/reports/{rep_id}/pdf")
+    assert res_pdf_no_auth.status_code == 401
+
+    # 5d. Authenticated user with no active business workspace raises 400 (tenant context missing)
+    from app.models.tenant import UserIdentity
+    from app.services.auth_service import AuthService
+
+    orphan_user = UserIdentity(
+        id=f"usr_no_biz_{uuid4().hex[:8]}",
+        email=f"nobiz_{uuid4().hex[:8]}@nexus.internal",
+        full_name="Orphan Test User",
+        password_hash="hashed_pw_test",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(orphan_user)
+    db_session.commit()
+    orphan_token = AuthService.create_access_token(
+        user_id=orphan_user.id,
+        email=orphan_user.email,
+        organization_id=None,
+        business_id=None,
+    )
+    res_pdf_no_tenant = client.get(
+        f"/api/v1/pulse/reports/{rep_id}/pdf",
+        headers={"Authorization": f"Bearer {orphan_token}"},
+    )
     assert res_pdf_no_tenant.status_code == 400
+    assert "Tenant context" in res_pdf_no_tenant.json()["detail"]
 
     # 6. GET /public/reports/{access_token} (No auth required)
     res_pub = client.get(f"/api/v1/pulse/public/reports/{access_token}")
@@ -807,6 +834,41 @@ def test_fastapi_pulse_endpoints(api_client: TestClient, auth_headers: dict[str,
     res_del_sched = client.delete(f"/api/v1/pulse/schedules/{sched_id}", headers=headers)
     assert res_del_sched.status_code == 200
     assert res_del_sched.json()["success"] is True
+
+    # 13. POST /reports/{report_id}/approve
+    res_approve = client.post(
+        f"/api/v1/pulse/reports/{rep_id}/approve",
+        json={"approved_by": "Executive Owner", "notes": "Approved for dispatch"},
+        headers=headers,
+    )
+    assert res_approve.status_code == 200
+    assert res_approve.json()["approval_status"] == "APPROVED"
+    assert res_approve.json()["approved_by"] == "Executive Owner"
+
+    # 14. GET /reports/{report_id}/whatsapp-share
+    res_wa = client.get(
+        f"/api/v1/pulse/reports/{rep_id}/whatsapp-share?destination=%2B14155552671",
+        headers=headers,
+    )
+    assert res_wa.status_code == 200
+    wa_data = res_wa.json()
+    assert "https://web.whatsapp.com/send" in wa_data["web_whatsapp_url"]
+    assert "whatsapp://send" in wa_data["whatsapp_url"]
+    assert len(wa_data["instructions"]) == 4
+
+    # 15. POST /reports/{report_id}/sharing-status
+    res_share_status = client.post(
+        f"/api/v1/pulse/reports/{rep_id}/sharing-status",
+        json={
+            "status": "CONFIRMED_SENT",
+            "channel": "WHATSAPP",
+            "recipient_destination": "+14155552671",
+            "notes": "Delivered to owner via WhatsApp Web with PDF attached",
+        },
+        headers=headers,
+    )
+    assert res_share_status.status_code == 200
+    assert res_share_status.json()["sharing_status"] == "CONFIRMED_SENT"
 
 
 def test_scheduler_persistence_and_timezone_handling(pulse_db_session: Session):
@@ -956,3 +1018,179 @@ def test_delivery_retry_and_audit_failure_recovery(pulse_db_session: Session):
     assert len(recipients) == 1
     assert recipients[0].destination == "+14155550001"
     assert recipients[0].opt_status == RecipientOptStatus.OPTED_OUT.value
+
+
+def test_pulse_daily_business_approval_and_whatsapp_workflow(pulse_db_session: Session):
+    """
+    Test DAILY_BUSINESS report generation, prior-day comparison baseline,
+    plain-language guidance generation, owner approval workflow with PDF re-render,
+    and zero-cost manual WhatsApp sharing lifecycle (OPENED_FOR_SHARING -> CONFIRMED_SENT).
+    """
+    session = pulse_db_session
+    biz_id = "biz-pulse-daily-whatsapp"
+    biz = _seed_pulse_tenant(session, biz_id, "Daily & WhatsApp Merchant")
+    _seed_commercial_records(session, biz_id)
+
+    # 1. Generate DAILY_BUSINESS report
+    report = PulseService.generate_report(
+        session=session,
+        business_id=biz_id,
+        report_type=ReportType.DAILY_BUSINESS,
+        report_title="Daily Operations Card",
+    )
+    assert report.id is not None
+    assert report.report_type == ReportType.DAILY_BUSINESS.value
+
+    # 2. Verify plain-language 4-part explanations exist across all 7 sections
+    report_detail = PulseService.get_report(session, report.id, biz_id)
+    assert report_detail.approval_status == "DRAFT"
+    assert report_detail.sharing_status == "GENERATED"
+    assert report_detail.plain_language_narrative is not None
+    required_sections = [
+        "executive_summary",
+        "sales_analysis",
+        "customer_analysis",
+        "product_analysis",
+        "profit_and_financial",
+        "retention_intelligence",
+        "data_quality",
+    ]
+    for section_key in required_sections:
+        assert section_key in report_detail.plain_language_narrative, f"Missing section narrative: {section_key}"
+        sec = report_detail.plain_language_narrative[section_key]
+        assert sec.what_happened, f"Missing what_happened in {section_key}"
+        assert sec.what_it_means, f"Missing what_it_means in {section_key}"
+        assert sec.why_it_matters, f"Missing why_it_matters in {section_key}"
+        assert sec.suggested_action, f"Missing suggested_action in {section_key}"
+
+    # 3. Owner Approval Workflow
+    approved_detail = PulseService.approve_report(
+        session=session,
+        report_id=report.id,
+        business_id=biz_id,
+        approved_by="Owner Rizvi",
+        notes="Reviewed daily operations, confirmed all KPIs accurate.",
+    )
+    assert approved_detail.approval_status == "APPROVED"
+    assert approved_detail.approved_by == "Owner Rizvi"
+    assert approved_detail.approved_at is not None
+    assert approved_detail.sharing_status == "APPROVED"
+
+    # 4. Zero-Cost WhatsApp Sharing Preparation
+    whatsapp_details = PulseService.get_whatsapp_share_details(
+        session=session,
+        report_id=report.id,
+        business_id=biz_id,
+        destination="+14155552671",
+        recipient_name="Operations Partner",
+    )
+    assert whatsapp_details.report_id == report.id
+    assert "https://web.whatsapp.com/send?" in whatsapp_details.web_whatsapp_url
+    assert "phone=14155552671" in whatsapp_details.web_whatsapp_url
+    assert "whatsapp://send?" in whatsapp_details.whatsapp_url
+    assert "phone=14155552671" in whatsapp_details.whatsapp_url
+    assert len(whatsapp_details.instructions) == 4
+    assert "Download" in whatsapp_details.instructions[0]
+
+    # Status must now be OPENED_FOR_SHARING
+    reloaded_detail = PulseService.get_report(session, report.id, biz_id)
+    assert reloaded_detail.sharing_status == DeliveryStatus.OPENED_FOR_SHARING.value
+
+    # 5. Confirm Sent in Audit Trail
+    confirmed_detail = PulseService.update_sharing_status(
+        session=session,
+        business_id=biz_id,
+        report_id=report.id,
+        status=DeliveryStatus.CONFIRMED_SENT,
+        channel=DeliveryChannel.WHATSAPP,
+        recipient_name="Operations Partner",
+        recipient_destination="+14155552671",
+        notes="Owner manually verified dispatch with attached PDF in WhatsApp.",
+    )
+    assert confirmed_detail.sharing_status == DeliveryStatus.CONFIRMED_SENT.value
+
+    # Verify audit log recorded
+    deliveries, total = PulseService.list_delivery_logs(session, biz_id, report_id=report.id)
+    assert len(deliveries) >= 2
+    sent_logs = [d for d in deliveries if d.status == DeliveryStatus.CONFIRMED_SENT.value]
+    assert len(sent_logs) >= 1
+    assert sent_logs[0].recipient_destination == "+14155552671"
+
+
+def test_pulse_missing_cost_data_strictly_unavailable(pulse_db_session: Session):
+    """
+    Test Requirement 3E: Missing cost data must result in
+    'Unavailable — cost data required' and gross_margin_pct is None.
+    NEXUS must NEVER fabricate or estimate profit figures without full cost records.
+    """
+    session = pulse_db_session
+    biz_id = "biz-pulse-no-cost-data"
+    biz = _seed_pulse_tenant(session, biz_id, "Zero Cost Data Merchant")
+
+    # Seed products without cost (unit_cost=0)
+    prod = Product(
+        sku="SKU-NO-COST",
+        name="Mystery Item",
+        category="General",
+        subcategory="General",
+        business_id=biz_id,
+        selling_price=Decimal("50.00"),
+        unit_cost=Decimal("0.00"),
+    )
+    session.add(prod)
+    session.flush()
+
+    # Seed customer
+    cust = Customer(
+        customer_code="CUST-NO-COST",
+        name="No Cost Buyer",
+        email="buyer@test.com",
+        city="San Francisco",
+        customer_segment="Retail",
+        business_id=biz_id,
+        acquisition_date=date(2023, 1, 1),
+    )
+    session.add(cust)
+    session.flush()
+
+    # Seed sale and item
+    s = Sale(
+        transaction_number="TXN-NO-COST-01",
+        customer_id=cust.id,
+        business_id=biz_id,
+        transaction_date=datetime(2023, 5, 5, 10, 0, tzinfo=UTC),
+        subtotal=Decimal("100.00"),
+        total_amount=Decimal("100.00"),
+        status="completed",
+    )
+    session.add(s)
+    session.flush()
+
+    si = SaleItem(
+        sale_id=s.id,
+        product_id=prod.id,
+        quantity=2,
+        unit_price=Decimal("50.00"),
+        discount_amount=Decimal("0.00"),
+        line_total=Decimal("100.00"),
+    )
+    session.add(si)
+    session.commit()
+
+    # Calculate KPIs
+    kpis = PulseKPICatalogueEngine.compute_all_kpis(
+        session=session,
+        business_id=biz_id,
+        period_start=datetime(2023, 5, 1, 0, 0, tzinfo=UTC),
+        period_end=datetime(2023, 5, 31, 23, 59, 59, tzinfo=UTC),
+    )
+
+    financial = kpis.financial
+    gm = financial["gross_margin"]
+    assert gm.value is None, "Gross margin percentage must be None when unit cost is missing"
+    assert gm.formatted_value == "Unavailable — cost data required"
+
+    gp = financial["gross_profit"]
+    assert gp.formatted_value == "Unavailable — cost data required"
+    assert gp.value is None
+

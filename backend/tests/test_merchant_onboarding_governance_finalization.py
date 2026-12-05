@@ -108,6 +108,21 @@ def real_merchant_fixture(db_session: Session):
         acquisition_date=date(2025, 1, 1),
     )
     db_session.add(cust)
+
+    # Seed verified test authorization record for authorized test flows
+    from app.models.authorization import MerchantAuthorizationRecord
+    auth = MerchantAuthorizationRecord(
+        business_id=biz.id,
+        authorization_ref="AUTH-APEX-WRITTEN-2026",
+        scope=["Sale", "Customer", "Inventory"],
+        approval_date=datetime.now(UTC),
+        expires_at=datetime.now(UTC) + timedelta(days=365),
+        status="ACTIVE",
+        agreement_dpa_ref="DPA-APEX-2026-EXECUTED",
+        verified_by="Chief Compliance Officer",
+        verified_at=datetime.now(UTC),
+    )
+    db_session.add(auth)
     db_session.commit()
 
     return {
@@ -116,6 +131,7 @@ def real_merchant_fixture(db_session: Session):
         "biz": biz,
         "token": token,
         "cust": cust,
+        "auth": auth,
     }
 
 

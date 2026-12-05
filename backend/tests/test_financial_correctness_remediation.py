@@ -175,6 +175,7 @@ def remediation_env(pg_db: Session):
         "org_id": org.id,
         "biz_id": biz.id,
         "cust_id": cust.id,
+        "cust_code": cust.customer_code,
         "p1_id": p1.id,
         "p2_id": p2.id,
         "hex_id": hex_id,
@@ -203,12 +204,13 @@ def _ingest_csv(db: Session, org_id: str, biz_id: str, filename: str, csv_conten
 # 1. All four source statuses and their correct preservation
 def test_01_all_four_source_statuses_preserved(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-ST-01-{h},2025-06-01,100.00,10.00,7.20,97.20,completed\n"
-        f"ORD-ST-02-{h},2025-06-02,200.00,0.00,16.00,216.00,pending\n"
-        f"ORD-ST-03-{h},2025-06-03,150.00,15.00,10.80,145.80,cancelled\n"
-        f"ORD-ST-04-{h},2025-06-04,300.00,20.00,22.40,302.40,refunded\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-ST-01-{h},2025-06-01,100.00,10.00,7.20,97.20,completed,{cc}\n"
+        f"ORD-ST-02-{h},2025-06-02,200.00,0.00,16.00,216.00,pending,{cc}\n"
+        f"ORD-ST-03-{h},2025-06-03,150.00,15.00,10.80,145.80,cancelled,{cc}\n"
+        f"ORD-ST-04-{h},2025-06-04,300.00,20.00,22.40,302.40,refunded,{cc}\n"
     )
     biz_id = remediation_env["biz_id"]
     _ingest_csv(pg_db, remediation_env["org_id"], biz_id, f"statuses_test_{h}.csv", csv, "Sale")
@@ -228,10 +230,11 @@ def test_01_all_four_source_statuses_preserved(pg_db: Session, remediation_env: 
 # 2. Order discounts, tax, and total billed amount preserved from CSV
 def test_02_order_discounts_tax_and_total_amount_preserved(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-PRE-01-{h},2025-06-10,500.00,45.50,36.36,490.86,completed\n"
-        f"ORD-PRE-02-{h},2025-06-11,1000.00,120.00,70.40,950.40,completed\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-PRE-01-{h},2025-06-10,500.00,45.50,36.36,490.86,completed,{cc}\n"
+        f"ORD-PRE-02-{h},2025-06-11,1000.00,120.00,70.40,950.40,completed,{cc}\n"
     )
     biz_id = remediation_env["biz_id"]
     _ingest_csv(pg_db, remediation_env["org_id"], biz_id, f"preserve_test_{h}.csv", csv, "Sale")
@@ -256,13 +259,14 @@ def test_02_order_discounts_tax_and_total_amount_preserved(pg_db: Session, remed
 # 3. Completed-only filtering in financial metrics
 def test_03_completed_only_filtering_in_analytics(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-FLT-01-{h},2025-07-01,1000.00,50.00,76.00,1026.00,completed\n"
-        f"ORD-FLT-02-{h},2025-07-02,500.00,0.00,40.00,540.00,shipped\n"
-        f"ORD-FLT-03-{h},2025-07-03,300.00,10.00,23.20,313.20,pending\n"
-        f"ORD-FLT-04-{h},2025-07-04,400.00,0.00,32.00,432.00,cancelled\n"
-        f"ORD-FLT-05-{h},2025-07-05,200.00,20.00,14.40,194.40,refunded\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-FLT-01-{h},2025-07-01,1000.00,50.00,76.00,1026.00,completed,{cc}\n"
+        f"ORD-FLT-02-{h},2025-07-02,500.00,0.00,40.00,540.00,shipped,{cc}\n"
+        f"ORD-FLT-03-{h},2025-07-03,300.00,10.00,23.20,313.20,pending,{cc}\n"
+        f"ORD-FLT-04-{h},2025-07-04,400.00,0.00,32.00,432.00,cancelled,{cc}\n"
+        f"ORD-FLT-05-{h},2025-07-05,200.00,20.00,14.40,194.40,refunded,{cc}\n"
     )
     biz_id = remediation_env["biz_id"]
     _ingest_csv(pg_db, remediation_env["org_id"], biz_id, f"filter_test_{h}.csv", csv, "Sale")
@@ -400,12 +404,13 @@ def test_05_consistent_unfiltered_and_product_filtered_definitions(pg_db: Sessio
 # 6. Idempotent re-ingestion and failed-batch rollback
 def test_06_idempotent_reingestion_and_failed_batch_rollback(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     biz_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
     valid_csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-IDEMP-01-{h},2025-10-01,250.00,25.00,18.00,243.00,completed\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-IDEMP-01-{h},2025-10-01,250.00,25.00,18.00,243.00,completed,{cc}\n"
     )
     ds1 = _ingest_csv(pg_db, org_id, biz_id, f"idemp_test_{h}.csv", valid_csv, "Sale")
 
@@ -429,9 +434,9 @@ def test_06_idempotent_reingestion_and_failed_batch_rollback(pg_db: Session, rem
     assert count_after == 1
 
     bad_csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-BAD-01-{h},2025-10-05,300.00,10.00,23.20,313.20,completed\n"
-        f"ORD-BAD-02-{h},2025-10-06,NOT_A_NUMBER,10.00,23.20,313.20,completed\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-BAD-01-{h},2025-10-05,300.00,10.00,23.20,313.20,completed,{cc}\n"
+        f"ORD-BAD-02-{h},2025-10-06,NOT_A_NUMBER,10.00,23.20,313.20,completed,{cc}\n"
     )
     dataset_bad = DataGatewayService.save_raw_dataset(
         db=pg_db,
@@ -460,6 +465,7 @@ def test_06_idempotent_reingestion_and_failed_batch_rollback(pg_db: Session, rem
 # 7. Tenant isolation and existing audit protections
 def test_07_tenant_isolation_and_audit_protections(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc_a = remediation_env["cust_code"]
     biz_a_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
@@ -471,10 +477,22 @@ def test_07_tenant_isolation_and_audit_protections(pg_db: Session, remediation_e
         status="active",
     )
     pg_db.add(biz_b)
+    pg_db.flush()
+    cc_b = f"CUST-REMB-{h}"
+    cust_b = Customer(
+        business_id=biz_b.id,
+        customer_code=cc_b,
+        name="Remediation Tenant B Customer",
+        email=f"remb-{h}@nexus.local",
+        city="Boston",
+        customer_segment="Retail",
+        acquisition_date=date(2025, 1, 1),
+    )
+    pg_db.add(cust_b)
     pg_db.commit()
 
-    csv_a = f"order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\nORD-TENA-01-{h},2025-11-01,1000.00,0.00,80.00,1080.00,completed\n"
-    csv_b = f"order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\nORD-TENB-01-{h},2025-11-01,200.00,0.00,16.00,216.00,completed\n"
+    csv_a = f"order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\nORD-TENA-01-{h},2025-11-01,1000.00,0.00,80.00,1080.00,completed,{cc_a}\n"
+    csv_b = f"order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\nORD-TENB-01-{h},2025-11-01,200.00,0.00,16.00,216.00,completed,{cc_b}\n"
 
     _ingest_csv(pg_db, org_id, biz_a_id, f"ten_a_{h}.csv", csv_a, "Sale")
     _ingest_csv(pg_db, org_id, biz_b.id, f"ten_b_{h}.csv", csv_b, "Sale")
@@ -502,12 +520,13 @@ def test_07_tenant_isolation_and_audit_protections(pg_db: Session, remediation_e
 # 8. Missing optional fields and invalid financial values
 def test_08_missing_optional_fields_and_invalid_financial_values(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     biz_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
     minimal_csv = (
-        "order_number,date,amount\n"
-        f"ORD-MIN-01-{h},2025-12-01,400.00\n"
+        "order_number,date,amount,customer_code\n"
+        f"ORD-MIN-01-{h},2025-12-01,400.00,{cc}\n"
     )
     _ingest_csv(pg_db, org_id, biz_id, f"minimal_{h}.csv", minimal_csv, "Sale")
 
@@ -522,8 +541,8 @@ def test_08_missing_optional_fields_and_invalid_financial_values(pg_db: Session,
     assert sale_min.status == "completed"
 
     neg_disc_csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-NEG-01-{h},2025-12-02,500.00,-10.00,40.00,530.00,completed\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-NEG-01-{h},2025-12-02,500.00,-10.00,40.00,530.00,completed,{cc}\n"
     )
     ds_neg_disc = DataGatewayService.save_raw_dataset(
         db=pg_db, organization_id=org_id, business_id=biz_id, filename=f"neg_disc_{h}.csv", content=neg_disc_csv.encode("utf-8")
@@ -534,8 +553,8 @@ def test_08_missing_optional_fields_and_invalid_financial_values(pg_db: Session,
     assert exc1.value.status_code == 400
 
     bad_status_csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-BSTAT-01-{h},2025-12-03,500.00,0.00,40.00,540.00,unknown_status\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-BSTAT-01-{h},2025-12-03,500.00,0.00,40.00,540.00,unknown_status,{cc}\n"
     )
     ds_bad_st = DataGatewayService.save_raw_dataset(
         db=pg_db, organization_id=org_id, business_id=biz_id, filename=f"bad_status_{h}.csv", content=bad_status_csv.encode("utf-8")
@@ -694,14 +713,15 @@ def test_09_waterfall_product_and_category_filtering(pg_db: Session, remediation
 # 10. Refund values are not deducted twice from completed sales
 def test_10_refund_volume_not_double_deducted(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     biz_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
     csv = (
-        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-NODBL-01-{h},2025-08-01,1000.00,50.00,71.25,1021.25,completed\n"
-        f"ORD-NODBL-02-{h},2025-08-02,500.00,0.00,37.50,537.50,completed\n"
-        f"ORD-NODBL-03-{h},2025-08-03,200.00,0.00,15.00,215.00,refunded\n"
+        "order_number,date,subtotal,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-NODBL-01-{h},2025-08-01,1000.00,50.00,71.25,1021.25,completed,{cc}\n"
+        f"ORD-NODBL-02-{h},2025-08-02,500.00,0.00,37.50,537.50,completed,{cc}\n"
+        f"ORD-NODBL-03-{h},2025-08-03,200.00,0.00,15.00,215.00,refunded,{cc}\n"
     )
     _ingest_csv(pg_db, org_id, biz_id, f"no_dbl_deduct_{h}.csv", csv, "Sale")
 
@@ -725,6 +745,7 @@ def test_10_refund_volume_not_double_deducted(pg_db: Session, remediation_env: d
 # 11. Multi-line order aggregation preserves order-level metadata without multiplication
 def test_11_multi_line_order_aggregation_preserves_order_metadata(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     biz_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
@@ -732,10 +753,10 @@ def test_11_multi_line_order_aggregation_preserves_order_metadata(pg_db: Session
     # Line amounts: 100, 150, 250 -> subtotal should be 500.00
     # Order-level metadata repeated on each row: discount=25.00, tax=35.63, total=510.63, status=completed
     multi_csv = (
-        "order_number,date,amount,discount_amount,tax_amount,total_amount,status\n"
-        f"ORD-ML-01-{h},2025-09-01,100.00,25.00,35.63,510.63,completed\n"
-        f"ORD-ML-01-{h},2025-09-01,150.00,25.00,35.63,510.63,completed\n"
-        f"ORD-ML-01-{h},2025-09-01,250.00,25.00,35.63,510.63,completed\n"
+        "order_number,date,amount,discount_amount,tax_amount,total_amount,status,customer_code\n"
+        f"ORD-ML-01-{h},2025-09-01,100.00,25.00,35.63,510.63,completed,{cc}\n"
+        f"ORD-ML-01-{h},2025-09-01,150.00,25.00,35.63,510.63,completed,{cc}\n"
+        f"ORD-ML-01-{h},2025-09-01,250.00,25.00,35.63,510.63,completed,{cc}\n"
     )
     _ingest_csv(pg_db, org_id, biz_id, f"multi_order_{h}.csv", multi_csv, "Sale")
 
@@ -757,14 +778,15 @@ def test_11_multi_line_order_aggregation_preserves_order_metadata(pg_db: Session
 # 12. Multi-line order conflicting metadata rejected and rolled back
 def test_12_multi_line_order_conflicting_metadata_rejected_and_rolled_back(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     biz_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
     # Conflict 1: Conflicting status on row 2 (completed vs cancelled)
     conflict_status_csv = (
-        "order_number,date,amount,status\n"
-        f"ORD-CONF-ST-{h},2025-09-05,100.00,completed\n"
-        f"ORD-CONF-ST-{h},2025-09-05,150.00,cancelled\n"
+        "order_number,date,amount,status,customer_code\n"
+        f"ORD-CONF-ST-{h},2025-09-05,100.00,completed,{cc}\n"
+        f"ORD-CONF-ST-{h},2025-09-05,150.00,cancelled,{cc}\n"
     )
     ds_c1 = DataGatewayService.save_raw_dataset(
         db=pg_db, organization_id=org_id, business_id=biz_id, filename=f"conf_st_{h}.csv", content=conflict_status_csv.encode("utf-8")
@@ -782,9 +804,9 @@ def test_12_multi_line_order_conflicting_metadata_rejected_and_rolled_back(pg_db
 
     # Conflict 2: Conflicting transaction date on row 2
     conflict_date_csv = (
-        "order_number,date,amount,status\n"
-        f"ORD-CONF-DT-{h},2025-09-10,100.00,completed\n"
-        f"ORD-CONF-DT-{h},2025-09-20,150.00,completed\n"
+        "order_number,date,amount,status,customer_code\n"
+        f"ORD-CONF-DT-{h},2025-09-10,100.00,completed,{cc}\n"
+        f"ORD-CONF-DT-{h},2025-09-20,150.00,completed,{cc}\n"
     )
     ds_c2 = DataGatewayService.save_raw_dataset(
         db=pg_db, organization_id=org_id, business_id=biz_id, filename=f"conf_dt_{h}.csv", content=conflict_date_csv.encode("utf-8")
@@ -804,6 +826,7 @@ def test_12_multi_line_order_conflicting_metadata_rejected_and_rolled_back(pg_db
 # 13. Multi-line order line-level discounts aggregated correctly
 def test_13_multi_line_order_line_level_discounts_aggregated(pg_db: Session, remediation_env: dict):
     h = remediation_env["hex_id"]
+    cc = remediation_env["cust_code"]
     biz_id = remediation_env["biz_id"]
     org_id = remediation_env["org_id"]
 
@@ -811,9 +834,9 @@ def test_13_multi_line_order_line_level_discounts_aggregated(pg_db: Session, rem
     # Amounts: 50.00 and 70.00 -> subtotal 120.00
     # Expected discount: 5.00 + 10.00 = 15.00
     line_disc_csv = (
-        "order_number,date,amount,discount_amount,tax_amount,status\n"
-        f"ORD-LNDISC-01-{h},2025-09-25,50.00,5.00,3.00,completed\n"
-        f"ORD-LNDISC-01-{h},2025-09-25,70.00,10.00,3.00,completed\n"
+        "order_number,date,amount,discount_amount,tax_amount,status,customer_code\n"
+        f"ORD-LNDISC-01-{h},2025-09-25,50.00,5.00,3.00,completed,{cc}\n"
+        f"ORD-LNDISC-01-{h},2025-09-25,70.00,10.00,3.00,completed,{cc}\n"
     )
     _ingest_csv(pg_db, org_id, biz_id, f"line_disc_{h}.csv", line_disc_csv, "Sale")
 

@@ -13,6 +13,7 @@ from app.analytics.product.velocity import ProductVelocityCalculator
 def test_product_rankings_by_revenue(multi_period_db: Session):
     """Verify transparent product ranking by revenue."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
     )
@@ -36,6 +37,7 @@ def test_product_rankings_by_revenue(multi_period_db: Session):
 def test_product_rankings_by_profit(multi_period_db: Session):
     """Verify product ranking by gross profit."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
     )
@@ -55,6 +57,7 @@ def test_product_rankings_by_profit(multi_period_db: Session):
 def test_category_breakdown(multi_period_db: Session):
     """Verify category contribution and sorting."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 5, 31, tzinfo=timezone.utc),
     )
@@ -75,6 +78,7 @@ def test_category_breakdown(multi_period_db: Session):
 def test_product_velocity(multi_period_db: Session):
     """Verify daily units velocity calculations and classification."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
     )

@@ -117,11 +117,26 @@ def tenant_fixture(db_session):
         business_id=biz_b.id,
     )
 
+    from datetime import date as _date
+    from app.models.customer import Customer as _Customer
+    cust_a = _Customer(
+        business_id=biz_a.id,
+        customer_code="CUST-ALPHA-001",
+        name="Alpha Synthetic Customer",
+        email="customer@tenant-a.com",
+        city="Boston",
+        customer_segment="Retail",
+        acquisition_date=_date(2025, 1, 1),
+    )
+    db_session.add(cust_a)
+    db_session.commit()
+
     return {
         "user_a": user_a,
         "token_a": token_a,
         "biz_a": biz_a,
         "org_a": org_a,
+        "cust_a_code": cust_a.customer_code,
         "user_b": user_b,
         "token_b": token_b,
         "biz_b": biz_b,
@@ -257,10 +272,11 @@ def test_07_data_preview_sanitization(client, tenant_fixture):
 
 def test_08_core_model_ingestion(client, db_session, tenant_fixture):
     """Verify ingesting mapped records commits directly to Sales table with business_id."""
+    cust_code = tenant_fixture["cust_a_code"]
     csv_data = (
-        "order_number,date,amount\n"
-        "ORD-991,2025-02-01,500.00\n"
-        "ORD-992,2025-02-02,750.00\n"
+        "order_number,date,amount,customer_code\n"
+        f"ORD-991,2025-02-01,500.00,{cust_code}\n"
+        f"ORD-992,2025-02-02,750.00,{cust_code}\n"
     )
     files = {"file": ("sales_batch.csv", io.BytesIO(csv_data.encode("utf-8")), "text/csv")}
     headers = {
@@ -315,7 +331,7 @@ def test_09_cross_tenant_gateway_idor_rejected(client, tenant_fixture):
     assert ing_res.status_code in [403, 404]
 
 
-def test_10_end_to_end_customer_onboarding_and_intelligence_journey(client):
+def test_10_end_to_end_customer_onboarding_and_intelligence_journey(client, db_session):
     """Critical E2E customer journey from registration to evidence-backed agent analysis."""
     signup_res = client.post("/api/v1/auth/signup", json={
         "email": "e2e_founder@novaretail.com",
@@ -329,6 +345,20 @@ def test_10_end_to_end_customer_onboarding_and_intelligence_journey(client):
     token = auth_data["access_token"]
     biz_id = auth_data["business"]["id"]
 
+    from datetime import date as _date
+    from app.models.customer import Customer as _Customer
+    nova_cust = _Customer(
+        business_id=biz_id,
+        customer_code="CUST-NOVA-001",
+        name="Nova Synthetic Customer",
+        email="customer@novaretail.com",
+        city="Denver",
+        customer_segment="Retail",
+        acquisition_date=_date(2025, 1, 1),
+    )
+    db_session.add(nova_cust)
+    db_session.commit()
+
     headers = {
         "Authorization": f"Bearer {token}",
         "X-Business-ID": biz_id,
@@ -336,10 +366,10 @@ def test_10_end_to_end_customer_onboarding_and_intelligence_journey(client):
 
     # Upload Data via Gateway
     csv_payload = (
-        "order_number,order_date,amount,channel\n"
-        "NOVA-101,2025-03-01,1200.00,Online\n"
-        "NOVA-102,2025-03-02,2300.00,In-Store\n"
-        "NOVA-103,2025-03-03,1500.00,Online\n"
+        "order_number,order_date,amount,channel,customer_code\n"
+        "NOVA-101,2025-03-01,1200.00,Online,CUST-NOVA-001\n"
+        "NOVA-102,2025-03-02,2300.00,In-Store,CUST-NOVA-001\n"
+        "NOVA-103,2025-03-03,1500.00,Online,CUST-NOVA-001\n"
     )
     files = {"file": ("nova_sales_q1.csv", io.BytesIO(csv_payload.encode("utf-8")), "text/csv")}
     upload_res = client.post("/api/v1/gateway/upload", files=files, headers=headers)
@@ -406,11 +436,12 @@ def test_11_duplicate_upload_idempotency(client, tenant_fixture):
 
 def test_12_repeated_ingestion_idempotency(client, db_session, tenant_fixture):
     """Repeated ingestion of the same dataset does not double-insert records or duplicate orders."""
+    cust_code = tenant_fixture["cust_a_code"]
     csv_payload = (
-        "order_number,order_date,amount\n"
-        "REING-01,2025-01-01,150.00\n"
-        "REING-02,2025-01-02,250.00\n"
-        "REING-03,2025-01-03,350.00\n"
+        "order_number,order_date,amount,customer_code\n"
+        f"REING-01,2025-01-01,150.00,{cust_code}\n"
+        f"REING-02,2025-01-02,250.00,{cust_code}\n"
+        f"REING-03,2025-01-03,350.00,{cust_code}\n"
     )
     files = {"file": ("reingest_batch.csv", io.BytesIO(csv_payload.encode("utf-8")), "text/csv")}
     headers = {
@@ -625,11 +656,12 @@ def test_22_requires_review_mapping_override_recovery_and_cross_tenant_guard(cli
     }
 
     # 1. Upload ambiguous dataset
+    cust_code = tenant_fixture["cust_a_code"]
     ambiguous_csv = (
-        "col_amt,col_dt,col_ref\n"
-        "150.00,2025-03-01,ORDER-AMB-01\n"
-        "250.00,2025-03-02,ORDER-AMB-02\n"
-        "350.00,2025-03-03,ORDER-AMB-03\n"
+        "col_amt,col_dt,col_ref,col_cust\n"
+        f"150.00,2025-03-01,ORDER-AMB-01,{cust_code}\n"
+        f"250.00,2025-03-02,ORDER-AMB-02,{cust_code}\n"
+        f"350.00,2025-03-03,ORDER-AMB-03,{cust_code}\n"
     )
     files = {"file": ("ambiguous_sales.csv", io.BytesIO(ambiguous_csv.encode("utf-8")), "text/csv")}
     upload_res = client.post("/api/v1/gateway/upload", files=files, headers=headers_a)
@@ -657,6 +689,7 @@ def test_22_requires_review_mapping_override_recovery_and_cross_tenant_guard(cli
             "col_amt": "amount",
             "col_dt": "date",
             "col_ref": "order_number",
+            "col_cust": "customer_code",
         },
     }
     ingest_res = client.post(

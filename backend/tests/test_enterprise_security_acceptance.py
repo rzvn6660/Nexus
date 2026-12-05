@@ -244,8 +244,8 @@ def test_ssrf_blocked_on_http_api_test_endpoint(api_client: TestClient, enterpri
     assert res_loopback.json()["success"] is False
 
 
-def test_postgres_onboard_requires_owner_or_admin_role(api_client: TestClient, enterprise_security_fixture):
-    """Non-admin viewer users are rejected with 403 Forbidden on database onboarding endpoints."""
+def test_postgres_onboard_requires_owner_or_admin_role(api_client: TestClient, db_session: Session, enterprise_security_fixture):
+    """Non-admin viewer and member users are rejected with 403 Forbidden on database onboarding endpoints."""
     viewer_headers = {
         "Authorization": f"Bearer {enterprise_security_fixture['token_viewer']}",
         "X-Business-ID": enterprise_security_fixture["biz_alpha"].id,
@@ -258,20 +258,59 @@ def test_postgres_onboard_requires_owner_or_admin_role(api_client: TestClient, e
         "password": "ext_password",
     }
 
+    # Viewer rejected at tenant allowlist (403)
+    for ep, body in (
+        ("/api/v1/analyst/onboard/postgres/test", payload),
+        ("/api/v1/analyst/onboard/postgres/inspect", payload),
+        ("/api/v1/analyst/onboard/postgres/preview", {**payload, "table_name": "orders"}),
+    ):
+        res_viewer = api_client.post(ep, json=body, headers=viewer_headers)
+        assert res_viewer.status_code == 403
+
+    # Active 'member' role passes tenant allowlist and hits endpoint admin/owner check (403)
+    member_user = UserIdentity(
+        id=f"usr_member_{uuid4().hex[:8]}",
+        email=f"member_{uuid4().hex[:8]}@alphacorp.com",
+        password_hash=enterprise_security_fixture["user_alpha"].password_hash,
+        full_name="Member User",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(member_user)
+    db_session.flush()
+    db_session.add(
+        OrganizationMembership(
+            user_id=member_user.id,
+            organization_id=enterprise_security_fixture["biz_alpha"].organization_id,
+            role="member",
+        )
+    )
+    db_session.commit()
+    member_token = AuthService.create_access_token(
+        user_id=member_user.id,
+        email=member_user.email,
+        organization_id=enterprise_security_fixture["biz_alpha"].organization_id,
+        business_id=enterprise_security_fixture["biz_alpha"].id,
+    )
+    member_headers = {
+        "Authorization": f"Bearer {member_token}",
+        "X-Business-ID": enterprise_security_fixture["biz_alpha"].id,
+    }
+
     # /test
-    res_test = api_client.post("/api/v1/analyst/onboard/postgres/test", json=payload, headers=viewer_headers)
+    res_test = api_client.post("/api/v1/analyst/onboard/postgres/test", json=payload, headers=member_headers)
     assert res_test.status_code == 403
     assert "Administrative privilege required" in res_test.json()["detail"]
 
     # /inspect
-    res_inspect = api_client.post("/api/v1/analyst/onboard/postgres/inspect", json=payload, headers=viewer_headers)
+    res_inspect = api_client.post("/api/v1/analyst/onboard/postgres/inspect", json=payload, headers=member_headers)
     assert res_inspect.status_code == 403
     assert "Administrative privilege required" in res_inspect.json()["detail"]
 
     # /preview
     preview_payload = dict(payload)
     preview_payload["table_name"] = "orders"
-    res_preview = api_client.post("/api/v1/analyst/onboard/postgres/preview", json=preview_payload, headers=viewer_headers)
+    res_preview = api_client.post("/api/v1/analyst/onboard/postgres/preview", json=preview_payload, headers=member_headers)
     assert res_preview.status_code == 403
     assert "Administrative privilege required" in res_preview.json()["detail"]
 

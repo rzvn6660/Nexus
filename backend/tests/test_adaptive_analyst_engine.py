@@ -667,12 +667,14 @@ def test_known_benchmark_dataset_exact_analytical_reconciliation(db_session: Ses
 
     # 7. Retention System Assertions & Certification Governance
     # 7a. Pre-certification: Import completed but period close uncertified -> provisional / non-actionable
+    # Phase 1K.1 invariant: ANON_* isolated anonymous accounts are excluded from customer retention scoring
+    # (3 named customers evaluated; anonymous account remains counted in direct_cust_count == 4 and revenue).
     ret_overview_unverified = CustomerRetentionService.get_retention_overview(db_session, biz_id)
-    assert ret_overview_unverified.total_customers_evaluated == 4
-    assert ret_overview_unverified.active_customers_count == 4
-    assert ret_overview_unverified.total_customers == 4
+    assert ret_overview_unverified.total_customers_evaluated == 3
+    assert ret_overview_unverified.active_customers_count == 3
+    assert ret_overview_unverified.total_customers == 3
     assert ret_overview_unverified.repeat_buyers_count == 3
-    assert ret_overview_unverified.one_time_buyers_count == 1
+    assert ret_overview_unverified.one_time_buyers_count == 0
     assert ret_overview_unverified.safety_verdict.effective_watermark_status in {"incomplete_watermark_gap", "unverified_provisional"}
     assert ret_overview_unverified.safety_verdict.is_actionable is False
 

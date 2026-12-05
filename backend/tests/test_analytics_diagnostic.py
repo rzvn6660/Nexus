@@ -13,6 +13,7 @@ from app.analytics.diagnostic.decomposition import PriceVolumeMixAnalyzer
 def test_variance_analysis_dissection(multi_period_db: Session):
     """Verify revenue variance decomposition across products."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
         comparison_date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),
@@ -48,6 +49,7 @@ def test_variance_analysis_dissection(multi_period_db: Session):
 def test_price_volume_mix_decomposition_reconciliation(multi_period_db: Session):
     """Verify that Volume + Price + Mix exactly reconciles with Total Variance."""
     context = AnalysisContext(
+        business_id="biz_test_suite",
         date_from=datetime(2023, 6, 1, tzinfo=timezone.utc),
         date_to=datetime(2023, 6, 30, tzinfo=timezone.utc),
         comparison_date_from=datetime(2023, 5, 1, tzinfo=timezone.utc),

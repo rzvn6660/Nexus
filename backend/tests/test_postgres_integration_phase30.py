@@ -154,13 +154,26 @@ def pg_tenant(pg_db):
         organization_name=f"PG Corp {hex_id}",
         business_name=f"PG Retail {hex_id}",
     )
+    cust_code = f"CUST-PG-{hex_id.upper()}"
+    cust = Customer(
+        business_id=biz.id,
+        customer_code=cust_code,
+        name=f"PG Integration Customer {hex_id}",
+        email=f"cust_{hex_id}@nexus.postgres",
+        city="Austin",
+        customer_segment="Retail",
+        acquisition_date=datetime.now(UTC).date(),
+    )
+    pg_db.add(cust)
+    pg_db.commit()
+
     token = AuthService.create_access_token(
         user_id=user.id,
         email=user.email,
         organization_id=org.id,
         business_id=biz.id,
     )
-    return {"user": user, "org": org, "biz": biz, "token": token}
+    return {"user": user, "org": org, "biz": biz, "token": token, "customer_code": cust_code}
 
 
 @pytest.fixture
@@ -216,8 +229,8 @@ def test_pg_01_migration_and_pgvector_compatibility(pg_engine):
         # Verify Alembic head migration revision (current application head)
         alembic_rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
         assert alembic_rev is not None
-        assert alembic_rev == "023_analyst_engine_user_id", (
-            f"Expected current application head to be '023_analyst_engine_user_id', got '{alembic_rev}'"
+        assert alembic_rev == "040_finance_r5_essential_accounting", (
+            f"Expected current application head to be '040_finance_r5_essential_accounting', got '{alembic_rev}'"
         )
 
 
@@ -232,13 +245,14 @@ def test_pg_02_failure_rollback_and_diagnostic_persistence(pg_client, pg_tenant,
     ord1 = f"PG-ROLLBACK-{prefix}-01"
     ord2 = f"PG-ROLLBACK-{prefix}-02"
     ord3 = f"PG-ROLLBACK-{prefix}-03"
+    cust_code = pg_tenant["customer_code"]
 
     # Upload dataset with 2 valid sales followed by 1 invalid amount
     csv_data = (
-        "order_number,date,amount\n"
-        f"{ord1},2025-05-01,100.00\n"
-        f"{ord2},2025-05-02,200.00\n"
-        f"{ord3},2025-05-03,CORRUPT_NON_NUMERIC\n"
+        "order_number,date,amount,customer_code\n"
+        f"{ord1},2025-05-01,100.00,{cust_code}\n"
+        f"{ord2},2025-05-02,200.00,{cust_code}\n"
+        f"{ord3},2025-05-03,CORRUPT_NON_NUMERIC,{cust_code}\n"
     )
     files = {"file": ("pg_rollback_test.csv", io.BytesIO(csv_data.encode("utf-8")), "text/csv")}
     upload_res = pg_client.post("/api/v1/gateway/upload", files=files, headers=headers)
@@ -281,11 +295,12 @@ def test_pg_03_uniqueness_constraints_and_idempotency(pg_client, pg_tenant, pg_s
     prefix = uuid4().hex[:6].upper()
     ord1 = f"PG-IDEMP-{prefix}-01"
     ord2 = f"PG-IDEMP-{prefix}-02"
+    cust_code = pg_tenant["customer_code"]
 
     csv_data = (
-        "order_number,date,amount\n"
-        f"{ord1},2025-05-10,50.00\n"
-        f"{ord2},2025-05-11,75.00\n"
+        "order_number,date,amount,customer_code\n"
+        f"{ord1},2025-05-10,50.00,{cust_code}\n"
+        f"{ord2},2025-05-11,75.00,{cust_code}\n"
     )
     files = {"file": ("pg_idempotent.csv", io.BytesIO(csv_data.encode("utf-8")), "text/csv")}
     res_upload = pg_client.post("/api/v1/gateway/upload", files=files, headers=headers)
@@ -329,12 +344,13 @@ def test_pg_04_concurrent_ingestion_safety(pg_client, pg_tenant, pg_session_fact
     }
 
     prefix = uuid4().hex[:6].upper()
-    rows = ["order_number,date,amount"]
+    cust_code = pg_tenant["customer_code"]
+    rows = ["order_number,date,amount,customer_code"]
     expected_orders = []
     for i in range(10):
         ord_num = f"PG-CONCUR-{prefix}-{i:02d}"
         expected_orders.append(ord_num)
-        rows.append(f"{ord_num},2025-05-15,{20.00 + i:.2f}")
+        rows.append(f"{ord_num},2025-05-15,{20.00 + i:.2f},{cust_code}")
     csv_data = "\n".join(rows) + "\n"
 
     files = {"file": ("pg_concur.csv", io.BytesIO(csv_data.encode("utf-8")), "text/csv")}

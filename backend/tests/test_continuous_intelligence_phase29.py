@@ -1127,11 +1127,30 @@ def test_continuous_ingestion_triggers_scan_on_success(db_session: Session, tena
     org = tenant_fixture["org"]
     dataset_id = str(uuid.uuid4())
 
+    from datetime import date as _date
+    from app.models.customer import Customer as _Customer
+    existing_cust = db_session.execute(
+        select(_Customer).where(_Customer.business_id == biz.id, _Customer.customer_code == "CUST-P29-001")
+    ).scalar_one_or_none()
+    if existing_cust is None:
+        db_session.add(
+            _Customer(
+                business_id=biz.id,
+                customer_code="CUST-P29-001",
+                name="P29 Synthetic Customer",
+                email="p29@alpha.local",
+                city="Austin",
+                customer_segment="Retail",
+                acquisition_date=_date(2026, 1, 1),
+            )
+        )
+        db_session.flush()
+
     csv_content = (
-        b"transaction_date,amount,order_id\n"
-        b"2026-05-10,120.50,ORD-ING-001\n"
-        b"2026-05-11,250.00,ORD-ING-002\n"
-        b"2026-05-12,310.00,ORD-ING-003\n"
+        b"transaction_date,amount,order_id,customer_code\n"
+        b"2026-05-10,120.50,ORD-ING-001,CUST-P29-001\n"
+        b"2026-05-11,250.00,ORD-ING-002,CUST-P29-001\n"
+        b"2026-05-12,310.00,ORD-ING-003,CUST-P29-001\n"
     )
 
     with tempfile.NamedTemporaryFile(suffix=".csv", delete=False, mode="wb") as tmp:
@@ -1145,6 +1164,7 @@ def test_continuous_ingestion_triggers_scan_on_success(db_session: Session, tena
                 "transaction_date": "date",
                 "amount": "amount",
                 "order_id": "order_number",
+                "customer_code": "customer_code",
             },
             "missing_required_fields": [],
         },
@@ -1159,7 +1179,7 @@ def test_continuous_ingestion_triggers_scan_on_success(db_session: Session, tena
         storage_key=tmp_name.replace("\\", "/"),
         file_size_bytes=len(csv_content),
         row_count=3,
-        column_count=3,
+        column_count=4,
         content_hash="hash-p29-stage2-001",
         schema_json=schema_json,
         quality_report_json={"readiness_score": 100},
@@ -1350,9 +1370,28 @@ def test_continuous_scan_failure_does_not_rollback_committed_ingestion(db_sessio
     org = tenant_fixture["org"]
     dataset_id = str(uuid.uuid4())
 
+    from datetime import date as _date
+    from app.models.customer import Customer as _Customer
+    existing_cust = db_session.execute(
+        select(_Customer).where(_Customer.business_id == biz.id, _Customer.customer_code == "CUST-P29-SAFE")
+    ).scalar_one_or_none()
+    if existing_cust is None:
+        db_session.add(
+            _Customer(
+                business_id=biz.id,
+                customer_code="CUST-P29-SAFE",
+                name="P29 Safe Synthetic Customer",
+                email="p29safe@alpha.local",
+                city="Austin",
+                customer_segment="Retail",
+                acquisition_date=_date(2026, 1, 1),
+            )
+        )
+        db_session.flush()
+
     csv_content = (
-        b"transaction_date,amount,order_id\n"
-        b"2026-05-15,500.00,ORD-SAFE-001\n"
+        b"transaction_date,amount,order_id,customer_code\n"
+        b"2026-05-15,500.00,ORD-SAFE-001,CUST-P29-SAFE\n"
     )
 
     with tempfile.NamedTemporaryFile(suffix=".csv", delete=False, mode="wb") as tmp:
@@ -1366,6 +1405,7 @@ def test_continuous_scan_failure_does_not_rollback_committed_ingestion(db_sessio
                 "transaction_date": "date",
                 "amount": "amount",
                 "order_id": "order_number",
+                "customer_code": "customer_code",
             },
             "missing_required_fields": [],
         },
@@ -1380,7 +1420,7 @@ def test_continuous_scan_failure_does_not_rollback_committed_ingestion(db_sessio
         storage_key=tmp_name.replace("\\", "/"),
         file_size_bytes=len(csv_content),
         row_count=1,
-        column_count=3,
+        column_count=4,
         content_hash="hash-p29-stage2-safe",
         schema_json=schema_json,
         quality_report_json={"readiness_score": 100},

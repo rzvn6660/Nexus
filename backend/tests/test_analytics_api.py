@@ -8,10 +8,10 @@ from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 
 
-def test_api_analytics_summary(client: TestClient, multi_period_db: Session):
+def test_api_analytics_summary(authenticated_client: TestClient, multi_period_db: Session):
 
     """Test GET /api/v1/analytics/summary."""
-    res = client.get(
+    res = authenticated_client.get(
         "/api/v1/analytics/summary",
         params={
             "date_from": "2023-06-01T00:00:00Z",
@@ -37,9 +37,10 @@ def test_api_analytics_summary(client: TestClient, multi_period_db: Session):
     assert evidence["metric"] == "financial_summary"
 
 
-def test_api_analytics_summary_sales_only_missing_costs(client: TestClient, db_session: Session):
+def test_api_analytics_summary_sales_only_missing_costs(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/summary when sales exist but catalog costs are missing."""
     customer = Customer(
+        business_id="biz_test_suite",
         customer_code="CUST-API-TEST",
         name="API Test Buyer",
         email="buyer@api.com",
@@ -47,10 +48,11 @@ def test_api_analytics_summary_sales_only_missing_costs(client: TestClient, db_s
         customer_segment="Retail",
         acquisition_date=date(2023, 1, 1),
     )
-    db_session.add(customer)
-    db_session.flush()
+    multi_period_db.add(customer)
+    multi_period_db.flush()
 
     sale = Sale(
+        business_id="biz_test_suite",
         transaction_number="TXN-API-SALES-ONLY",
         customer_id=customer.id,
         transaction_date=datetime(2023, 7, 10, 12, 0, tzinfo=timezone.utc),
@@ -60,10 +62,10 @@ def test_api_analytics_summary_sales_only_missing_costs(client: TestClient, db_s
         tax_amount=Decimal("18.40"),
         total_amount=Decimal("248.40"),
     )
-    db_session.add(sale)
-    db_session.commit()
+    multi_period_db.add(sale)
+    multi_period_db.commit()
 
-    res = client.get(
+    res = authenticated_client.get(
         "/api/v1/analytics/summary",
         params={
             "date_from": "2023-07-01T00:00:00Z",
@@ -89,9 +91,9 @@ def test_api_analytics_summary_sales_only_missing_costs(client: TestClient, db_s
     assert not any("COGS calculated using catalog product unit_cost." in a for a in evidence["assumptions"])
 
 
-def test_api_analytics_products(client: TestClient, multi_period_db: Session):
+def test_api_analytics_products(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/products."""
-    res = client.get(
+    res = authenticated_client.get(
         "/api/v1/analytics/products",
         params={"ranking_metric": "revenue", "limit": 10},
     )
@@ -102,9 +104,9 @@ def test_api_analytics_products(client: TestClient, multi_period_db: Session):
     assert body["data"][0]["sku"] == "SKU-B"
 
 
-def test_api_analytics_categories(client: TestClient, multi_period_db: Session):
+def test_api_analytics_categories(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/categories."""
-    res = client.get("/api/v1/analytics/categories")
+    res = authenticated_client.get("/api/v1/analytics/categories")
     assert res.status_code == 200
     body = res.json()
     assert body["success"] is True
@@ -112,45 +114,45 @@ def test_api_analytics_categories(client: TestClient, multi_period_db: Session):
     assert len(body["data"]["items"]) == 2
 
 
-def test_api_analytics_customers(client: TestClient, multi_period_db: Session):
+def test_api_analytics_customers(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/customers."""
-    res = client.get("/api/v1/analytics/customers")
+    res = authenticated_client.get("/api/v1/analytics/customers")
     assert res.status_code == 200
     body = res.json()
     assert body["success"] is True
     assert body["data"]["dimension"] == "customer_segment"
 
 
-def test_api_analytics_rfm(client: TestClient, multi_period_db: Session):
+def test_api_analytics_rfm(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/rfm."""
-    res = client.get("/api/v1/analytics/rfm", params={"quantile_bins": 3})
+    res = authenticated_client.get("/api/v1/analytics/rfm", params={"quantile_bins": 3})
     assert res.status_code == 200
     body = res.json()
     assert body["success"] is True
     assert body["data"]["total_customers_analyzed"] == 2
 
 
-def test_api_analytics_cohorts(client: TestClient, multi_period_db: Session):
+def test_api_analytics_cohorts(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/cohorts."""
-    res = client.get("/api/v1/analytics/cohorts")
+    res = authenticated_client.get("/api/v1/analytics/cohorts")
     assert res.status_code == 200
     body = res.json()
     assert body["success"] is True
     assert body["data"]["total_cohorts"] == 2
 
 
-def test_api_analytics_repeat_purchase(client: TestClient, multi_period_db: Session):
+def test_api_analytics_repeat_purchase(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/repeat-purchase."""
-    res = client.get("/api/v1/analytics/repeat-purchase")
+    res = authenticated_client.get("/api/v1/analytics/repeat-purchase")
     assert res.status_code == 200
     body = res.json()
     assert body["success"] is True
     assert body["data"]["repeat_purchase_rate"] == 50.0
 
 
-def test_api_analytics_variance(client: TestClient, multi_period_db: Session):
+def test_api_analytics_variance(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/variance."""
-    res = client.get(
+    res = authenticated_client.get(
         "/api/v1/analytics/variance",
         params={
             "dimension": "product",
@@ -166,9 +168,9 @@ def test_api_analytics_variance(client: TestClient, multi_period_db: Session):
     assert float(body["data"]["total_variance"]) == 185.0
 
 
-def test_api_analytics_decomposition(client: TestClient, multi_period_db: Session):
+def test_api_analytics_decomposition(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/decomposition."""
-    res = client.get(
+    res = authenticated_client.get(
         "/api/v1/analytics/decomposition",
         params={
             "date_from": "2023-06-01T00:00:00Z",
@@ -183,9 +185,9 @@ def test_api_analytics_decomposition(client: TestClient, multi_period_db: Sessio
     assert body["data"]["reconciled"] is True
 
 
-def test_api_analytics_correlation(client: TestClient, multi_period_db: Session):
+def test_api_analytics_correlation(authenticated_client: TestClient, multi_period_db: Session):
     """Test GET /api/v1/analytics/statistics/correlation."""
-    res = client.get(
+    res = authenticated_client.get(
         "/api/v1/analytics/statistics/correlation",
         params={"variable_x": "subtotal", "variable_y": "quantity"},
     )
