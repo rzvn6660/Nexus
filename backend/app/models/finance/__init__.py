@@ -1,81 +1,86 @@
 """NEXUS Finance Brain ORM models package (Phase 4A & Phase 4B)."""
 
 from app.models.finance.account import Account, AccountSubtype, AccountType, NormalBalance
+from app.models.finance.accruals import (
+    AccrualPrepaymentSchedule,
+    AccrualScheduleLine,
+)
 from app.models.finance.audit import FinancialAuditEvent
+from app.models.finance.bank_reconciliation import (
+    BankReconciliationAudit,
+    BankReconciliationStatus,
+    BankStatementImport,
+    BankStatementTransaction,
+    FinanceBankAccount,
+)
+from app.models.finance.fixed_asset import (
+    AssetCategory,
+    AssetStatus,
+    DepreciationMethod,
+    DepreciationSchedule,
+    FixedAsset,
+)
+from app.models.finance.governance import (
+    FinanceDataLineage,
+    FinanceForecastAccuracyEvaluation,
+    FinanceForecastActualVariance,
+    FinanceForecastRevision,
+    FinanceQualityGateEvaluation,
+)
+from app.models.finance.intelligence import (
+    CFODecisionRecommendation,
+    FinancialAnomalyAlert,
+    FinancialBudget,
+    FinancialBudgetLine,
+    FinancialForecast,
+    FinancialForecastItem,
+    FinancialHealthSnapshot,
+    FinancialScenario,
+    FinancialScenarioAssumption,
+    ValuationModel,
+)
+from app.models.finance.inventory_movement import (
+    InventoryMovement,
+    MovementReasonCode,
+    MovementStatus,
+    MovementType,
+)
 from app.models.finance.journal import (
     JournalEntry,
     JournalEntryStatus,
     JournalLine,
     JournalSourceType,
 )
-from app.models.finance.period import AccountingPeriod
-from app.models.finance.receivables import (
-    Invoice,
-    InvoiceLine,
-    InvoicePayment,
-    InvoiceStatus,
-    PaymentTerms,
-    PaymentMethod,
-    CreditNote,
-    CreditNoteLine,
-    CreditNoteStatus,
-)
-from app.models.finance.payables import (
-    Supplier,
-    VendorBill,
-    VendorBillLine,
-    BillPayment,
-    BillStatus,
-    SupplierCreditNote,
-)
-from app.models.finance.inventory_movement import (
-    InventoryMovement,
-    MovementType,
-    MovementReasonCode,
-    MovementStatus,
-)
-from app.models.finance.fixed_asset import (
-    FixedAsset,
-    AssetCategory,
-    AssetStatus,
-    DepreciationMethod,
-    DepreciationSchedule,
-)
-from app.models.finance.intelligence import (
-    FinancialBudget,
-    FinancialBudgetLine,
-    FinancialForecast,
-    FinancialForecastItem,
-    FinancialScenario,
-    FinancialScenarioAssumption,
-    FinancialHealthSnapshot,
-    FinancialAnomalyAlert,
-    ValuationModel,
-    CFODecisionRecommendation,
-)
-from app.models.finance.governance import (
-    FinanceDataLineage,
-    FinanceForecastActualVariance,
-    FinanceForecastRevision,
-    FinanceForecastAccuracyEvaluation,
-    FinanceQualityGateEvaluation,
-)
 from app.models.finance.opening_balances import (
     OpeningBalanceBatch,
     OpeningBalanceLine,
     OpeningBalanceStatus,
 )
-from app.models.finance.bank_reconciliation import (
-    FinanceBankAccount,
-    BankStatementImport,
-    BankStatementTransaction,
-    BankReconciliationAudit,
-    BankReconciliationStatus,
+from app.models.finance.payables import (
+    BillPayment,
+    BillStatus,
+    Supplier,
+    SupplierCreditNote,
+    VendorBill,
+    VendorBillLine,
+)
+from app.models.finance.period import AccountingPeriod
+from app.models.finance.receivables import (
+    CreditNote,
+    CreditNoteLine,
+    CreditNoteStatus,
+    Invoice,
+    InvoiceLine,
+    InvoicePayment,
+    InvoiceStatus,
+    PaymentMethod,
+    PaymentTerms,
 )
 from app.models.finance.tax_and_fx import (
-    TaxPolicy,
     FxExchangeRate,
     FxRevaluationRun,
+    TaxPolicy,
+    TaxPolicySigningKey,
 )
 
 __all__ = [
@@ -84,73 +89,70 @@ __all__ = [
     "AccountSubtype",
     "AccountType",
     "AccountingPeriod",
-    "FinancialAuditEvent",
-    "JournalEntry",
-    "JournalEntryStatus",
-    "JournalLine",
-    "JournalSourceType",
-    "NormalBalance",
-    
-    # Phase 4B Receivables
-    "Invoice",
-    "InvoiceLine",
-    "InvoicePayment",
-    "InvoiceStatus",
-    "PaymentTerms",
-    "PaymentMethod",
+    "AccrualPrepaymentSchedule",
+    "AccrualScheduleLine",
+    "AssetCategory",
+    "AssetStatus",
+    "BankReconciliationAudit",
+    "BankReconciliationStatus",
+    "BankStatementImport",
+    "BankStatementTransaction",
+    "BillPayment",
+    "BillStatus",
+    "CFODecisionRecommendation",
     "CreditNote",
     "CreditNoteLine",
     "CreditNoteStatus",
-    
-    # Phase 4B Payables
-    "Supplier",
-    "VendorBill",
-    "VendorBillLine",
-    "BillPayment",
-    "BillStatus",
-    "SupplierCreditNote",
-    
-    # Phase 4B Inventory
-    "InventoryMovement",
-    "MovementType",
-    "MovementReasonCode",
-    "MovementStatus",
-    
-    # Phase 4B Fixed Assets
-    "FixedAsset",
-    "AssetCategory",
-    "AssetStatus",
     "DepreciationMethod",
     "DepreciationSchedule",
-
+    "FinanceBankAccount",
+    # Phase 4D Governance, Quality & Traceability
+    "FinanceDataLineage",
+    "FinanceForecastAccuracyEvaluation",
+    "FinanceForecastActualVariance",
+    "FinanceForecastRevision",
+    "FinanceQualityGateEvaluation",
+    "FinancialAnomalyAlert",
+    "FinancialAuditEvent",
     # Phase 4C Financial Intelligence & CFO Engine
     "FinancialBudget",
     "FinancialBudgetLine",
     "FinancialForecast",
     "FinancialForecastItem",
+    "FinancialHealthSnapshot",
     "FinancialScenario",
     "FinancialScenarioAssumption",
-    "FinancialHealthSnapshot",
-    "FinancialAnomalyAlert",
-    "ValuationModel",
-    "CFODecisionRecommendation",
-
-    # Phase 4D Governance, Quality & Traceability
-    "FinanceDataLineage",
-    "FinanceForecastActualVariance",
-    "FinanceForecastRevision",
-    "FinanceForecastAccuracyEvaluation",
-    "FinanceQualityGateEvaluation",
+    # Phase 4B Fixed Assets
+    "FixedAsset",
+    "FxExchangeRate",
+    "FxRevaluationRun",
+    # Phase 4B Inventory
+    "InventoryMovement",
+    # Phase 4B Receivables
+    "Invoice",
+    "InvoiceLine",
+    "InvoicePayment",
+    "InvoiceStatus",
+    "JournalEntry",
+    "JournalEntryStatus",
+    "JournalLine",
+    "JournalSourceType",
+    "MovementReasonCode",
+    "MovementStatus",
+    "MovementType",
+    "NormalBalance",
     # R5 Essential Accounting
     "OpeningBalanceBatch",
     "OpeningBalanceLine",
     "OpeningBalanceStatus",
-    "FinanceBankAccount",
-    "BankStatementImport",
-    "BankStatementTransaction",
-    "BankReconciliationAudit",
-    "BankReconciliationStatus",
+    "PaymentMethod",
+    "PaymentTerms",
+    # Phase 4B Payables
+    "Supplier",
+    "SupplierCreditNote",
     "TaxPolicy",
-    "FxExchangeRate",
-    "FxRevaluationRun",
+    "TaxPolicySigningKey",
+    "ValuationModel",
+    "VendorBill",
+    "VendorBillLine",
 ]

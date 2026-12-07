@@ -4,14 +4,14 @@ Manages customer invoicing, payment receipts, credit notes, customer statements,
 AR aging analysis, and general ledger journal posting.
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
-from sqlalchemy import select, and_, func
+from typing import Any
+
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models.customer import Customer
-from app.models.finance.account import Account
 from app.models.finance.journal import JournalSourceType
 from app.models.finance.receivables import (
     CreditNote,
@@ -25,7 +25,7 @@ from app.models.finance.receivables import (
     PaymentTerms,
 )
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
-from app.services.finance.ledger_service import LedgerService, LedgerError
+from app.services.finance.ledger_service import LedgerService
 from app.services.finance.maker_checker_service import (
     MakerCheckerService,
     record_financial_audit_event,
@@ -34,7 +34,6 @@ from app.services.finance.maker_checker_service import (
 
 class ReceivablesError(Exception):
     """Base exception for accounts receivable operations."""
-    pass
 
 
 class ReceivablesService:
@@ -100,13 +99,13 @@ class ReceivablesService:
         customer_id: int,
         invoice_date: date,
         due_date: date,
-        lines_data: List[Dict[str, Any]],
+        lines_data: list[dict[str, Any]],
         payment_terms: str = PaymentTerms.NET_30.value,
         currency: str = "AED",
         discount_amount: Decimal = Decimal("0.0000"),
-        notes: Optional[str] = None,
-        invoice_number: Optional[str] = None,
-        created_by: Optional[str] = None,
+        notes: str | None = None,
+        invoice_number: str | None = None,
+        created_by: str | None = None,
     ) -> Invoice:
         """Create a new sales invoice in DRAFT status."""
         customer = db.get(Customer, customer_id)
@@ -181,10 +180,10 @@ class ReceivablesService:
         db: Session,
         business_id: str,
         invoice_id: str,
-        posted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        posted_by: str | None = None,
+        actor_role: str | None = None,
         allow_emergency_override: bool = False,
-        emergency_reason: Optional[str] = None,
+        emergency_reason: str | None = None,
     ) -> Invoice:
         """
         Transition invoice from DRAFT to ISSUED and post recognition journal to General Ledger:
@@ -248,7 +247,7 @@ class ReceivablesService:
                 "description": f"Customer Discount for {invoice.invoice_number}",
             })
         # Cr Sales (group by account_id)
-        acc_subtotals: Dict[str, Decimal] = {}
+        acc_subtotals: dict[str, Decimal] = {}
         for l in invoice.lines:
             acc_subtotals[l.account_id] = acc_subtotals.get(l.account_id, Decimal("0.0000")) + l.subtotal
         for acc_id, amt in acc_subtotals.items():
@@ -293,7 +292,7 @@ class ReceivablesService:
 
         invoice.status = InvoiceStatus.ISSUED.value
         invoice.issued_by = resolved_actor
-        invoice.issued_at = datetime.now(timezone.utc)
+        invoice.issued_at = datetime.now(UTC)
         invoice.is_self_approved = is_self_approved
         invoice.journal_entry_id = posted_journal.id
         db.flush()
@@ -308,10 +307,10 @@ class ReceivablesService:
         amount: Decimal,
         payment_date: date,
         payment_method: str = PaymentMethod.BANK_TRANSFER.value,
-        reference: Optional[str] = None,
-        payment_number: Optional[str] = None,
-        posted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        reference: str | None = None,
+        payment_number: str | None = None,
+        posted_by: str | None = None,
+        actor_role: str | None = None,
     ) -> InvoicePayment:
         """
         Record a customer receipt against an invoice:
@@ -370,21 +369,24 @@ class ReceivablesService:
         else:
             invoice.status = InvoiceStatus.PARTIALLY_PAID.value
 
-        # Post payment journal to GL
-        gl_lines = [
-            {
-                "account_id": bank_acc.id,
-                "debit_amount": amt,
-                "credit_amount": Decimal("0.0000"),
-                "description": f"Receipt {payment_number} for {invoice.invoice_number}",
-            },
-            {
-                "account_id": ar_acc.id,
-                "debit_amount": Decimal("0.0000"),
-                "credit_amount": amt,
-                "description": f"AR Settlement {payment_number} for {invoice.invoice_number}",
-            },
-        ]
+        # Post payment journal to GL (with realized FX if foreign currency)
+        from app.services.finance.tax_and_fx_service import TaxAndFxError, TaxAndFxService
+
+        try:
+            je_curr, gl_lines, _ = TaxAndFxService.build_settlement_fx_lines(
+                db=db,
+                business_id=business_id,
+                doc_currency=invoice.currency,
+                doc_date=invoice.invoice_date,
+                settlement_date=payment_date,
+                foreign_amount=amt,
+                bank_account_id=bank_acc.id,
+                subledger_account_id=ar_acc.id,
+                is_receivable=True,
+                description_prefix=f"Receipt {payment_number} ({invoice.invoice_number})",
+            )
+        except TaxAndFxError as exc:
+            raise ReceivablesError(str(exc)) from exc
 
         journal = LedgerService.create_journal_entry(
             db=db,
@@ -395,7 +397,7 @@ class ReceivablesService:
             lines=gl_lines,
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ar_payment_{payment.id}",
-            currency=invoice.currency,
+            currency=je_curr,
             created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
@@ -420,10 +422,10 @@ class ReceivablesService:
         amount: Decimal,
         payment_date: date,
         payment_method: str = PaymentMethod.BANK_TRANSFER.value,
-        reference: Optional[str] = None,
-        payment_number: Optional[str] = None,
-        created_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        reference: str | None = None,
+        payment_number: str | None = None,
+        created_by: str | None = None,
+        actor_role: str | None = None,
     ) -> InvoicePayment:
         """Stage a customer receipt in DRAFT status without posting to GL or reducing balance_due."""
         resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
@@ -486,8 +488,8 @@ class ReceivablesService:
         business_id: str,
         payment_id: str,
         *,
-        submitted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        submitted_by: str | None = None,
+        actor_role: str | None = None,
     ) -> InvoicePayment:
         """Submit a DRAFT customer receipt for checker verification."""
         resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
@@ -523,10 +525,10 @@ class ReceivablesService:
         business_id: str,
         payment_id: str,
         *,
-        verified_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        verified_by: str | None = None,
+        actor_role: str | None = None,
         allow_emergency_override: bool = False,
-        emergency_reason: Optional[str] = None,
+        emergency_reason: str | None = None,
     ) -> InvoicePayment:
         """Verify a staged customer receipt under Maker/Checker SoD and post to GL."""
         resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
@@ -566,20 +568,24 @@ class ReceivablesService:
             bank_acc = ChartOfAccountsService.get_account_by_code(db, business_id, bank_code)
             ar_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AR)
 
-        gl_lines = [
-            {
-                "account_id": bank_acc.id,
-                "debit_amount": payment.amount,
-                "credit_amount": Decimal("0.0000"),
-                "description": f"Receipt {payment.payment_number} for {invoice.invoice_number}",
-            },
-            {
-                "account_id": ar_acc.id,
-                "debit_amount": Decimal("0.0000"),
-                "credit_amount": payment.amount,
-                "description": f"AR Settlement {payment.payment_number} ({invoice.invoice_number})",
-            },
-        ]
+        from app.services.finance.tax_and_fx_service import TaxAndFxError, TaxAndFxService
+
+        try:
+            je_curr, gl_lines, _ = TaxAndFxService.build_settlement_fx_lines(
+                db=db,
+                business_id=business_id,
+                doc_currency=invoice.currency,
+                doc_date=invoice.invoice_date,
+                settlement_date=payment.payment_date,
+                foreign_amount=payment.amount,
+                bank_account_id=bank_acc.id,
+                subledger_account_id=ar_acc.id,
+                is_receivable=True,
+                description_prefix=f"Receipt {payment.payment_number} ({invoice.invoice_number})",
+            )
+        except TaxAndFxError as exc:
+            raise ReceivablesError(str(exc)) from exc
+
         journal = LedgerService.create_journal_entry(
             db=db,
             business_id=business_id,
@@ -589,7 +595,7 @@ class ReceivablesService:
             lines=gl_lines,
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ar_payment_{payment.id}",
-            currency=invoice.currency,
+            currency=je_curr,
             created_by=payment.created_by,
         )
         posted_journal = LedgerService.post_entry(
@@ -608,7 +614,7 @@ class ReceivablesService:
 
         payment.status = "POSTED"
         payment.verified_by = resolved_actor
-        payment.verified_at = datetime.now(timezone.utc)
+        payment.verified_at = datetime.now(UTC)
         payment.is_self_approved = is_self_approved
         payment.journal_entry_id = posted_journal.id
 
@@ -638,8 +644,8 @@ class ReceivablesService:
         business_id: str,
         payment_id: str,
         *,
-        rejected_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        rejected_by: str | None = None,
+        actor_role: str | None = None,
         rejection_reason: str,
     ) -> InvoicePayment:
         """Reject a staged customer receipt with mandatory rationale."""
@@ -679,10 +685,10 @@ class ReceivablesService:
         customer_id: int,
         credit_note_date: date,
         reason: str,
-        lines_data: List[Dict[str, Any]],
-        invoice_id: Optional[str] = None,
+        lines_data: list[dict[str, Any]],
+        invoice_id: str | None = None,
         currency: str = "AED",
-        credit_note_number: Optional[str] = None,
+        credit_note_number: str | None = None,
     ) -> CreditNote:
         """Create a customer credit note in DRAFT status."""
         customer = db.get(Customer, customer_id)
@@ -748,8 +754,8 @@ class ReceivablesService:
         db: Session,
         business_id: str,
         credit_note_id: str,
-        posted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        posted_by: str | None = None,
+        actor_role: str | None = None,
     ) -> CreditNote:
         """
         Issue a credit note and post to General Ledger:
@@ -846,8 +852,8 @@ class ReceivablesService:
         db: Session,
         business_id: str,
         customer_id: int,
-        as_of_date: Optional[date] = None,
-    ) -> Dict[str, Any]:
+        as_of_date: date | None = None,
+    ) -> dict[str, Any]:
         """Compile customer accounting statement of account and balance."""
         ref_date = as_of_date or date.today()
         customer = db.get(Customer, customer_id)
@@ -902,8 +908,8 @@ class ReceivablesService:
         cls,
         db: Session,
         business_id: str,
-        as_of_date: Optional[date] = None,
-    ) -> Dict[str, Any]:
+        as_of_date: date | None = None,
+    ) -> dict[str, Any]:
         """
         Compile auditable Accounts Receivable aging schedule partitioned by days past due:
         Current (0-30 days), 31-60 days, 61-90 days, 91+ days.
@@ -925,7 +931,7 @@ class ReceivablesService:
             ).order_by(Invoice.due_date)
         ).scalars().all()
 
-        customer_buckets: Dict[int, Dict[str, Any]] = {}
+        customer_buckets: dict[int, dict[str, Any]] = {}
         total_current = Decimal("0.0000")
         total_31_60 = Decimal("0.0000")
         total_61_90 = Decimal("0.0000")

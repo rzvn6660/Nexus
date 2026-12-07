@@ -714,4 +714,278 @@ export const FinanceIntelligenceService = {
       { method: 'POST', body: JSON.stringify(payload) }
     );
   },
+
+  // ------------------------------------------------------------------
+  // Workstream 1 & 2: Operational Subledgers, Journals, Periods, Accruals & Signed Tax
+  // ------------------------------------------------------------------
+
+  async listInvoices(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/invoices`);
+  },
+
+  async createInvoice(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoices`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async issueInvoice(businessId: string, invoiceId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoices/${invoiceId}/issue`, {
+      method: 'POST',
+    });
+  },
+
+  async getArAging(businessId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/ar-aging`);
+  },
+
+  async listSuppliers(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/suppliers`);
+  },
+
+  async createSupplier(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/suppliers`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listVendorBills(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/vendor-bills`);
+  },
+
+  async createVendorBill(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/vendor-bills`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveVendorBill(businessId: string, billId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/vendor-bills/${billId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  async getApAging(businessId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/ap-aging`);
+  },
+
+  async listFixedAssets(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/fixed-assets`);
+  },
+
+  async createFixedAsset(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/fixed-assets`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async capitalizeFixedAsset(businessId: string, assetId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/fixed-assets/${assetId}/capitalize`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async depreciateFixedAsset(businessId: string, assetId: string, periodNumber: number): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/fixed-assets/${assetId}/depreciate/${periodNumber}`, {
+      method: 'POST',
+    });
+  },
+
+  async listInventoryMovements(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/inventory/movements`);
+  },
+
+  async recordInventoryReceipt(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/inventory/receipts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async createInventoryAdjustment(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/inventory/adjustments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveInventoryAdjustment(businessId: string, movementId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/inventory/adjustments/${movementId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  async listJournals(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/journals`);
+  },
+
+  async createJournal(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/journals`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async postJournal(businessId: string, entryId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/journals/${entryId}/post`, {
+      method: 'POST',
+    });
+  },
+
+  async reverseJournal(businessId: string, entryId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/journals/${entryId}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async verifyLedger(businessId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/ledger/verify`);
+  },
+
+  async listAuditEvents(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/audit-events`);
+  },
+
+  async listPeriods(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/periods`);
+  },
+
+  async getPreCloseChecks(businessId: string, periodId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/periods/${periodId}/pre-close-checks`);
+  },
+
+  async closePeriod(businessId: string, periodId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/periods/${periodId}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async reopenPeriod(businessId: string, periodId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/periods/${periodId}/reopen`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async listAccrualSchedules(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/accruals`);
+  },
+
+  async createAccrualSchedule(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/accruals`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveAccrualSchedule(businessId: string, scheduleId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/accruals/${scheduleId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  async postAccrualLine(businessId: string, lineId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/accruals/lines/${lineId}/post`, {
+      method: 'POST',
+    });
+  },
+
+  async reverseAccrualLine(businessId: string, lineId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/accruals/lines/${lineId}/reverse`, {
+      method: 'POST',
+    });
+  },
+
+  async draftInvoicePayment(businessId: string, invoiceId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoices/${invoiceId}/payments/draft`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async submitInvoicePayment(businessId: string, paymentId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoice-payments/${paymentId}/submit`, { method: 'POST' });
+  },
+
+  async verifyInvoicePayment(businessId: string, paymentId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoice-payments/${paymentId}/verify`, { method: 'POST' });
+  },
+
+  async rejectInvoicePayment(businessId: string, paymentId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoice-payments/${paymentId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async draftBillPayment(businessId: string, billId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/vendor-bills/${billId}/payments/draft`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async submitBillPayment(businessId: string, paymentId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/bill-payments/${paymentId}/submit`, { method: 'POST' });
+  },
+
+  async authorizeBillPayment(businessId: string, paymentId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/bill-payments/${paymentId}/authorize`, { method: 'POST' });
+  },
+
+  async rejectBillPayment(businessId: string, paymentId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/bill-payments/${paymentId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async disposeFixedAsset(businessId: string, assetId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/fixed-assets/${assetId}/dispose`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listTaxKeys(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/tax-keys`);
+  },
+
+  async registerTaxKey(businessId: string, payload: { key_id: string; public_key_pem: string }): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/tax-keys`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async revokeTaxKey(businessId: string, keyId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/tax-keys/${keyId}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async importSignedTaxPolicy(
+    businessId: string,
+    payload: { package_payload: Record<string, any>; signature_hex: string; key_id: string }
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/tax-policies/import-signed`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async rollbackTaxPolicy(businessId: string, policyId: string, reason: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/tax-policies/${policyId}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
 };

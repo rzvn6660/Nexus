@@ -4,13 +4,13 @@ Manages trade creditors, vendor bills, duplicate invoice detection, bill disburs
 supplier credit notes, AP aging analysis, and general ledger journal posting.
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
-from sqlalchemy import select, and_, func
+from typing import Any
+
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
-from app.models.finance.account import Account
 from app.models.finance.journal import JournalSourceType
 from app.models.finance.payables import (
     BillPayment,
@@ -21,7 +21,7 @@ from app.models.finance.payables import (
     VendorBillLine,
 )
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
-from app.services.finance.ledger_service import LedgerService, LedgerError
+from app.services.finance.ledger_service import LedgerService
 from app.services.finance.maker_checker_service import (
     MakerCheckerService,
     record_financial_audit_event,
@@ -30,12 +30,10 @@ from app.services.finance.maker_checker_service import (
 
 class PayablesError(Exception):
     """Base exception for accounts payable operations."""
-    pass
 
 
 class DuplicateBillError(PayablesError):
     """Raised when a duplicate vendor invoice reference is detected."""
-    pass
 
 
 class PayablesService:
@@ -80,10 +78,10 @@ class PayablesService:
         db: Session,
         business_id: str,
         supplier_name: str,
-        supplier_code: Optional[str] = None,
-        tax_id: Optional[str] = None,
-        email: Optional[str] = None,
-        phone: Optional[str] = None,
+        supplier_code: str | None = None,
+        tax_id: str | None = None,
+        email: str | None = None,
+        phone: str | None = None,
         payment_terms: str = "NET_30",
     ) -> Supplier:
         """Register a new trade creditor / vendor."""
@@ -127,15 +125,15 @@ class PayablesService:
         bill_number: str,
         bill_date: date,
         due_date: date,
-        lines_data: List[Dict[str, Any]],
+        lines_data: list[dict[str, Any]],
         payment_terms: str = "NET_30",
         currency: str = "AED",
         expense_category: str = "General Supplies and Administration",
         tax_jurisdiction: str = "AE",
-        tax_policy_reference: Optional[str] = None,
+        tax_policy_reference: str | None = None,
         is_tax_recoverable: bool = True,
-        document_reference: Optional[str] = None,
-        created_by: Optional[str] = None,
+        document_reference: str | None = None,
+        created_by: str | None = None,
     ) -> VendorBill:
         """Create a new vendor bill in DRAFT status with duplicate detection."""
         supplier = db.get(Supplier, supplier_id)
@@ -225,10 +223,10 @@ class PayablesService:
         db: Session,
         business_id: str,
         bill_id: str,
-        posted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        posted_by: str | None = None,
+        actor_role: str | None = None,
         allow_emergency_override: bool = False,
-        emergency_reason: Optional[str] = None,
+        emergency_reason: str | None = None,
     ) -> VendorBill:
         """
         Approve vendor bill and post recognition voucher to General Ledger:
@@ -279,7 +277,7 @@ class PayablesService:
 
         gl_lines = []
         # Dr Expense / Asset lines (group by account_id)
-        acc_subtotals: Dict[str, Decimal] = {}
+        acc_subtotals: dict[str, Decimal] = {}
         for l in bill.lines:
             acc_subtotals[l.account_id] = acc_subtotals.get(l.account_id, Decimal("0.0000")) + l.subtotal
         for acc_id, amt in acc_subtotals.items():
@@ -341,7 +339,7 @@ class PayablesService:
 
         bill.status = BillStatus.APPROVED.value
         bill.approved_by = resolved_actor
-        bill.approved_at = datetime.now(timezone.utc)
+        bill.approved_at = datetime.now(UTC)
         bill.is_self_approved = is_self_approved
         bill.journal_entry_id = posted_journal.id
         db.flush()
@@ -356,10 +354,10 @@ class PayablesService:
         amount: Decimal,
         payment_date: date,
         payment_method: str = "BANK_TRANSFER",
-        reference: Optional[str] = None,
-        payment_number: Optional[str] = None,
-        posted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        reference: str | None = None,
+        payment_number: str | None = None,
+        posted_by: str | None = None,
+        actor_role: str | None = None,
     ) -> BillPayment:
         """
         Record a supplier disbursement / settlement:
@@ -417,21 +415,24 @@ class PayablesService:
         else:
             bill.status = BillStatus.PARTIALLY_PAID.value
 
-        # Post settlement journal to GL
-        gl_lines = [
-            {
-                "account_id": ap_acc.id,
-                "debit_amount": amt,
-                "credit_amount": Decimal("0.0000"),
-                "description": f"AP Settlement {payment_number} for {bill.bill_number}",
-            },
-            {
-                "account_id": bank_acc.id,
-                "debit_amount": Decimal("0.0000"),
-                "credit_amount": amt,
-                "description": f"Disbursement {payment_number} for {bill.bill_number}",
-            },
-        ]
+        # Post settlement journal to GL (with realized FX if foreign currency)
+        from app.services.finance.tax_and_fx_service import TaxAndFxError, TaxAndFxService
+
+        try:
+            je_curr, gl_lines, _ = TaxAndFxService.build_settlement_fx_lines(
+                db=db,
+                business_id=business_id,
+                doc_currency=bill.currency,
+                doc_date=bill.bill_date,
+                settlement_date=payment_date,
+                foreign_amount=amt,
+                bank_account_id=bank_acc.id,
+                subledger_account_id=ap_acc.id,
+                is_receivable=False,
+                description_prefix=f"Payment {payment_number} ({bill.bill_number})",
+            )
+        except TaxAndFxError as exc:
+            raise PayablesError(str(exc)) from exc
 
         journal = LedgerService.create_journal_entry(
             db=db,
@@ -442,7 +443,7 @@ class PayablesService:
             lines=gl_lines,
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ap_payment_{payment.id}",
-            currency=bill.currency,
+            currency=je_curr,
             created_by=resolved_actor,
         )
         posted_journal = LedgerService.post_entry(
@@ -467,10 +468,10 @@ class PayablesService:
         amount: Decimal,
         payment_date: date,
         payment_method: str = "BANK_TRANSFER",
-        reference: Optional[str] = None,
-        payment_number: Optional[str] = None,
-        created_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        reference: str | None = None,
+        payment_number: str | None = None,
+        created_by: str | None = None,
+        actor_role: str | None = None,
     ) -> BillPayment:
         """Stage a supplier payment in DRAFT status without posting to GL or reducing bill balance."""
         resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
@@ -535,10 +536,10 @@ class PayablesService:
         business_id: str,
         payment_id: str,
         *,
-        amount: Optional[Decimal] = None,
-        reference: Optional[str] = None,
-        actor_id: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        amount: Decimal | None = None,
+        reference: str | None = None,
+        actor_id: str | None = None,
+        actor_role: str | None = None,
     ) -> BillPayment:
         """Modify a BillPayment only while in DRAFT; blocks post-submission/post-approval edits."""
         payment = db.get(BillPayment, payment_id)
@@ -581,8 +582,8 @@ class PayablesService:
         business_id: str,
         payment_id: str,
         *,
-        submitted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        submitted_by: str | None = None,
+        actor_role: str | None = None,
     ) -> BillPayment:
         """Submit a DRAFT bill payment for dual-control authorization."""
         resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
@@ -618,10 +619,10 @@ class PayablesService:
         business_id: str,
         payment_id: str,
         *,
-        authorized_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        authorized_by: str | None = None,
+        actor_role: str | None = None,
         allow_emergency_override: bool = False,
-        emergency_reason: Optional[str] = None,
+        emergency_reason: str | None = None,
     ) -> BillPayment:
         """Authorize a staged bill payment under Maker/Checker SoD and post settlement to GL."""
         resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
@@ -663,20 +664,24 @@ class PayablesService:
             bank_acc = ChartOfAccountsService.get_account_by_code(db, business_id, bank_code)
             ap_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_AP)
 
-        gl_lines = [
-            {
-                "account_id": ap_acc.id,
-                "debit_amount": payment.amount,
-                "credit_amount": Decimal("0.0000"),
-                "description": f"AP Settlement {payment.payment_number} for {bill.bill_number}",
-            },
-            {
-                "account_id": bank_acc.id,
-                "debit_amount": Decimal("0.0000"),
-                "credit_amount": payment.amount,
-                "description": f"Disbursement {payment.payment_number} for {bill.bill_number}",
-            },
-        ]
+        from app.services.finance.tax_and_fx_service import TaxAndFxError, TaxAndFxService
+
+        try:
+            je_curr, gl_lines, _ = TaxAndFxService.build_settlement_fx_lines(
+                db=db,
+                business_id=business_id,
+                doc_currency=bill.currency,
+                doc_date=bill.bill_date,
+                settlement_date=payment.payment_date,
+                foreign_amount=payment.amount,
+                bank_account_id=bank_acc.id,
+                subledger_account_id=ap_acc.id,
+                is_receivable=False,
+                description_prefix=f"Payment {payment.payment_number} ({bill.bill_number})",
+            )
+        except TaxAndFxError as exc:
+            raise PayablesError(str(exc)) from exc
+
         journal = LedgerService.create_journal_entry(
             db=db,
             business_id=business_id,
@@ -686,7 +691,7 @@ class PayablesService:
             lines=gl_lines,
             source_type=JournalSourceType.MANUAL.value,
             source_id=f"ap_payment_{payment.id}",
-            currency=bill.currency,
+            currency=je_curr,
             created_by=payment.created_by,
         )
         posted_journal = LedgerService.post_entry(
@@ -706,7 +711,7 @@ class PayablesService:
 
         payment.status = "POSTED"
         payment.authorized_by = resolved_actor
-        payment.authorized_at = datetime.now(timezone.utc)
+        payment.authorized_at = datetime.now(UTC)
         payment.is_self_approved = is_self_approved
         payment.journal_entry_id = posted_journal.id
 
@@ -736,8 +741,8 @@ class PayablesService:
         business_id: str,
         payment_id: str,
         *,
-        rejected_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        rejected_by: str | None = None,
+        actor_role: str | None = None,
         rejection_reason: str,
     ) -> BillPayment:
         """Reject a staged bill payment with mandatory rationale."""
@@ -779,12 +784,12 @@ class PayablesService:
         credit_note_date: date,
         reason: str,
         total_amount: Decimal,
-        bill_id: Optional[str] = None,
-        subtotal: Optional[Decimal] = None,
-        tax_amount: Optional[Decimal] = None,
+        bill_id: str | None = None,
+        subtotal: Decimal | None = None,
+        tax_amount: Decimal | None = None,
         currency: str = "AED",
-        posted_by: Optional[str] = None,
-        actor_role: Optional[str] = None,
+        posted_by: str | None = None,
+        actor_role: str | None = None,
     ) -> SupplierCreditNote:
         """
         Record and post a supplier credit note:
@@ -894,8 +899,8 @@ class PayablesService:
         cls,
         db: Session,
         business_id: str,
-        as_of_date: Optional[date] = None,
-    ) -> Dict[str, Any]:
+        as_of_date: date | None = None,
+    ) -> dict[str, Any]:
         """
         Compile auditable Accounts Payable aging schedule:
         Current (0-30 days), 31-60 days, 61-90 days, 91+ days.
@@ -916,7 +921,7 @@ class PayablesService:
             ).order_by(VendorBill.due_date)
         ).scalars().all()
 
-        supplier_buckets: Dict[str, Dict[str, Any]] = {}
+        supplier_buckets: dict[str, dict[str, Any]] = {}
         total_current = Decimal("0.0000")
         total_31_60 = Decimal("0.0000")
         total_61_90 = Decimal("0.0000")

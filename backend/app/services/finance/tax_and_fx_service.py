@@ -1,9 +1,15 @@
 """Tax Policy Management, Dated FX Rates & Period-End Revaluation Service (R5)."""
 
-from datetime import UTC, date, datetime
+import hashlib
+import json
+import re
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +26,7 @@ from app.models.finance.tax_and_fx import (
     FxExchangeRate,
     FxRevaluationRun,
     TaxPolicy,
+    TaxPolicySigningKey,
 )
 from app.models.tenant import Business
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
@@ -28,6 +35,7 @@ from app.services.finance.maker_checker_service import (
     MakerCheckerService,
     record_financial_audit_event,
 )
+from app.services.finance.period_service import AccountingPeriodService as PeriodService
 
 
 class TaxAndFxError(ValueError):
@@ -147,8 +155,8 @@ class TaxAndFxService:
         tax_type: str,
         as_of_date: date,
     ) -> TaxPolicy | None:
-        """Find active versioned tax policy for jurisdiction, type, and effective date."""
-        return (
+        """Find active versioned tax policy for jurisdiction, type, and effective date (excluding revoked keys)."""
+        candidates = (
             db.execute(
                 select(TaxPolicy)
                 .where(
@@ -162,8 +170,279 @@ class TaxAndFxService:
                 .order_by(TaxPolicy.effective_from.desc(), TaxPolicy.version.desc())
             )
             .scalars()
-            .first()
+            .all()
         )
+        for cand in candidates:
+            if cand.key_id:
+                key_row = db.execute(
+                    select(TaxPolicySigningKey).where(
+                        TaxPolicySigningKey.business_id == business_id,
+                        TaxPolicySigningKey.key_id == cand.key_id,
+                    )
+                ).scalar_one_or_none()
+                if not key_row or key_row.status != "ACTIVE":
+                    continue
+            return cand
+        return None
+
+    # ------------------------------------------------------------------
+    # OD-001: SIGNED JSON TAX POLICY PACKAGES & TRUSTED KEY REGISTRY
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def register_signing_key(
+        cls,
+        db: Session,
+        business_id: str,
+        key_id: str,
+        public_key_pem: str,
+        actor_id: str,
+    ) -> TaxPolicySigningKey:
+        clean_id = key_id.strip()
+        if not clean_id:
+            raise TaxAndFxError("key_id is required.")
+        try:
+            loaded = serialization.load_pem_public_key(public_key_pem.strip().encode("utf-8"))
+        except Exception as exc:
+            raise TaxAndFxError(f"Invalid Ed25519 public key PEM: {exc}") from exc
+        if not isinstance(loaded, ed25519.Ed25519PublicKey):
+            raise TaxAndFxError("Public key must be an Ed25519 key.")
+
+        existing = db.execute(
+            select(TaxPolicySigningKey).where(
+                TaxPolicySigningKey.business_id == business_id,
+                TaxPolicySigningKey.key_id == clean_id,
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise TaxAndFxError(f"Signing key '{clean_id}' already exists for this business.")
+
+        key_row = TaxPolicySigningKey(
+            business_id=business_id,
+            key_id=clean_id,
+            algorithm="ed25519",
+            public_key_pem=public_key_pem.strip(),
+            status="ACTIVE",
+            created_by=actor_id,
+        )
+        db.add(key_row)
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role="owner",
+            event_category="TAX_SIGNING_KEY_REGISTERED",
+            target_entity="TaxPolicySigningKey",
+            target_id=key_row.id,
+            change_summary={"key_id": clean_id, "algorithm": "ed25519"},
+            rationale=f"Registered trusted Ed25519 tax signing key {clean_id}",
+        )
+        return key_row
+
+    @classmethod
+    def list_signing_keys(cls, db: Session, business_id: str) -> list[TaxPolicySigningKey]:
+        return list(
+            db.execute(
+                select(TaxPolicySigningKey)
+                .where(TaxPolicySigningKey.business_id == business_id)
+                .order_by(TaxPolicySigningKey.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+
+    @classmethod
+    def revoke_signing_key(
+        cls,
+        db: Session,
+        business_id: str,
+        key_id: str,
+        actor_id: str,
+        reason: str,
+    ) -> TaxPolicySigningKey:
+        key_row = db.execute(
+            select(TaxPolicySigningKey).where(
+                TaxPolicySigningKey.business_id == business_id,
+                TaxPolicySigningKey.key_id == key_id.strip(),
+            )
+        ).scalar_one_or_none()
+        if not key_row:
+            raise TaxAndFxError(f"Signing key '{key_id}' not found.")
+        if key_row.status == "REVOKED":
+            raise TaxAndFxError(f"Signing key '{key_id}' is already revoked.")
+        key_row.status = "REVOKED"
+        key_row.revoked_at = datetime.now(UTC)
+        key_row.revoked_by = actor_id
+        key_row.revocation_reason = reason.strip() or "Key rotated/revoked"
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role="owner",
+            event_category="TAX_SIGNING_KEY_REVOKED",
+            target_entity="TaxPolicySigningKey",
+            target_id=key_row.id,
+            change_summary={"key_id": key_row.key_id, "reason": key_row.revocation_reason},
+            rationale=key_row.revocation_reason,
+        )
+        return key_row
+
+    @classmethod
+    def import_signed_tax_policy_package(
+        cls,
+        db: Session,
+        business_id: str,
+        package_payload: dict[str, Any],
+        signature_hex: str,
+        key_id: str,
+        actor_id: str,
+    ) -> TaxPolicy:
+        """Verify Ed25519 signature & schema of a JSON tax policy package and import as INACTIVE (never auto-activated)."""
+        key_row = db.execute(
+            select(TaxPolicySigningKey).where(
+                TaxPolicySigningKey.business_id == business_id,
+                TaxPolicySigningKey.key_id == key_id.strip(),
+            )
+        ).scalar_one_or_none()
+        if not key_row:
+            raise TaxAndFxError(f"Untrusted signing key '{key_id}'.")
+        if key_row.status != "ACTIVE":
+            raise TaxAndFxError(f"Signing key '{key_id}' is REVOKED.")
+
+        canonical_bytes = json.dumps(package_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        pkg_hash = hashlib.sha256(canonical_bytes).hexdigest()
+        try:
+            sig_bytes = bytes.fromhex(signature_hex.strip())
+            pub_key = serialization.load_pem_public_key(key_row.public_key_pem.encode("utf-8"))
+            if not isinstance(pub_key, ed25519.Ed25519PublicKey):
+                raise TaxAndFxError("Stored key is not Ed25519.")
+            pub_key.verify(sig_bytes, canonical_bytes)
+        except (ValueError, InvalidSignature) as exc:
+            raise TaxAndFxError("Signed tax policy package failed Ed25519 signature verification.") from exc
+
+        required = ("policy_code", "jurisdiction", "tax_type", "name", "rate", "effective_from")
+        missing = [f for f in required if f not in package_payload or package_payload[f] in (None, "")]
+        if missing:
+            raise TaxAndFxError(f"Tax policy package missing required fields: {missing}")
+
+        jur = str(package_payload["jurisdiction"]).strip().upper()
+        if not re.fullmatch(r"[A-Z]{2,3}", jur):
+            raise TaxAndFxError(f"Invalid ISO 3166 jurisdiction code '{jur}'.")
+
+        eff_from = date.fromisoformat(str(package_payload["effective_from"]))
+        eff_to = date.fromisoformat(str(package_payload["effective_to"])) if package_payload.get("effective_to") else None
+        policy = cls.create_tax_policy(
+            db=db,
+            business_id=business_id,
+            policy_code=str(package_payload["policy_code"]),
+            jurisdiction=jur,
+            tax_type=str(package_payload["tax_type"]),
+            name=str(package_payload["name"]),
+            rate=Decimal(str(package_payload["rate"])),
+            effective_from=eff_from,
+            effective_to=eff_to,
+            is_inclusive=bool(package_payload.get("is_inclusive", False)),
+            is_exempt=bool(package_payload.get("is_exempt", False)),
+            output_tax_account_code=str(package_payload.get("output_tax_account_code", "2210")),
+            input_tax_account_code=str(package_payload.get("input_tax_account_code", "2220")),
+            evidence_reference=str(package_payload.get("evidence_reference") or ""),
+            created_by=actor_id,
+        )
+        policy.is_active = False  # OD-001: never auto-activated on import
+        policy.gazette_reference = str(package_payload.get("gazette_reference") or "")
+        policy.signature_hex = signature_hex.strip()
+        policy.key_id = key_row.key_id
+        policy.package_hash = pkg_hash
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role="operator",
+            event_category="TAX_POLICY_PACKAGE_IMPORTED",
+            target_entity="TaxPolicy",
+            target_id=policy.id,
+            change_summary={"key_id": key_row.key_id, "package_hash": pkg_hash, "is_active": False},
+            rationale=f"Imported signed tax package {policy.policy_code} v{policy.version} (inactive pending approval)",
+        )
+        return policy
+
+    @classmethod
+    def activate_tax_policy(
+        cls,
+        db: Session,
+        business_id: str,
+        policy_id: str,
+        approver_id: str,
+        actor_role: str,
+    ) -> TaxPolicy:
+        policy = db.get(TaxPolicy, policy_id)
+        if not policy or policy.business_id != business_id:
+            raise TaxAndFxError("Tax policy not found.")
+        if policy.key_id:
+            key_row = db.execute(
+                select(TaxPolicySigningKey).where(
+                    TaxPolicySigningKey.business_id == business_id,
+                    TaxPolicySigningKey.key_id == policy.key_id,
+                )
+            ).scalar_one_or_none()
+            if not key_row or key_row.status != "ACTIVE":
+                raise TaxAndFxError("Cannot activate tax policy: signing key is missing or REVOKED.")
+
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=approver_id,
+            actor_role=actor_role,
+            record_created_by=policy.created_by,
+            record_description=f"TaxPolicy {policy.policy_code} v{policy.version}",
+            target_entity="TaxPolicy",
+            target_id=policy.id,
+        )
+        policy.is_active = True
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=approver_id,
+            actor_role=actor_role,
+            event_category="TAX_POLICY_ACTIVATED",
+            target_entity="TaxPolicy",
+            target_id=policy.id,
+            change_summary={"policy_code": policy.policy_code, "version": policy.version, "is_active": True},
+            rationale=f"Activated tax policy {policy.policy_code} v{policy.version}",
+        )
+        return policy
+
+    @classmethod
+    def rollback_tax_policy(
+        cls,
+        db: Session,
+        business_id: str,
+        policy_id: str,
+        actor_id: str,
+        actor_role: str,
+        reason: str,
+    ) -> TaxPolicy:
+        policy = db.get(TaxPolicy, policy_id)
+        if not policy or policy.business_id != business_id:
+            raise TaxAndFxError("Tax policy not found.")
+        policy.is_active = False
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="TAX_POLICY_ROLLED_BACK",
+            target_entity="TaxPolicy",
+            target_id=policy.id,
+            change_summary={"policy_code": policy.policy_code, "version": policy.version, "is_active": False},
+            rationale=reason.strip() or f"Rolled back tax policy {policy.policy_code} v{policy.version}",
+        )
+        return policy
 
     @classmethod
     def calculate_tax(
@@ -484,6 +763,85 @@ class TaxAndFxService:
         return run
 
     @classmethod
+    def compute_realized_fx_gain_loss(
+        cls,
+        foreign_amount: Decimal,
+        booking_rate: Decimal,
+        settlement_rate: Decimal,
+        is_receivable: bool = True,
+    ) -> Decimal:
+        """Compute realized FX gain (+) or loss (-) on AR/AP settlement in functional currency."""
+        amt = Decimal(str(foreign_amount))
+        booked = (amt * Decimal(str(booking_rate))).quantize(Decimal("0.0001"))
+        settled = (amt * Decimal(str(settlement_rate))).quantize(Decimal("0.0001"))
+        return (settled - booked) if is_receivable else (booked - settled)
+
+    @classmethod
+    def build_settlement_fx_lines(
+        cls,
+        db: Session,
+        business_id: str,
+        doc_currency: str,
+        doc_date: date,
+        settlement_date: date,
+        foreign_amount: Decimal,
+        bank_account_id: str,
+        subledger_account_id: str,
+        is_receivable: bool,
+        description_prefix: str,
+    ) -> tuple[str, list[dict[str, Any]], Decimal]:
+        """Build balanced GL lines in functional currency for AR/AP settlement, including realized FX gain/loss."""
+        amt = Decimal(str(foreign_amount)).quantize(Decimal("0.0001"))
+        biz = db.get(Business, business_id)
+        func_curr = (biz.currency if biz and biz.currency else doc_currency).upper()
+        doc_curr = (doc_currency or func_curr).upper()
+
+        if doc_curr == func_curr:
+            if is_receivable:
+                lines = [
+                    {"account_id": bank_account_id, "debit_amount": amt, "credit_amount": Decimal("0.0000"), "description": f"{description_prefix} receipt"},
+                    {"account_id": subledger_account_id, "debit_amount": Decimal("0.0000"), "credit_amount": amt, "description": f"{description_prefix} AR settlement"},
+                ]
+            else:
+                lines = [
+                    {"account_id": subledger_account_id, "debit_amount": amt, "credit_amount": Decimal("0.0000"), "description": f"{description_prefix} AP settlement"},
+                    {"account_id": bank_account_id, "debit_amount": Decimal("0.0000"), "credit_amount": amt, "description": f"{description_prefix} disbursement"},
+                ]
+            return func_curr, lines, Decimal("0.0000")
+
+        book_rate_row = cls.get_exchange_rate(db, business_id, doc_curr, func_curr, doc_date)
+        settle_rate_row = cls.get_exchange_rate(db, business_id, doc_curr, func_curr, settlement_date)
+        if not book_rate_row or not settle_rate_row:
+            raise TaxAndFxError(
+                f"Missing explicit FX rate for {doc_curr}->{func_curr} on {doc_date.isoformat()} or {settlement_date.isoformat()}."
+            )
+
+        book_rate = Decimal(str(book_rate_row.rate))
+        settle_rate = Decimal(str(settle_rate_row.rate))
+        booked_func = (amt * book_rate).quantize(Decimal("0.0001"))
+        settled_func = (amt * settle_rate).quantize(Decimal("0.0001"))
+        realized_gl = cls.compute_realized_fx_gain_loss(amt, book_rate, settle_rate, is_receivable=is_receivable)
+
+        lines: list[dict[str, Any]] = []
+        if is_receivable:
+            lines.append({"account_id": bank_account_id, "debit_amount": settled_func, "credit_amount": Decimal("0.0000"), "description": f"{description_prefix} receipt ({doc_curr}@{settle_rate})"})
+            lines.append({"account_id": subledger_account_id, "debit_amount": Decimal("0.0000"), "credit_amount": booked_func, "description": f"{description_prefix} AR settlement ({doc_curr}@{book_rate})"})
+        else:
+            lines.append({"account_id": subledger_account_id, "debit_amount": booked_func, "credit_amount": Decimal("0.0000"), "description": f"{description_prefix} AP settlement ({doc_curr}@{book_rate})"})
+            lines.append({"account_id": bank_account_id, "debit_amount": Decimal("0.0000"), "credit_amount": settled_func, "description": f"{description_prefix} disbursement ({doc_curr}@{settle_rate})"})
+
+        if realized_gl != Decimal("0.0000"):
+            fx_acct = ChartOfAccountsService.get_account_by_code(db, business_id, "8100")
+            if not fx_acct:
+                raise TaxAndFxError("COA account 8100 (FX Gain/Loss) not found for realized FX settlement.")
+            if realized_gl > Decimal("0.0000"):
+                lines.append({"account_id": fx_acct.id, "debit_amount": Decimal("0.0000"), "credit_amount": realized_gl, "description": f"Realized FX gain ({doc_curr}->{func_curr})"})
+            else:
+                lines.append({"account_id": fx_acct.id, "debit_amount": abs(realized_gl), "credit_amount": Decimal("0.0000"), "description": f"Realized FX loss ({doc_curr}->{func_curr})"})
+
+        return func_curr, lines, realized_gl
+
+    @classmethod
     def approve_and_post_revaluation(
         cls,
         db: Session,
@@ -493,6 +851,7 @@ class TaxAndFxService:
         actor_role: str,
         allow_emergency_override: bool = False,
         emergency_reason: str | None = None,
+        auto_reverse_t_plus_1: bool = True,
     ) -> FxRevaluationRun:
         """Approve and post period-end unrealized FX revaluation journal under Maker/Checker controls."""
         run = db.get(FxRevaluationRun, run_id)
@@ -567,12 +926,32 @@ class TaxAndFxService:
                 is_system_origin=False,
             )
             je_id = posted.id
+            rev_je_id: str | None = None
+            rev_date: date | None = None
+            if auto_reverse_t_plus_1:
+                rev_date = run.revaluation_date + timedelta(days=1)
+                PeriodService.get_or_create_monthly_period(db, business_id, rev_date)
+                _, rev_je = LedgerService.reverse_entry(
+                    db=db,
+                    business_id=business_id,
+                    entry_id=posted.id,
+                    reversal_date=rev_date,
+                    reason=f"OD-002 T+1 Auto-Reversal for FX Revaluation {run.id}",
+                    reversed_by=approver_id,
+                    actor_role=actor_role,
+                )
+                rev_je_id = rev_je.id
+        else:
+            rev_je_id = None
+            rev_date = None
 
         run.status = "POSTED"
         run.approved_by = approver_id
         run.approved_at = datetime.now(UTC)
         run.is_self_approved = is_self
         run.journal_entry_id = je_id
+        run.reversal_date = rev_date
+        run.reversal_journal_entry_id = rev_je_id
         db.flush()
         return run
 
