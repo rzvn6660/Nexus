@@ -24,6 +24,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { R5AccountingWorkspace } from '../components/finance/R5AccountingWorkspace';
+import {
+  OperationalAccountingWorkspace,
+  OperationalTab,
+} from '../components/finance/OperationalAccountingWorkspace';
 import { FinanceIntelligenceService } from '../services/financeIntelligence';
 import {
   AnomalyScanReport,
@@ -52,6 +56,13 @@ type FinanceTab =
   | 'opening_balances'
   | 'bank_reconciliation'
   | 'tax_fx'
+  | 'receivables'
+  | 'payables'
+  | 'fixed_assets'
+  | 'inventory'
+  | 'journals'
+  | 'periods'
+  | 'accruals'
   | 'health_radar'
   | 'fpa_budgets'
   | 'three_statement'
@@ -80,6 +91,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
     if (raw === 'ledger') return 'quality_gates';
     const validTabs: FinanceTab[] = [
       'overview', 'opening_balances', 'bank_reconciliation', 'tax_fx',
+      'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
       'anomalies', 'valuation', 'decisions', 'quality_gates',
@@ -367,6 +379,13 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
             { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
             { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
             { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
+            { id: 'receivables', label: 'Receivables (AR)', icon: FileText },
+            { id: 'payables', label: 'Payables (AP)', icon: FileText },
+            { id: 'fixed_assets', label: 'Fixed Assets', icon: Layers },
+            { id: 'inventory', label: 'Inventory', icon: Layers },
+            { id: 'journals', label: 'Manual Journals', icon: Scale },
+            { id: 'periods', label: 'Period Close', icon: ShieldCheck },
+            { id: 'accruals', label: 'Accruals & Prepayments', icon: Clock },
             { id: 'health_radar', label: 'Financial Health Radar', icon: Activity },
             { id: 'quality_gates', label: 'Quality Gates & Controls', icon: ShieldCheck },
             { id: 'forecast_actual', label: 'Forecast vs Actual & Accuracy', icon: BarChart3 },
@@ -1654,6 +1673,16 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         activeTab === 'bank_reconciliation' ||
         activeTab === 'tax_fx') && (
         <R5AccountingWorkspace businessId={businessId} activeTab={activeTab} />
+      )}
+
+      {(activeTab === 'receivables' ||
+        activeTab === 'payables' ||
+        activeTab === 'fixed_assets' ||
+        activeTab === 'inventory' ||
+        activeTab === 'journals' ||
+        activeTab === 'periods' ||
+        activeTab === 'accruals') && (
+        <OperationalAccountingWorkspace businessId={businessId} activeTab={activeTab as OperationalTab} />
       )}
     </div>
   );

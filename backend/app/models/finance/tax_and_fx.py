@@ -53,6 +53,11 @@ class TaxPolicy(Base, TimestampMixin):
         String(32), default="2220", nullable=False
     )
     evidence_reference: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    gazette_reference: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    signature_hex: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    key_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    package_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=true(), nullable=False
     )
@@ -145,4 +150,32 @@ class FxRevaluationRun(Base, TimestampMixin):
         ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),
         nullable=True,
         unique=True,
+    )
+    reversal_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    reversal_journal_entry_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("finance_journal_entries.id", ondelete="SET NULL"),
+        nullable=True,
+        unique=True,
+    )
+
+
+class TaxPolicySigningKey(Base, TimestampMixin):
+    """Trusted Ed25519 public key registry for signed tax policy packages (OD-001)."""
+
+    __tablename__ = "finance_tax_signing_keys"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    business_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    key_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(32), default="ed25519", nullable=False)
+    public_key_pem: Mapped[str] = mapped_column(String(1024), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="ACTIVE", index=True, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("business_id", "key_id", name="uq_tax_signing_key_biz_key_id"),
     )

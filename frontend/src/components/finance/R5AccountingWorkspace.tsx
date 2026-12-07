@@ -81,6 +81,14 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
   const [revalPeriodId, setRevalPeriodId] = useState<string>('');
   const [revalDate, setRevalDate] = useState<string>('2026-12-31');
 
+  // OD-001 Signed Tax Keys & Signed JSON Import (public keys only; activation stays disabled)
+  const [taxKeys, setTaxKeys] = useState<Array<Record<string, any>>>([]);
+  const [newKeyId, setNewKeyId] = useState<string>('');
+  const [newPubKeyPem, setNewPubKeyPem] = useState<string>('');
+  const [signedPkgJson, setSignedPkgJson] = useState<string>('');
+  const [signedPkgSig, setSignedPkgSig] = useState<string>('');
+  const [signedPkgKeyId, setSignedPkgKeyId] = useState<string>('');
+
   const refreshBankDetails = useCallback(
     async (bankId: string) => {
       if (!businessId || !bankId) return;
@@ -131,14 +139,16 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
           await refreshBankDetails(targetId);
         }
       } else if (activeTab === 'tax_fx') {
-        const [policies, rates, revals] = await Promise.all([
+        const [policies, rates, revals, keys] = await Promise.all([
           FinanceIntelligenceService.listTaxPolicies(businessId),
           FinanceIntelligenceService.listFxRates(businessId),
           FinanceIntelligenceService.listFxRevaluations(businessId),
+          FinanceIntelligenceService.listTaxKeys(businessId),
         ]);
         setTaxPolicies(policies);
         setFxRates(rates);
         setFxRevals(revals);
+        setTaxKeys(keys);
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to load accounting workspace data.');
@@ -926,14 +936,14 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 ))}
                 {fxRevals.map((run) => (
                   <div key={run.id} className="flex items-center justify-between py-1 border-b border-surface-elevated/40 text-cyan-300">
-                    <span>Reval {run.revaluation_date}: {run.unrealized_gain_loss} {run.functional_currency} ({run.status})</span>
+                    <span>Reval {run.revaluation_date}: {run.unrealized_gain_loss} {run.functional_currency} ({run.status}){run.reversal_date ? ` [T+1 Rev: ${run.reversal_date}]` : ''}</span>
                     {run.status === 'DRAFT' && (
                       <button
                         type="button"
                         onClick={async () => {
                           try {
                             await FinanceIntelligenceService.approvePostFxRevaluation(businessId, run.id);
-                            setNotice('FX revaluation approved & posted.');
+                            setNotice('FX revaluation approved & posted with T+1 auto-reversal.');
                             await loadTab();
                           } catch (err: any) {
                             setError(err?.message || 'FX approval failed.');
@@ -946,6 +956,91 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                     )}
                   </div>
                 ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
+            <h4 className="text-sm font-semibold text-white">OD-001 Signed Tax Keys &amp; Package Import (Public Keys Only; Activation Disabled)</h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <input value={newKeyId} onChange={(e) => setNewKeyId(e.target.value)} placeholder="Key ID (e.g. uae-tax-2026)" className="flex-1 bg-void border border-surface-elevated rounded px-2 py-1 text-slate-100 font-mono" />
+                  <button
+                    type="button"
+                    disabled={!newKeyId || !newPubKeyPem}
+                    onClick={async () => {
+                      setError(null);
+                      try {
+                        await FinanceIntelligenceService.registerTaxKey(businessId, { key_id: newKeyId, public_key_pem: newPubKeyPem });
+                        setNotice(`Registered public signing key ${newKeyId}.`);
+                        setNewKeyId('');
+                        setNewPubKeyPem('');
+                        await loadTab();
+                      } catch (err: any) {
+                        setError(err?.message || 'Failed to register signing key.');
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-cyan-600 disabled:opacity-40 text-white"
+                  >
+                    Register Public Key
+                  </button>
+                </div>
+                <textarea value={newPubKeyPem} onChange={(e) => setNewPubKeyPem(e.target.value)} rows={3} placeholder="-----BEGIN PUBLIC KEY----- (Ed25519 public PEM only)" className="w-full bg-void border border-surface-elevated rounded px-2 py-1 text-slate-100 font-mono" />
+                <div className="space-y-1 max-h-28 overflow-y-auto font-mono">
+                  {taxKeys.map((k) => (
+                    <div key={k.id} className="flex items-center justify-between py-1 border-b border-surface-elevated/40">
+                      <span>{k.key_id} ({k.status})</span>
+                      {k.status === 'ACTIVE' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await FinanceIntelligenceService.revokeTaxKey(businessId, k.key_id, 'Owner key rotation/revocation');
+                              setNotice(`Revoked key ${k.key_id}.`);
+                              await loadTab();
+                            } catch (err: any) {
+                              setError(err?.message || 'Revocation failed.');
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px]"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={signedPkgKeyId} onChange={(e) => setSignedPkgKeyId(e.target.value)} placeholder="Signing Key ID" className="bg-void border border-surface-elevated rounded px-2 py-1 text-slate-100 font-mono" />
+                  <input value={signedPkgSig} onChange={(e) => setSignedPkgSig(e.target.value)} placeholder="Ed25519 Signature (hex)" className="bg-void border border-surface-elevated rounded px-2 py-1 text-slate-100 font-mono" />
+                </div>
+                <textarea value={signedPkgJson} onChange={(e) => setSignedPkgJson(e.target.value)} rows={3} placeholder='{"policy_code":"AE-VAT-5","jurisdiction":"AE","tax_type":"VAT","name":"UAE VAT","rate":"0.05","effective_from":"2026-01-01"}' className="w-full bg-void border border-surface-elevated rounded px-2 py-1 text-slate-100 font-mono" />
+                <button
+                  type="button"
+                  disabled={!signedPkgKeyId || !signedPkgSig || !signedPkgJson}
+                  onClick={async () => {
+                    setError(null);
+                    try {
+                      const parsed = JSON.parse(signedPkgJson);
+                      await FinanceIntelligenceService.importSignedTaxPolicy(businessId, {
+                        package_payload: parsed,
+                        signature_hex: signedPkgSig,
+                        key_id: signedPkgKeyId,
+                      });
+                      setNotice('Signed tax policy imported as INACTIVE (activation requires separate advisor/owner sign-off).');
+                      await loadTab();
+                    } catch (err: any) {
+                      setError(err?.message || 'Signed tax package import failed.');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded bg-indigo-600 disabled:opacity-40 text-white"
+                >
+                  Verify &amp; Import Signed Package (Inactive)
+                </button>
               </div>
             </div>
           </div>
