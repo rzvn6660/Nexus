@@ -150,6 +150,7 @@ def test_alembic_full_migration_chain() -> None:
         "026_phase1l_live_pilot_hardening",
         "036_persistent_import_approval_nonces",
         "040_finance_r5_essential_accounting",
+        "041_finance_ws1_fx_tax_accruals",
     )
 
     # Walk from head to base None
