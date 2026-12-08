@@ -1,9 +1,11 @@
 """Workstream 1 Tests: OD-002 FX Revaluation (T+1 Reversal), OD-001 Signed Tax Policy Loader, Accruals/Prepayments, and Subledger List APIs."""
 
 import json
+import os
 from collections.abc import Generator
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from app.core.database import get_db, get_db_session
@@ -26,16 +28,36 @@ from sqlalchemy.pool import StaticPool
 
 @pytest.fixture
 def db_session() -> Generator[Session, None, None]:
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
-    session_factory = sessionmaker(bind=engine)
-    session = session_factory()
-    try:
-        yield session
-    finally:
-        session.close()
+    require_pg = os.getenv("REQUIRE_POSTGRES", "").strip().lower() in ("true", "1")
+    if require_pg:
+        raw_url = (os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL") or "").strip()
+        if not raw_url.startswith("postgresql") and not raw_url.startswith("postgres://"):
+            raise RuntimeError("REQUIRE_POSTGRES=true but no PostgreSQL TEST_DATABASE_URL/DATABASE_URL is configured.")
+        if raw_url.startswith("postgresql://"):
+            raw_url = raw_url.replace("postgresql://", "postgresql+psycopg://", 1)
+        elif raw_url.startswith("postgres://"):
+            raw_url = raw_url.replace("postgres://", "postgresql+psycopg://", 1)
+        engine = create_engine(raw_url)
+        session_factory = sessionmaker(bind=engine)
+        session = session_factory()
+        assert session.bind is not None and session.bind.dialect.name == "postgresql"
+        try:
+            yield session
+        finally:
+            session.rollback()
+            session.close()
+            engine.dispose()
+    else:
+        engine = create_engine(
+            "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+        Base.metadata.create_all(engine)
+        session_factory = sessionmaker(bind=engine)
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
 
 
 @pytest.fixture
@@ -53,10 +75,12 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
 
 
 def _seed_ws1_tenant(db: Session, suffix: str = "a") -> dict:
-    org = Organization(id=f"org_ws1_{suffix}", name=f"WS1 Org {suffix}", slug=f"ws1-org-{suffix}", status="active")
-    biz = Business(id=f"biz_ws1_{suffix}", organization_id=org.id, name=f"WS1 Biz {suffix}", currency="AED", status="active")
-    maker = UserIdentity(id=f"u_maker_{suffix}", email=f"maker_{suffix}@ws1.test", full_name="Maker", password_hash="x", is_active=True, is_verified=True)
-    checker = UserIdentity(id=f"u_checker_{suffix}", email=f"checker_{suffix}@ws1.test", full_name="Checker", password_hash="x", is_active=True, is_verified=True)
+    uid = uuid4().hex[:6]
+    tag = f"{suffix}_{uid}"
+    org = Organization(id=f"org_ws1_{tag}", name=f"WS1 Org {tag}", slug=f"ws1-org-{tag}", status="active")
+    biz = Business(id=f"biz_ws1_{tag}", organization_id=org.id, name=f"WS1 Biz {tag}", currency="AED", status="active")
+    maker = UserIdentity(id=f"u_maker_{tag}", email=f"maker_{tag}@ws1.test", full_name="Maker", password_hash="x", is_active=True, is_verified=True)
+    checker = UserIdentity(id=f"u_checker_{tag}", email=f"checker_{tag}@ws1.test", full_name="Checker", password_hash="x", is_active=True, is_verified=True)
     db.add_all([org, biz, maker, checker])
     db.flush()
     db.add_all([
@@ -508,3 +532,62 @@ def test_list_vendor_bills_serialization_paid_states_and_isolation(db_session: S
     assert by_num["BILL-PART"]["balance_due"] == "60.0000"
     assert by_num["BILL-FULL"]["paid_amount"] == "50.0000"
     assert by_num["BILL-FULL"]["balance_due"] == "0.0000"
+
+
+def test_lookup_customers_and_products_tenant_isolation_and_non_sensitive(db_session: Session, client: TestClient):
+    from app.models.customer import Customer
+    from app.models.product import Product
+
+    ctx_a = _seed_ws1_tenant(db_session, "lka")
+    ctx_b = _seed_ws1_tenant(db_session, "lkb")
+    biz_a = ctx_a["biz_id"]
+    biz_b = ctx_b["biz_id"]
+
+    # Empty state -> 200 []
+    assert client.get(f"/api/v1/finance/{biz_a}/customers", headers=ctx_a["h_maker"]).json() == []
+    assert client.get(f"/api/v1/finance/{biz_a}/products", headers=ctx_a["h_maker"]).json() == []
+
+    c_a = Customer(
+        business_id=biz_a, customer_code="CUST-ALPHA", name="Alpha Trading",
+        email="secret-pii@alpha.test", phone="+971500000001", city="Dubai",
+        customer_segment="B2B", acquisition_date=date(2026, 1, 1),
+    )
+    c_b = Customer(
+        business_id=biz_b, customer_code="CUST-BETA", name="Beta Corp",
+        email="pii@beta.test", city="Abu Dhabi", customer_segment="Retail",
+        acquisition_date=date(2026, 1, 1),
+    )
+    p_a = Product(
+        business_id=biz_a, sku="SKU-100", name="Widget Pro",
+        category="Hardware", subcategory="Components",
+        unit_cost=Decimal("10.0000"), selling_price=Decimal("25.0000"), active=True,
+    )
+    p_b = Product(
+        business_id=biz_b, sku="SKU-200", name="Other Biz Item",
+        category="Other", subcategory="Sub",
+        unit_cost=Decimal("5.0000"), selling_price=Decimal("15.0000"), active=True,
+    )
+    db_session.add_all([c_a, c_b, p_a, p_b])
+    db_session.commit()
+
+    # Unauthenticated -> 401; Cross-tenant -> 403
+    assert client.get(f"/api/v1/finance/{biz_a}/customers").status_code == 401
+    assert client.get(f"/api/v1/finance/{biz_a}/products").status_code == 401
+    assert client.get(f"/api/v1/finance/{biz_a}/customers", headers=ctx_b["h_maker"]).status_code == 403
+    assert client.get(f"/api/v1/finance/{biz_a}/products", headers=ctx_b["h_maker"]).status_code == 403
+
+    # Authorized lookup returns only tenant A & omits email/phone PII
+    c_res = client.get(f"/api/v1/finance/{biz_a}/customers?search=alpha", headers=ctx_a["h_maker"])
+    assert c_res.status_code == 200
+    c_rows = c_res.json()
+    assert len(c_rows) == 1
+    assert c_rows[0]["customer_code"] == "CUST-ALPHA"
+    assert c_rows[0]["name"] == "Alpha Trading"
+    assert "email" not in c_rows[0] and "phone" not in c_rows[0]
+
+    p_res = client.get(f"/api/v1/finance/{biz_a}/products?search=widget", headers=ctx_a["h_maker"])
+    assert p_res.status_code == 200
+    p_rows = p_res.json()
+    assert len(p_rows) == 1
+    assert p_rows[0]["sku"] == "SKU-100"
+    assert p_rows[0]["name"] == "Widget Pro"

@@ -60,7 +60,7 @@ jobs:
           REQUIRE_POSTGRES: "true"
         run: |
           cd backend
-          pytest tests/test_postgres_integration_phase30.py tests/test_e2e_business_acceptance_phase33.py tests/test_financial_correctness_remediation.py tests/test_postgres_migration_016_rehearsal.py tests/test_postgres_migration_017_rehearsal.py -v -rA
+          pytest tests/test_postgres_integration_phase30.py tests/test_e2e_business_acceptance_phase33.py tests/test_financial_correctness_remediation.py tests/test_postgres_migration_016_rehearsal.py tests/test_postgres_migration_017_rehearsal.py tests/test_ws1_fx_tax_accruals.py -v -rA
 
       - name: Run backend tests
         if: success() || failure()
@@ -70,7 +70,7 @@ jobs:
           DEBUG: "false"
         run: |
           cd backend
-          pytest --ignore=tests/test_postgres_integration_phase30.py --ignore=tests/test_e2e_business_acceptance_phase33.py --ignore=tests/test_financial_correctness_remediation.py --ignore=tests/test_postgres_migration_016_rehearsal.py --ignore=tests/test_postgres_migration_017_rehearsal.py
+          pytest --ignore=tests/test_postgres_integration_phase30.py --ignore=tests/test_e2e_business_acceptance_phase33.py --ignore=tests/test_financial_correctness_remediation.py --ignore=tests/test_postgres_migration_016_rehearsal.py --ignore=tests/test_postgres_migration_017_rehearsal.py --ignore=tests/test_ws1_fx_tax_accruals.py
 
       - name: Run evaluation benchmark regression check
         run: |
@@ -114,3 +114,79 @@ jobs:
         run: |
           cd frontend
           npm run build
+
+  playwright-e2e:
+    name: Playwright Browser E2E (WP-1)
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-build]
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: nexus_user
+          POSTGRES_PASSWORD: nexus_password
+          POSTGRES_DB: nexus_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: frontend/package.json
+
+      - name: Install backend & Playwright dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt playwright
+          python -m playwright install chromium
+
+      - name: Build frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+
+      - name: Run migrations and Playwright browser E2E
+        env:
+          DATABASE_URL: postgresql+psycopg://nexus_user:nexus_password@localhost:5432/nexus_test_db
+          APP_ENV: test
+          DEBUG: "false"
+          REQUIRE_POSTGRES: "true"
+          LLM_ALLOW_EXTERNAL_CALLS: "false"
+          REQUIRE_PLAYWRIGHT_E2E: "true"
+          E2E_BACKEND_URL: http://127.0.0.1:8101
+          E2E_FRONTEND_URL: http://127.0.0.1:4173
+          VITE_API_URL: http://127.0.0.1:8101
+        run: |
+          cd backend
+          python -c "import os; from sqlalchemy import create_engine, text; e = create_engine(os.environ['DATABASE_URL']); conn = e.connect(); conn.execute(text('CREATE EXTENSION IF NOT EXISTS vector;')); conn.commit(); conn.close()"
+          alembic upgrade head
+          uvicorn app.main:app --host 127.0.0.1 --port 8101 &
+          BACKEND_PID=$!
+          cd ../frontend
+          npx vite --host 127.0.0.1 --port 4173 &
+          FRONTEND_PID=$!
+          cd ../backend
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8101/api/v1/health/live && curl -sf http://127.0.0.1:4173 >/dev/null && break; sleep 1; done
+          pytest tests/e2e/test_wp1_browser_e2e.py -v -rA
+          EXIT_CODE=$?
+          kill $BACKEND_PID $FRONTEND_PID || true
+          exit $EXIT_CODE

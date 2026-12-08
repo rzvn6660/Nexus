@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import (
@@ -17,11 +17,13 @@ from app.core.auth import (
     require_finance_read,
 )
 from app.core.database import get_db
+from app.models.customer import Customer
 from app.models.finance.audit import FinancialAuditEvent
 from app.models.finance.fixed_asset import FixedAsset
 from app.models.finance.inventory_movement import InventoryMovement
 from app.models.finance.payables import Supplier, VendorBill
 from app.models.finance.receivables import Invoice
+from app.models.product import Product
 from app.schemas.finance import (
     AssetDisposalRequest,
     BillPaymentCreate,
@@ -2678,6 +2680,59 @@ def verify_legacy_cutover_batch(
 # ==============================================================================
 # WORKSTREAM 1 & 2: SUBLEDGER LISTS, OD-001 SIGNED TAX, ACCRUALS & PREPAYMENTS
 # ==============================================================================
+
+
+@router.get("/{business_id}/customers")
+def list_customers(
+    business_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    search: str | None = Query(default=None, max_length=120),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List tenant-scoped customers with non-sensitive lookup fields only."""
+    stmt = select(Customer).where(Customer.business_id == business_id)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(Customer.name.ilike(pattern), Customer.customer_code.ilike(pattern))
+        )
+    rows = db.execute(stmt.order_by(Customer.name).limit(limit)).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "customer_code": r.customer_code,
+            "name": r.name,
+            "customer_segment": r.customer_segment,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/{business_id}/products")
+def list_products(
+    business_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    search: str | None = Query(default=None, max_length=120),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List tenant-scoped active products with non-sensitive lookup fields only."""
+    stmt = select(Product).where(Product.business_id == business_id, Product.active.is_(True))
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        stmt = stmt.where(or_(Product.name.ilike(pattern), Product.sku.ilike(pattern)))
+    rows = db.execute(stmt.order_by(Product.name).limit(limit)).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "sku": r.sku,
+            "name": r.name,
+            "category": r.category,
+            "selling_price": str(r.selling_price),
+        }
+        for r in rows
+    ]
 
 
 @router.get("/{business_id}/invoices")

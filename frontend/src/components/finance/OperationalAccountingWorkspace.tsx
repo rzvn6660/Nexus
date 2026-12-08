@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -15,6 +15,7 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { FinanceIntelligenceService } from '../../services/financeIntelligence';
+import { SearchableSelect, SearchableSelectOption } from '../common/SearchableSelect';
 
 export type OperationalTab =
   | 'receivables'
@@ -37,8 +38,11 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
+  const [loadingLookups, setLoadingLookups] = useState<boolean>(false);
 
   const [coaAccounts, setCoaAccounts] = useState<Array<Record<string, any>>>([]);
+  const [customers, setCustomers] = useState<Array<Record<string, any>>>([]);
+  const [products, setProducts] = useState<Array<Record<string, any>>>([]);
   const [invoices, setInvoices] = useState<Array<Record<string, any>>>([]);
   const [arAging, setArAging] = useState<Record<string, any> | null>(null);
   const [suppliers, setSuppliers] = useState<Array<Record<string, any>>>([]);
@@ -115,14 +119,17 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
   const loadData = useCallback(async () => {
     if (!businessId) return;
     setError(null);
+    setLoadingLookups(true);
     try {
       const coa = await FinanceIntelligenceService.listChartOfAccounts(businessId);
       setCoaAccounts(coa);
       if (activeTab === 'receivables') {
-        const [invs, aging] = await Promise.all([
+        const [custs, invs, aging] = await Promise.all([
+          FinanceIntelligenceService.listCustomers(businessId),
           FinanceIntelligenceService.listInvoices(businessId),
           FinanceIntelligenceService.getArAging(businessId),
         ]);
+        setCustomers(custs);
         setInvoices(invs);
         setArAging(aging);
       } else if (activeTab === 'payables') {
@@ -138,7 +145,12 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
       } else if (activeTab === 'fixed_assets') {
         setAssets(await FinanceIntelligenceService.listFixedAssets(businessId));
       } else if (activeTab === 'inventory') {
-        setMovements(await FinanceIntelligenceService.listInventoryMovements(businessId));
+        const [prods, movs] = await Promise.all([
+          FinanceIntelligenceService.listProducts(businessId),
+          FinanceIntelligenceService.listInventoryMovements(businessId),
+        ]);
+        setProducts(prods);
+        setMovements(movs);
       } else if (activeTab === 'journals') {
         const [jrn, ver, aud] = await Promise.all([
           FinanceIntelligenceService.listJournals(businessId),
@@ -155,8 +167,70 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
       }
     } catch (e: any) {
       setError(e?.message || 'Failed to load accounting workspace data.');
+    } finally {
+      setLoadingLookups(false);
     }
   }, [businessId, activeTab, billSupplierId]);
+
+  const customerOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      customers.map((c) => ({
+        value: String(c.id),
+        label: `${c.customer_code} — ${c.name}`,
+        sublabel: c.customer_segment ? `Segment: ${c.customer_segment}` : undefined,
+      })),
+    [customers]
+  );
+
+  const invoiceOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      invoices.map((inv) => ({
+        value: String(inv.id),
+        label: `${inv.invoice_number} (${inv.status})`,
+        sublabel: `Balance: ${inv.balance_due} ${inv.currency}`,
+      })),
+    [invoices]
+  );
+
+  const supplierOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      suppliers.map((s) => ({
+        value: String(s.id),
+        label: `${s.supplier_code} — ${s.name}`,
+        sublabel: s.payment_terms ? `Terms: ${s.payment_terms}` : undefined,
+      })),
+    [suppliers]
+  );
+
+  const billOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      bills.map((b) => ({
+        value: String(b.id),
+        label: `${b.bill_number} (${b.status})`,
+        sublabel: `Balance: ${b.balance_due} ${b.currency}`,
+      })),
+    [bills]
+  );
+
+  const productOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      products.map((p) => ({
+        value: String(p.id),
+        label: `${p.sku} — ${p.name}`,
+        sublabel: `${p.category} | Price: ${p.selling_price}`,
+      })),
+    [products]
+  );
+
+  const accountOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      coaAccounts.map((a) => ({
+        value: String(a.id),
+        label: `${a.account_code} — ${a.account_name}`,
+        sublabel: a.account_type ? `Type: ${a.account_type}` : undefined,
+      })),
+    [coaAccounts]
+  );
 
   useEffect(() => {
     loadData();
@@ -223,7 +297,17 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
               <Receipt className="w-4 h-4 text-cyan-400" /> Create Draft AR Invoice
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
-              <input value={invCustomerId} onChange={(e) => setInvCustomerId(e.target.value)} placeholder="Customer ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+              <SearchableSelect
+                options={customerOptions}
+                value={invCustomerId}
+                onChange={setInvCustomerId}
+                placeholder="Select Customer"
+                ariaLabel="Customer selector"
+                testId="selector-customer"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No customers in this business"
+              />
               <input value={invNumber} onChange={(e) => setInvNumber(e.target.value)} placeholder="Invoice #" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input type="date" value={invDate} onChange={(e) => setInvDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input value={invDesc} onChange={(e) => setInvDesc(e.target.value)} placeholder="Line description" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
@@ -286,7 +370,21 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
           <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold text-white">AR Payment & Cash Settlement (Maker/Checker + Realized FX)</h3>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-              <input value={arPayInvoiceId} onChange={(e) => setArPayInvoiceId(e.target.value)} placeholder="Invoice ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white font-mono" />
+              <SearchableSelect
+                options={invoiceOptions}
+                value={arPayInvoiceId}
+                onChange={(val) => {
+                  setArPayInvoiceId(val);
+                  const found = invoices.find((i) => String(i.id) === val);
+                  if (found) setArPayAmount(String(found.balance_due));
+                }}
+                placeholder="Select Invoice"
+                ariaLabel="Invoice selector"
+                testId="selector-invoice"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No invoices available"
+              />
               <input value={arPayAmount} onChange={(e) => setArPayAmount(e.target.value)} placeholder="Settlement Amount" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input type="date" value={arPayDate} onChange={(e) => setArPayDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input value={arDraftPaymentId} onChange={(e) => setArDraftPaymentId(e.target.value)} placeholder="Staged Payment ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white font-mono" />
@@ -319,10 +417,17 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
             <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
               <h3 className="text-sm font-semibold text-white">Create Draft Vendor Bill</h3>
               <div className="grid grid-cols-2 gap-2">
-                <select value={billSupplierId} onChange={(e) => setBillSupplierId(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white">
-                  <option value="">Select Supplier</option>
-                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.supplier_code} — {s.name}</option>)}
-                </select>
+                <SearchableSelect
+                  options={supplierOptions}
+                  value={billSupplierId}
+                  onChange={setBillSupplierId}
+                  placeholder="Select Supplier"
+                  ariaLabel="Supplier selector"
+                  testId="selector-supplier"
+                  loading={loadingLookups}
+                  error={error}
+                  emptyMessage="No suppliers registered"
+                />
                 <input value={billNumber} onChange={(e) => setBillNumber(e.target.value)} placeholder="Bill #" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
                 <input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
                 <input value={billAmount} onChange={(e) => setBillAmount(e.target.value)} placeholder="Amount" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
@@ -372,7 +477,21 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
           <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold text-white">AP Bill Payment & Settlement (Maker/Checker + Realized FX)</h3>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-              <input value={apPayBillId} onChange={(e) => setApPayBillId(e.target.value)} placeholder="Vendor Bill ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white font-mono" />
+              <SearchableSelect
+                options={billOptions}
+                value={apPayBillId}
+                onChange={(val) => {
+                  setApPayBillId(val);
+                  const found = bills.find((b) => String(b.id) === val);
+                  if (found) setApPayAmount(String(found.balance_due));
+                }}
+                placeholder="Select Vendor Bill"
+                ariaLabel="Vendor bill selector"
+                testId="selector-vendor-bill"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No vendor bills available"
+              />
               <input value={apPayAmount} onChange={(e) => setApPayAmount(e.target.value)} placeholder="Disbursement Amount" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input type="date" value={apPayDate} onChange={(e) => setApPayDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input value={apDraftPaymentId} onChange={(e) => setApDraftPaymentId(e.target.value)} placeholder="Staged Payment ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white font-mono" />
@@ -447,7 +566,17 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
           <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold text-white flex items-center gap-2"><Warehouse className="w-4 h-4 text-cyan-400" /> Record Inventory Receipt or Adjustment Draft</h3>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
-              <input value={invProdId} onChange={(e) => setInvProdId(e.target.value)} placeholder="Product ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+              <SearchableSelect
+                options={productOptions}
+                value={invProdId}
+                onChange={setInvProdId}
+                placeholder="Select Product"
+                ariaLabel="Product selector"
+                testId="selector-product"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No active products in this business"
+              />
               <input value={invQty} onChange={(e) => setInvQty(e.target.value)} placeholder="Quantity" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input value={invUnitCost} onChange={(e) => setInvUnitCost(e.target.value)} placeholder="Unit Cost" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input type="date" value={invMoveDate} onChange={(e) => setInvMoveDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
@@ -497,14 +626,28 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
             </div>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
               <input type="date" value={jeDate} onChange={(e) => setJeDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
-              <select value={jeDebitAcct} onChange={(e) => setJeDebitAcct(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white">
-                <option value="">Debit Account</option>
-                {coaAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-              </select>
-              <select value={jeCreditAcct} onChange={(e) => setJeCreditAcct(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white">
-                <option value="">Credit Account</option>
-                {coaAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-              </select>
+              <SearchableSelect
+                options={accountOptions}
+                value={jeDebitAcct}
+                onChange={setJeDebitAcct}
+                placeholder="Debit Account"
+                ariaLabel="Debit account selector"
+                testId="selector-je-debit-account"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No COA accounts"
+              />
+              <SearchableSelect
+                options={accountOptions}
+                value={jeCreditAcct}
+                onChange={setJeCreditAcct}
+                placeholder="Credit Account"
+                ariaLabel="Credit account selector"
+                testId="selector-je-credit-account"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No COA accounts"
+              />
               <input value={jeAmount} onChange={(e) => setJeAmount(e.target.value)} placeholder="Amount" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input value={jeDesc} onChange={(e) => setJeDesc(e.target.value)} placeholder="Description / Rationale" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
             </div>
@@ -593,14 +736,28 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
               <input value={schedEvidence} onChange={(e) => setSchedEvidence(e.target.value)} placeholder="Evidence Ref (mandatory)" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input type="date" value={schedDate} onChange={(e) => setSchedDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
               <input value={schedPeriods} onChange={(e) => setSchedPeriods(e.target.value)} placeholder="Periods" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
-              <select value={schedPlAcct} onChange={(e) => setSchedPlAcct(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white">
-                <option value="">P&L Account</option>
-                {coaAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-              </select>
-              <select value={schedBsAcct} onChange={(e) => setSchedBsAcct(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white">
-                <option value="">Balance Sheet Account</option>
-                {coaAccounts.map((a) => <option key={a.id} value={a.id}>{a.account_code} — {a.account_name}</option>)}
-              </select>
+              <SearchableSelect
+                options={accountOptions}
+                value={schedPlAcct}
+                onChange={setSchedPlAcct}
+                placeholder="P&L Account"
+                ariaLabel="P&L account selector"
+                testId="selector-accrual-pl-account"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No COA accounts"
+              />
+              <SearchableSelect
+                options={accountOptions}
+                value={schedBsAcct}
+                onChange={setSchedBsAcct}
+                placeholder="Balance Sheet Account"
+                ariaLabel="Balance sheet account selector"
+                testId="selector-accrual-bs-account"
+                loading={loadingLookups}
+                error={error}
+                emptyMessage="No COA accounts"
+              />
             </div>
             <button disabled={busy || !schedDesc || !schedEvidence || !schedPlAcct || !schedBsAcct} onClick={() => runAction('Create Schedule', async () => { await FinanceIntelligenceService.createAccrualSchedule(businessId, { schedule_type: schedType, description: schedDesc, total_amount: schedAmount, start_date: schedDate, periods_count: Number(schedPeriods), pl_account_id: schedPlAcct, bs_account_id: schedBsAcct, evidence_reference: schedEvidence }); setSchedDesc(''); })} className="px-3 py-1.5 rounded bg-cyan-600 text-xs text-white disabled:opacity-50">
               Create Schedule Draft

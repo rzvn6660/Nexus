@@ -988,4 +988,14 @@ export const FinanceIntelligenceService = {
       body: JSON.stringify({ reason }),
     });
   },
+
+  async listCustomers(businessId: string, search?: string): Promise<Array<Record<string, any>>> {
+    const q = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/customers${q}`);
+  },
+
+  async listProducts(businessId: string, search?: string): Promise<Array<Record<string, any>>> {
+    const q = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/products${q}`);
+  },
 };
