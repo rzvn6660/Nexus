@@ -311,3 +311,200 @@ def test_realized_fx_settlement_ar_and_ap_partial_full_and_fail_closed(db_sessio
     ap_pay = PayablesService.record_bill_payment(db_session, biz_id, bill.id, Decimal("100.00"), date(2026, 12, 10), posted_by="u_checker_rfx", actor_role="owner")
     ap_lines = db_session.query(JournalLine).filter(JournalLine.journal_entry_id == ap_pay.journal_entry_id).all()
     assert sum(ln.debit_amount for ln in ap_lines) == sum(ln.credit_amount for ln in ap_lines) == Decimal("372.0000")
+
+
+def test_list_invoices_serialization_paid_states_and_isolation(db_session: Session, client: TestClient):
+    from app.models.customer import Customer
+    from app.models.finance.receivables import Invoice, InvoiceStatus
+
+    ctx_a = _seed_ws1_tenant(db_session, "inva")
+    ctx_b = _seed_ws1_tenant(db_session, "invb")
+    biz_a = ctx_a["biz_id"]
+
+    # Business with no invoices -> 200 []
+    empty_res = client.get(f"/api/v1/finance/{biz_a}/invoices", headers=ctx_a["h_maker"])
+    assert empty_res.status_code == 200
+    assert empty_res.json() == []
+
+    cust = Customer(
+        business_id=biz_a,
+        customer_code="C-INV-SER",
+        name="Serialization Cust",
+        email="invser@cust.test",
+        city="Dubai",
+        customer_segment="B2B",
+        acquisition_date=date(2026, 1, 1),
+    )
+    db_session.add(cust)
+    db_session.flush()
+
+    inv_zero = Invoice(
+        business_id=biz_a, customer_id=cust.id, invoice_number="INV-ZERO",
+        invoice_date=date(2026, 12, 1), due_date=date(2026, 12, 31), currency="AED",
+        subtotal=Decimal("100.0000"), tax_amount=Decimal("0.0000"), total_amount=Decimal("100.0000"),
+        amount_paid=Decimal("0.0000"), balance_due=Decimal("100.0000"), status=InvoiceStatus.ISSUED.value,
+    )
+    inv_partial = Invoice(
+        business_id=biz_a, customer_id=cust.id, invoice_number="INV-PART",
+        invoice_date=date(2026, 12, 2), due_date=date(2026, 12, 31), currency="AED",
+        subtotal=Decimal("100.0000"), tax_amount=Decimal("0.0000"), total_amount=Decimal("100.0000"),
+        amount_paid=Decimal("40.0000"), balance_due=Decimal("60.0000"), status=InvoiceStatus.PARTIALLY_PAID.value,
+    )
+    inv_full = Invoice(
+        business_id=biz_a, customer_id=cust.id, invoice_number="INV-FULL",
+        invoice_date=date(2026, 12, 3), due_date=date(2026, 12, 31), currency="AED",
+        subtotal=Decimal("50.0000"), tax_amount=Decimal("0.0000"), total_amount=Decimal("50.0000"),
+        amount_paid=Decimal("50.0000"), balance_due=Decimal("0.0000"), status=InvoiceStatus.PAID.value,
+    )
+    db_session.add_all([inv_zero, inv_partial, inv_full])
+    db_session.commit()
+
+    # Auth & cross-tenant isolation
+    assert client.get(f"/api/v1/finance/{biz_a}/invoices").status_code == 401
+    assert client.get(f"/api/v1/finance/{biz_a}/invoices", headers=ctx_b["h_checker"]).status_code == 403
+
+    res = client.get(f"/api/v1/finance/{biz_a}/invoices", headers=ctx_a["h_maker"])
+    assert res.status_code == 200
+    by_num = {row["invoice_number"]: row for row in res.json()}
+    assert by_num["INV-ZERO"]["paid_amount"] == "0.0000"
+    assert by_num["INV-ZERO"]["balance_due"] == "100.0000"
+    assert by_num["INV-PART"]["paid_amount"] == "40.0000"
+    assert by_num["INV-PART"]["balance_due"] == "60.0000"
+    assert by_num["INV-FULL"]["paid_amount"] == "50.0000"
+    assert by_num["INV-FULL"]["balance_due"] == "0.0000"
+
+
+def test_fx_rate_duplicate_returns_409_and_preserves_integrity(db_session: Session, client: TestClient, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    ctx_a = _seed_ws1_tenant(db_session, "fxa")
+    ctx_b = _seed_ws1_tenant(db_session, "fxb")
+    biz_a = ctx_a["biz_id"]
+    biz_b = ctx_b["biz_id"]
+
+    payload = {
+        "from_currency": "USD",
+        "to_currency": "AED",
+        "rate": "3.6725",
+        "effective_date": "2026-12-15",
+        "source": "CBUAE",
+    }
+
+    # First valid insertion -> 201
+    r1 = client.post(f"/api/v1/finance/{biz_a}/fx-rates", json=payload, headers=ctx_a["h_maker"])
+    assert r1.status_code == 201
+
+    # Exact duplicate -> 409 Conflict
+    r_dup = client.post(f"/api/v1/finance/{biz_a}/fx-rates", json=payload, headers=ctx_a["h_maker"])
+    assert r_dup.status_code == 409
+
+    # Different effective date or currency pair -> 201
+    r_diff_date = client.post(
+        f"/api/v1/finance/{biz_a}/fx-rates",
+        json={**payload, "effective_date": "2026-12-16"},
+        headers=ctx_a["h_maker"],
+    )
+    assert r_diff_date.status_code == 201
+    r_diff_pair = client.post(
+        f"/api/v1/finance/{biz_a}/fx-rates",
+        json={**payload, "from_currency": "EUR", "rate": "4.0100"},
+        headers=ctx_a["h_maker"],
+    )
+    assert r_diff_pair.status_code == 201
+
+    # Cross-tenant isolation: Tenant B cannot write to Tenant A (403), but can write same tuple to Tenant B (201)
+    assert client.post(f"/api/v1/finance/{biz_a}/fx-rates", json=payload, headers=ctx_b["h_maker"]).status_code == 403
+    assert client.post(f"/api/v1/finance/{biz_b}/fx-rates", json=payload, headers=ctx_b["h_maker"]).status_code == 201
+
+    # Simulate concurrent race where unique constraint triggers during flush -> 409 Conflict
+    from app.models.finance.tax_and_fx import FxExchangeRate
+
+    orig_flush = db_session.flush
+
+    def _race_flush(*args, **kwargs):
+        if any(isinstance(obj, FxExchangeRate) for obj in db_session.new):
+            raise IntegrityError(
+                "INSERT",
+                {},
+                Exception('duplicate key value violates unique constraint "uq_fx_rate_biz_pair_date_source"'),
+            )
+        return orig_flush(*args, **kwargs)
+
+    monkeypatch.setattr(db_session, "flush", _race_flush)
+    r_race = client.post(
+        f"/api/v1/finance/{biz_a}/fx-rates",
+        json={**payload, "effective_date": "2026-12-17"},
+        headers=ctx_a["h_maker"],
+    )
+    assert r_race.status_code == 409
+
+    # Unrelated IntegrityError must NOT be converted to TaxAndFxConflictError
+    def _other_integrity_error(*args, **kwargs):
+        if any(isinstance(obj, FxExchangeRate) for obj in db_session.new):
+            raise IntegrityError("INSERT", {}, Exception("NOT NULL constraint failed: other_column"))
+        return orig_flush(*args, **kwargs)
+
+    monkeypatch.setattr(db_session, "flush", _other_integrity_error)
+    with pytest.raises(IntegrityError):
+        TaxAndFxService.record_exchange_rate(
+            db=db_session,
+            business_id=biz_a,
+            from_currency="GBP",
+            to_currency="AED",
+            rate=Decimal("4.6500"),
+            effective_date=date(2026, 12, 18),
+            source="CBUAE",
+        )
+    monkeypatch.setattr(db_session, "flush", orig_flush)
+
+
+def test_list_vendor_bills_serialization_paid_states_and_isolation(db_session: Session, client: TestClient):
+    from app.models.finance.payables import BillStatus, Supplier, VendorBill
+
+    ctx_a = _seed_ws1_tenant(db_session, "billa")
+    ctx_b = _seed_ws1_tenant(db_session, "billb")
+    biz_a = ctx_a["biz_id"]
+
+    # Business with no vendor bills -> 200 []
+    empty_res = client.get(f"/api/v1/finance/{biz_a}/vendor-bills", headers=ctx_a["h_maker"])
+    assert empty_res.status_code == 200
+    assert empty_res.json() == []
+
+    sup = Supplier(business_id=biz_a, supplier_code="S-BILL-SER", supplier_name="Serialization Sup")
+    db_session.add(sup)
+    db_session.flush()
+
+    bill_unpaid = VendorBill(
+        business_id=biz_a, supplier_id=sup.id, bill_number="BILL-ZERO",
+        bill_date=date(2026, 12, 1), due_date=date(2026, 12, 31), currency="AED",
+        subtotal=Decimal("100.0000"), tax_amount=Decimal("0.0000"), total_amount=Decimal("100.0000"),
+        amount_paid=Decimal("0.0000"), balance_due=Decimal("100.0000"), status=BillStatus.APPROVED.value,
+    )
+    bill_partial = VendorBill(
+        business_id=biz_a, supplier_id=sup.id, bill_number="BILL-PART",
+        bill_date=date(2026, 12, 2), due_date=date(2026, 12, 31), currency="AED",
+        subtotal=Decimal("100.0000"), tax_amount=Decimal("0.0000"), total_amount=Decimal("100.0000"),
+        amount_paid=Decimal("40.0000"), balance_due=Decimal("60.0000"), status=BillStatus.PARTIALLY_PAID.value,
+    )
+    bill_full = VendorBill(
+        business_id=biz_a, supplier_id=sup.id, bill_number="BILL-FULL",
+        bill_date=date(2026, 12, 3), due_date=date(2026, 12, 31), currency="AED",
+        subtotal=Decimal("50.0000"), tax_amount=Decimal("0.0000"), total_amount=Decimal("50.0000"),
+        amount_paid=Decimal("50.0000"), balance_due=Decimal("0.0000"), status=BillStatus.PAID.value,
+    )
+    db_session.add_all([bill_unpaid, bill_partial, bill_full])
+    db_session.commit()
+
+    # Auth & cross-tenant isolation
+    assert client.get(f"/api/v1/finance/{biz_a}/vendor-bills").status_code == 401
+    assert client.get(f"/api/v1/finance/{biz_a}/vendor-bills", headers=ctx_b["h_checker"]).status_code == 403
+
+    res = client.get(f"/api/v1/finance/{biz_a}/vendor-bills", headers=ctx_a["h_maker"])
+    assert res.status_code == 200
+    by_num = {row["bill_number"]: row for row in res.json()}
+    assert by_num["BILL-ZERO"]["paid_amount"] == "0.0000"
+    assert by_num["BILL-ZERO"]["balance_due"] == "100.0000"
+    assert by_num["BILL-PART"]["paid_amount"] == "40.0000"
+    assert by_num["BILL-PART"]["balance_due"] == "60.0000"
+    assert by_num["BILL-FULL"]["paid_amount"] == "50.0000"
+    assert by_num["BILL-FULL"]["balance_due"] == "0.0000"

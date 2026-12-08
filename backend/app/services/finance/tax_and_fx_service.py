@@ -11,6 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.finance.account import Account
@@ -40,6 +41,10 @@ from app.services.finance.period_service import AccountingPeriodService as Perio
 
 class TaxAndFxError(ValueError):
     """Domain error for Tax Policy and FX workflows."""
+
+
+class TaxAndFxConflictError(TaxAndFxError):
+    """Conflict error for duplicate Tax Policy or FX records."""
 
 
 class TaxAndFxService:
@@ -542,6 +547,21 @@ class TaxAndFxService:
             raise TaxAndFxError("FX exchange rate must be strictly positive.")
         if not source or not source.strip():
             raise TaxAndFxError("FX rate source attribution is required.")
+        clean_source = source.strip()
+
+        existing = db.execute(
+            select(FxExchangeRate).where(
+                FxExchangeRate.business_id == business_id,
+                FxExchangeRate.from_currency == src_c,
+                FxExchangeRate.to_currency == dst_c,
+                FxExchangeRate.effective_date == effective_date,
+                FxExchangeRate.source == clean_source,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise TaxAndFxConflictError(
+                f"FX exchange rate already exists for {src_c}/{dst_c} on {effective_date.isoformat()} from source '{clean_source}'."
+            )
 
         fx = FxExchangeRate(
             business_id=business_id,
@@ -549,12 +569,24 @@ class TaxAndFxService:
             to_currency=dst_c,
             rate=dec_rate,
             effective_date=effective_date,
-            source=source.strip(),
+            source=clean_source,
             source_reference=source_reference,
             created_by=created_by,
         )
-        db.add(fx)
-        db.flush()
+        try:
+            with db.begin_nested():
+                db.add(fx)
+                db.flush()
+        except IntegrityError as exc:
+            err_msg = str(getattr(exc, "orig", exc))
+            if (
+                "uq_fx_rate_biz_pair_date_source" in err_msg
+                or "UNIQUE constraint failed: finance_fx_rates." in err_msg
+            ):
+                raise TaxAndFxConflictError(
+                    f"FX exchange rate already exists for {src_c}/{dst_c} on {effective_date.isoformat()} from source '{clean_source}'."
+                ) from exc
+            raise
         return fx
 
     @classmethod

@@ -107,7 +107,11 @@ from app.services.finance.receivables_service import (
     ReceivablesError,
     ReceivablesService,
 )
-from app.services.finance.tax_and_fx_service import TaxAndFxError, TaxAndFxService
+from app.services.finance.tax_and_fx_service import (
+    TaxAndFxConflictError,
+    TaxAndFxError,
+    TaxAndFxService,
+)
 from app.services.finance.trial_balance_service import TrialBalanceService
 
 router = APIRouter(dependencies=[Depends(require_finance_read)])
@@ -2418,6 +2422,9 @@ def record_fx_exchange_rate(
             "effective_date": r.effective_date.isoformat(),
             "source": r.source,
         }
+    except TaxAndFxConflictError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except TaxAndFxError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -2700,7 +2707,7 @@ def list_invoices(
             "status": r.status,
             "currency": r.currency,
             "total_amount": str(r.total_amount),
-            "paid_amount": str(r.paid_amount),
+            "paid_amount": str(r.amount_paid),
             "balance_due": str(r.balance_due),
         }
         for r in rows
@@ -2764,7 +2771,7 @@ def list_vendor_bills(
             "status": r.status,
             "currency": r.currency,
             "total_amount": str(r.total_amount),
-            "paid_amount": str(r.paid_amount),
+            "paid_amount": str(r.amount_paid),
             "balance_due": str(r.balance_due),
         }
         for r in rows
