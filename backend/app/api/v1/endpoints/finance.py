@@ -2792,7 +2792,6 @@ def list_suppliers(
             "supplier_code": r.supplier_code,
             "name": r.supplier_name,
             "email": r.email,
-            "currency": r.currency,
             "payment_terms": r.payment_terms,
         }
         for r in rows
