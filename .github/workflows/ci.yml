@@ -70,7 +70,7 @@ jobs:
           DEBUG: "false"
         run: |
           cd backend
-          pytest --ignore=tests/test_postgres_integration_phase30.py --ignore=tests/test_e2e_business_acceptance_phase33.py --ignore=tests/test_financial_correctness_remediation.py --ignore=tests/test_postgres_migration_016_rehearsal.py --ignore=tests/test_postgres_migration_017_rehearsal.py --ignore=tests/test_ws1_fx_tax_accruals.py
+          pytest --ignore=tests/test_postgres_integration_phase30.py --ignore=tests/test_e2e_business_acceptance_phase33.py --ignore=tests/test_financial_correctness_remediation.py --ignore=tests/test_postgres_migration_016_rehearsal.py --ignore=tests/test_postgres_migration_017_rehearsal.py --ignore=tests/test_ws1_fx_tax_accruals.py --ignore=tests/e2e
 
       - name: Run evaluation benchmark regression check
         run: |

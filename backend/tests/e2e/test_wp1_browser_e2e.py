@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from playwright.sync_api import sync_playwright
 
 FRONTEND_URL = os.getenv("E2E_FRONTEND_URL", "http://127.0.0.1:4173")
 BACKEND_URL = os.getenv("E2E_BACKEND_URL", "http://127.0.0.1:8101")
@@ -86,6 +85,8 @@ def test_wp1_full_browser_e2e_workflows() -> None:
 
     console_errors: list[str] = []
     failed_5xx: list[str] = []
+
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
