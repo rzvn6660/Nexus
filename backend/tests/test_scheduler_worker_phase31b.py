@@ -260,3 +260,70 @@ async def test_scheduler_runner_standby_mode_writes_dormant_heartbeat(
         assert hb_data["scheduler_enabled"] is False
         assert hb_data["task_alive"] is False
         assert hb_data["status"] == "stopped"  # stopped on clean cooperative exit
+
+
+@pytest.mark.asyncio
+async def test_scheduler_runner_redis_outage_and_recovery_heartbeat_transition(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Runner survives transient Redis outage in prod, reports degraded, and recovers to healthy."""
+    import json
+
+    hb_file = tmp_path / "redis_recovery_hb.json"
+    monkeypatch.setenv("SCHEDULER_HEARTBEAT_PATH", str(hb_file))
+    monkeypatch.setattr(settings, "CONTINUOUS_SCHEDULER_ENABLED", True)
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", True)
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+
+    runner = SchedulerRunner(heartbeat_interval_seconds=0.02)
+    observed_statuses: list[str] = []
+
+    redis_states = iter(
+        [
+            {"status": "connected", "shared_state_available": True},
+            {"status": "disconnected", "shared_state_available": False},
+            {"status": "connected", "shared_state_available": True},
+        ]
+    )
+
+    def _next_redis() -> dict[str, object]:
+        return next(redis_states, {"status": "connected", "shared_state_available": True})
+
+    orig_write = runner.write_heartbeat
+
+    def _capture_write(*args: object, **kwargs: object) -> None:
+        orig_write(*args, **kwargs)
+        data = json.loads(hb_file.read_text(encoding="utf-8"))
+        observed_statuses.append(data["status"])
+
+    mock_scheduler = MagicMock()
+    mock_scheduler.interval_seconds = 60
+    mock_scheduler.max_businesses = 10
+    mock_scheduler.batch_size = 5
+    mock_scheduler.stats = {"total_ticks": 1, "last_tick_at": 1000.0, "interval_seconds": 60}
+    mock_task = asyncio.create_task(asyncio.sleep(5))
+    mock_scheduler._task = mock_task
+    mock_scheduler.stop = AsyncMock(side_effect=lambda **kw: mock_task.cancel())
+
+    with patch("app.scheduler_runner.continuous_scheduler", mock_scheduler), \
+         patch("app.scheduler_runner.engine.dispose"), \
+         patch("app.scheduler_runner.close_cache"), \
+         patch("app.scheduler_runner.check_database_connection", return_value={"status": "connected"}), \
+         patch("app.scheduler_runner.check_redis_health", side_effect=_next_redis), \
+         patch.object(runner, "verify_dependencies", AsyncMock(return_value=True)), \
+         patch.object(runner, "write_heartbeat", side_effect=_capture_write):
+
+        async def _stop_after_pulses() -> None:
+            for _ in range(30):
+                if "degraded" in observed_statuses and observed_statuses.count("healthy") >= 2:
+                    break
+                await asyncio.sleep(0.02)
+            runner.stop_event.set()
+
+        asyncio.create_task(_stop_after_pulses())
+        exit_code = await runner.run()
+
+    assert exit_code == 0
+    assert "healthy" in observed_statuses
+    assert "degraded" in observed_statuses
+    assert observed_statuses[-1] == "stopped"

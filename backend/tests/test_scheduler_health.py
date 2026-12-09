@@ -437,3 +437,26 @@ def test_scheduler_health_config_disabled_healthy_status_mismatch_fails(
     ok, msg, _ = check_scheduler_health()
     assert ok is False
     assert "healthy active status while authoritative container configuration" in msg
+
+
+def test_scheduler_health_stopped_status_fails_graceful_shutdown(
+    temp_heartbeat_file: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """When runner has shut down cleanly and written status='stopped', healthcheck must fail."""
+    monkeypatch.setattr(settings, "CONTINUOUS_SCHEDULER_ENABLED", False)
+    payload = {
+        "timestamp": time.time(),
+        "pid": 12345,
+        "uptime_seconds": 120.0,
+        "status": "stopped",
+        "task_alive": False,
+        "scheduler_enabled": False,
+        "total_ticks": 0,
+        "interval_seconds": 60,
+        "db_status": "disconnected",
+        "redis_status": "disconnected",
+    }
+    temp_heartbeat_file.write_text(json.dumps(payload), encoding="utf-8")
+    ok, msg, _ = check_scheduler_health()
+    assert ok is False
+    assert "stopped" in msg

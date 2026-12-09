@@ -673,6 +673,8 @@ class ContinuousIntelligenceService:
         business_id: str,
         current_user: UserIdentity | None = None,
         limit: int = 10,
+        stale_running_after_seconds: int = 900,
+        max_recovery_attempts: int = 3,
     ) -> list[ContinuousScanResponse]:
         """
         Reconciliation mechanism for completed ingestion jobs lacking a completed scan run.
@@ -729,23 +731,89 @@ class ContinuousIntelligenceService:
                 )
                 continue
 
-            # 2. Check under lock if job already has a completed or in-flight scan run
+            # 2. Check under lock if job already has a completed, active, or recoverable scan run
             existing_runs = (
                 db.execute(
                     select(FindingScanRun).where(
                         FindingScanRun.business_id == business_id,
                         FindingScanRun.trigger_type == "INGESTION",
-                        FindingScanRun.status.in_(["COMPLETED", "RUNNING"]),
+                        FindingScanRun.status.in_(["COMPLETED", "RUNNING", "FAILED"]),
                     )
                 )
                 .scalars()
                 .all()
             )
-            already_scanned = any(
-                r.metadata_json and r.metadata_json.get("ingestion_job_id") == job.id
+            job_runs = [
+                r
                 for r in existing_runs
-            )
-            if already_scanned:
+                if r.metadata_json and r.metadata_json.get("ingestion_job_id") == job.id
+            ]
+            if any(r.status == "COMPLETED" for r in job_runs):
+                continue
+
+            running_runs = [r for r in job_runs if r.status == "RUNNING"]
+            failed_runs = [r for r in job_runs if r.status == "FAILED"]
+            now_utc = datetime.now(UTC)
+
+            if running_runs:
+                active_found = False
+                stale_runs: list[tuple[FindingScanRun, float]] = []
+                for run in running_runs:
+                    ref_dt = run.updated_at or run.created_at
+                    if ref_dt is None:
+                        active_found = True
+                        continue
+                    ref_utc = (
+                        ref_dt.replace(tzinfo=UTC)
+                        if ref_dt.tzinfo is None
+                        else ref_dt.astimezone(UTC)
+                    )
+                    age_seconds = max(0.0, (now_utc - ref_utc).total_seconds())
+                    if age_seconds < stale_running_after_seconds:
+                        active_found = True
+                    else:
+                        stale_runs.append((run, age_seconds))
+
+                if active_found:
+                    continue
+
+                # Recover stale/abandoned RUNNING scan runs while enforcing retry limits
+                retry_limit_reached = len(failed_runs) >= max_recovery_attempts
+                for stale_run, age_seconds in stale_runs:
+                    stale_run.status = "FAILED"
+                    stale_run.error_message = (
+                        f"Abandoned RUNNING scan exceeded max recovery attempts ({max_recovery_attempts})"
+                        if retry_limit_reached
+                        else f"Recovered stale RUNNING scan (abandoned after {int(age_seconds)}s >= {stale_running_after_seconds}s)"
+                    )
+                    stale_run.metadata_json = {
+                        **(stale_run.metadata_json or {}),
+                        "recovered_at": now_utc.isoformat(),
+                        "recovery_reason": "stale_running_timeout",
+                        "stale_age_seconds": round(age_seconds, 2),
+                        "recovery_terminal": retry_limit_reached,
+                    }
+                    logger.warning(
+                        "Marked stale RUNNING scan_run_id=%s as FAILED for ingestion_job_id=%s (business=%s, age=%.1fs, terminal=%s).",
+                        stale_run.id,
+                        job.id,
+                        business_id,
+                        age_seconds,
+                        retry_limit_reached,
+                    )
+
+                if retry_limit_reached:
+                    db.commit()
+                    continue
+
+                db.flush()
+            elif len(failed_runs) >= max_recovery_attempts:
+                logger.warning(
+                    "Skipping ingestion_job_id=%s for business %s: max recovery attempts (%d) reached.",
+                    job.id,
+                    business_id,
+                    max_recovery_attempts,
+                )
                 continue
 
             logger.info(

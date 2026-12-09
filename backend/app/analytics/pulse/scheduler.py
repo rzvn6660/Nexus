@@ -108,7 +108,7 @@ class PulseScheduler:
             now_utc = now_utc.replace(tzinfo=UTC)
 
         stmt = (
-            select(PulseReportSchedule)
+            select(PulseReportSchedule.id)
             .join(Business, Business.id == PulseReportSchedule.business_id)
             .where(
                 PulseReportSchedule.is_enabled.is_(True),
@@ -118,12 +118,39 @@ class PulseScheduler:
             )
             .order_by(PulseReportSchedule.next_run_at.asc())
         )
-        due_schedules = session.execute(stmt).scalars().all()
+        candidate_ids = list(session.execute(stmt).scalars().all())
+
+        bind = session.get_bind() if hasattr(session, "get_bind") else getattr(session, "bind", None)
+        is_postgres = (
+            bind is not None
+            and getattr(bind, "dialect", None) is not None
+            and bind.dialect.name == "postgresql"
+        )
 
         generated_report_ids: list[str] = []
 
-        for sched in due_schedules:
+        for sched_id in candidate_ids:
             try:
+                claim_stmt = (
+                    select(PulseReportSchedule)
+                    .join(Business, Business.id == PulseReportSchedule.business_id)
+                    .where(
+                        PulseReportSchedule.id == sched_id,
+                        PulseReportSchedule.is_enabled.is_(True),
+                        PulseReportSchedule.next_run_at <= now_utc,
+                        Business.deleted_at.is_(None),
+                        Business.status != "archived",
+                    )
+                )
+                if is_postgres:
+                    claim_stmt = claim_stmt.with_for_update(
+                        skip_locked=True, of=PulseReportSchedule
+                    )
+                sched = session.execute(claim_stmt).scalar_one_or_none()
+                if not sched:
+                    # Claimed by a concurrent worker or already advanced
+                    continue
+
                 report_id = self._execute_single_schedule(session, sched, now_utc, base_url)
                 generated_report_ids.append(report_id)
 
@@ -140,7 +167,7 @@ class PulseScheduler:
                 session.commit()
             except Exception as ex:  # noqa: BLE001
                 session.rollback()
-                logger.error("Error executing Pulse schedule id=%s: %s", sched.id, ex)
+                logger.error("Error executing Pulse schedule id=%s: %s", sched_id, ex)
 
         return generated_report_ids
 

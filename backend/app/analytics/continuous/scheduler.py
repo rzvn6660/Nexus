@@ -8,6 +8,7 @@ and bounded execution.
 
 import asyncio
 import time
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import desc, select
@@ -224,83 +225,137 @@ class ContinuousIntelligenceScheduler:
             self._is_running = False
 
     def _execute_tick_in_thread(self) -> dict[str, Any]:
-        """Worker thread entrypoint creating and releasing a scoped database session."""
-        db: Session = SessionLocal()
-        try:
-            return self.run_single_tick(
-                db=db,
-                max_businesses=self.max_businesses,
-                batch_size=self.batch_size,
-            )
-        finally:
-            db.close()
+        """Worker thread entrypoint delegating to per-unit isolated sessions."""
+        return self.run_single_tick(
+            db=None,
+            max_businesses=self.max_businesses,
+            batch_size=self.batch_size,
+            session_factory=SessionLocal,
+        )
 
     @classmethod
     def run_single_tick(
         cls,
-        db: Session,
+        db: Session | None = None,
         max_businesses: int = 50,
         batch_size: int = 10,
+        session_factory: Callable[[], Session] | None = None,
     ) -> dict[str, Any]:
         """Execute a single synchronous tick of continuous intelligence reconciliation.
 
-        This method is deterministic, idempotent, and callable directly in unit/integration tests
-        without relying on background asyncio timers.
+        When ``session_factory`` is provided (default for background runner ticks),
+        each business and Pulse schedule batch runs in its own isolated database
+        session and transaction so a failure in one tenant cannot corrupt others.
+        Passing ``db`` directly remains supported for deterministic unit tests.
 
         Returns:
             Dictionary containing execution statistics (businesses_scanned, total_reconciled, errors).
         """
-        # 1. Fetch active (non-archived, non-soft-deleted) businesses ordered deterministically
-        businesses = (
-            db.execute(
-                select(Business)
-                .where(
-                    Business.deleted_at.is_(None),
-                    Business.status != "archived",
-                )
-                .order_by(desc(Business.created_at))
-                .limit(max_businesses)
+        if db is None and session_factory is None:
+            raise ValueError("Either db or session_factory must be provided.")
+
+        biz_query = (
+            select(Business.id)
+            .where(
+                Business.deleted_at.is_(None),
+                Business.status != "archived",
             )
-            .scalars()
-            .all()
+            .order_by(desc(Business.created_at))
+            .limit(max_businesses)
         )
+
+        # 1. Fetch active (non-archived, non-soft-deleted) business IDs deterministically
+        if session_factory is not None:
+            discovery_db = session_factory()
+            try:
+                business_ids = list(discovery_db.execute(biz_query).scalars().all())
+            finally:
+                discovery_db.close()
+        else:
+            assert db is not None
+            business_ids = list(db.execute(biz_query).scalars().all())
 
         total_reconciled = 0
         businesses_scanned = 0
         errors: list[dict[str, str]] = []
 
-        for biz in businesses:
+        for biz_id in business_ids:
             businesses_scanned += 1
-            # Reconcile pending scans for this business via atomic per-ingestion-job claim
-            try:
-                reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
-                    db=db,
-                    business_id=biz.id,
-                    current_user=None,
-                    limit=batch_size,
-                )
-                total_reconciled += len(reconciled)
-            except Exception as biz_err:  # noqa: BLE001
-                logger.warning(
-                    "Scheduler failed to reconcile continuous scans for business %s: %s",
-                    biz.id,
-                    biz_err,
-                )
-                errors.append({"business_id": biz.id, "error": str(biz_err)})
+            # Reconcile pending scans for this business in an isolated session/transaction
+            if session_factory is not None:
+                biz_db = session_factory()
+                try:
+                    reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
+                        db=biz_db,
+                        business_id=biz_id,
+                        current_user=None,
+                        limit=batch_size,
+                    )
+                    total_reconciled += len(reconciled)
+                except Exception as biz_err:  # noqa: BLE001
+                    biz_db.rollback()
+                    logger.warning(
+                        "Scheduler failed to reconcile continuous scans for business %s: %s",
+                        biz_id,
+                        biz_err,
+                    )
+                    errors.append({"business_id": biz_id, "error": str(biz_err)})
+                finally:
+                    biz_db.close()
+            else:
+                assert db is not None
+                try:
+                    reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
+                        db=db,
+                        business_id=biz_id,
+                        current_user=None,
+                        limit=batch_size,
+                    )
+                    total_reconciled += len(reconciled)
+                except Exception as biz_err:  # noqa: BLE001
+                    db.rollback()
+                    logger.warning(
+                        "Scheduler failed to reconcile continuous scans for business %s: %s",
+                        biz_id,
+                        biz_err,
+                    )
+                    errors.append({"business_id": biz_id, "error": str(biz_err)})
 
         # 3. Autonomous Execution of Due Pulse Executive Reporting Schedules
-        try:
-            from app.analytics.pulse.scheduler import PulseScheduler
-            due_pulse = PulseScheduler().process_due_schedules(session=db)
-            if due_pulse:
-                logger.info(
-                    "Continuous scheduler executed %d due Pulse schedules: %s",
-                    len(due_pulse),
-                    due_pulse,
-                )
-        except Exception as pulse_err:  # noqa: BLE001
-            logger.warning("Pulse schedule execution encountered error in scheduler tick: %s", pulse_err)
-            errors.append({"business_id": "pulse_schedules", "error": str(pulse_err)})
+        if session_factory is not None:
+            pulse_db = session_factory()
+            try:
+                from app.analytics.pulse.scheduler import PulseScheduler
+
+                due_pulse = PulseScheduler().process_due_schedules(session=pulse_db)
+                if due_pulse:
+                    logger.info(
+                        "Continuous scheduler executed %d due Pulse schedules: %s",
+                        len(due_pulse),
+                        due_pulse,
+                    )
+            except Exception as pulse_err:  # noqa: BLE001
+                pulse_db.rollback()
+                logger.warning("Pulse schedule execution encountered error in scheduler tick: %s", pulse_err)
+                errors.append({"business_id": "pulse_schedules", "error": str(pulse_err)})
+            finally:
+                pulse_db.close()
+        else:
+            assert db is not None
+            try:
+                from app.analytics.pulse.scheduler import PulseScheduler
+
+                due_pulse = PulseScheduler().process_due_schedules(session=db)
+                if due_pulse:
+                    logger.info(
+                        "Continuous scheduler executed %d due Pulse schedules: %s",
+                        len(due_pulse),
+                        due_pulse,
+                    )
+            except Exception as pulse_err:  # noqa: BLE001
+                db.rollback()
+                logger.warning("Pulse schedule execution encountered error in scheduler tick: %s", pulse_err)
+                errors.append({"business_id": "pulse_schedules", "error": str(pulse_err)})
 
         return {
             "businesses_scanned": businesses_scanned,
