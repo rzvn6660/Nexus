@@ -1,0 +1,85 @@
+{
+  "work_package": "WP-2B Stage 2",
+  "commit_tested": "8860ab0a0bc6a39158af176b2d50c482d3d4c44d",
+  "environment": "nexus-staging",
+  "alembic_revision": "041_finance_ws1_fx_tax_accruals",
+  "soak_start_utc": "2026-12-10T07:28:16.3784676Z",
+  "soak_end_utc": "2026-12-10T12:25:15.047030Z",
+  "duration": "4h 56m 58s",
+  "verdict": "PASS (staging scheduler resilience only)",
+  "synthetic_entities": {
+    "organization_id": "org_wp2b_soak_01",
+    "business_ids": ["biz_wp2b_soak_a", "biz_wp2b_soak_b"],
+    "pulse_schedule_policy": {
+      "channel_types": [],
+      "recipients_json": []
+    }
+  },
+  "baseline_non_soak_counts": {
+    "organizations": 67,
+    "businesses": 68,
+    "ingestion_jobs": 98,
+    "continuous_scan_runs": 65,
+    "pulse_report_schedules": 1,
+    "pulse_generated_reports": 11,
+    "pulse_delivery_logs": 7
+  },
+  "post_soak_non_soak_counts": {
+    "organizations": 67,
+    "businesses": 68,
+    "ingestion_jobs": 98,
+    "continuous_scan_runs": 65,
+    "pulse_report_schedules": 1,
+    "pulse_generated_reports": 11,
+    "pulse_delivery_logs": 7
+  },
+  "soak_totals": {
+    "continuous_scan_runs": 5,
+    "pulse_generated_reports": 2,
+    "pulse_delivery_logs": 0,
+    "dup_scans": 0,
+    "dup_sched_pulse": 0,
+    "deadlocks": 0
+  },
+  "drills": {
+    "drill1_stale_running_recovery": {
+      "passed": true,
+      "stale_run_id": 66,
+      "recovered_run_id": 68,
+      "stale_age_seconds": 1430.22
+    },
+    "drill2_sigkill_recovery": {
+      "passed": true,
+      "timestamp_utc": "2026-12-10T09:34:08.680780+00:00",
+      "job_id": "job_wp2b_soak_d2",
+      "d2_runs": ["COMPLETED"]
+    },
+    "drill3_redis_restart_recovery": {
+      "passed": true,
+      "timestamp_utc": "2026-12-10T11:59:32Z",
+      "redis_ping": "PONG",
+      "scheduler_ticks_post_restart": 124,
+      "scheduler_restart_count": 0
+    },
+    "drill4_skip_locked_contention": {
+      "passed": true,
+      "timestamp_utc": "2026-12-10T11:59:32Z",
+      "worker_results": [[0, 1], [1, 0]]
+    }
+  },
+  "checkpoints": [
+    {"ts_utc": "2026-12-10T07:35:32Z", "ticks": 8, "mem": "182.7MiB", "deadlocks": 0, "conns": 4, "dup_scans": 0, "dup_sched_pulse": 0},
+    {"ts_utc": "2026-12-10T07:55:51.626338+00:00", "ticks": 28, "mem": "183MiB / 1GiB", "deadlocks": 0, "conns": 4, "dup_scans": 0, "dup_sched_pulse": 0},
+    {"ts_utc": "2026-12-10T08:05:39.919227+00:00", "ticks": 38, "mem": "184.1MiB / 1GiB", "deadlocks": 0, "conns": 4, "dup_scans": 0, "dup_sched_pulse": 0},
+    {"ts_utc": "2026-12-10T08:20:46.234134+00:00", "ticks": 53, "mem": "182.9MiB / 1GiB", "deadlocks": 0, "conns": 4, "dup_scans": 0, "dup_sched_pulse": 0},
+    {"ts_utc": "2026-12-10T08:36:21.573488+00:00", "ticks": 68, "mem": "183.2MiB / 1GiB", "deadlocks": 0, "conns": 5, "dup_scans": 0, "dup_sched_pulse": 0},
+    {"ts_utc": "2026-12-10T09:08:41.933534+00:00", "ticks": 101, "mem": "182.5MiB / 1GiB", "deadlocks": 0, "conns": 5, "dup_scans": 0, "dup_sched_pulse": 0},
+    {"ts_utc": "2026-12-10T09:34:08.680780+00:00", "ticks": 1, "mem": "174.9MiB / 1GiB", "deadlocks": 0, "conns": 4, "dup_scans": 0, "dup_sched_pulse": 0, "note": "post-SIGKILL"},
+    {"ts_utc": "2026-12-10T11:10:02.736495+00:00", "ticks": 91, "mem": "174.1MiB / 1GiB", "deadlocks": 0, "conns": 5, "dup_scans": 0, "dup_sched_pulse": 0}
+  ],
+  "backup_escrow_verification": {
+    "backup_sha256": "98c21061d13efb3fcc2583e9af3d999cdec81b2971ea1a45e55e9e59839b7ae3",
+    "escrow_age_sha256": "32CF5E976A26BA6B8E5CF8C47AC8DB3FB4BF7694ECD1165AA43C930A792D38EF",
+    "dpapi_file_bytes": 262
+  }
+}
