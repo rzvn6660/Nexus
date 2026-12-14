@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FinanceIntelligenceService } from '../../services/financeIntelligence';
 import { SearchableSelect, SearchableSelectOption } from '../common/SearchableSelect';
+import { PaymentQueueAndAllocationPanel } from './PaymentQueueAndAllocationPanel';
 
 export type OperationalTab =
   | 'receivables'
@@ -85,16 +86,9 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
 
   const [periodReason, setPeriodReason] = useState<string>('Month-end close verification');
 
-  // AR/AP Payment settlement state
+  // AR/AP Payment settlement preselection state
   const [arPayInvoiceId, setArPayInvoiceId] = useState<string>('');
-  const [arPayAmount, setArPayAmount] = useState<string>('100.00');
-  const [arPayDate, setArPayDate] = useState<string>('2026-12-01');
-  const [arDraftPaymentId, setArDraftPaymentId] = useState<string>('');
-
   const [apPayBillId, setApPayBillId] = useState<string>('');
-  const [apPayAmount, setApPayAmount] = useState<string>('100.00');
-  const [apPayDate, setApPayDate] = useState<string>('2026-12-01');
-  const [apDraftPaymentId, setApDraftPaymentId] = useState<string>('');
 
   // Fixed Asset disposal state
   const [dispProceeds, setDispProceeds] = useState<string>('0.00');
@@ -182,16 +176,6 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
     [customers]
   );
 
-  const invoiceOptions = useMemo<SearchableSelectOption[]>(
-    () =>
-      invoices.map((inv) => ({
-        value: String(inv.id),
-        label: `${inv.invoice_number} (${inv.status})`,
-        sublabel: `Balance: ${inv.balance_due} ${inv.currency}`,
-      })),
-    [invoices]
-  );
-
   const supplierOptions = useMemo<SearchableSelectOption[]>(
     () =>
       suppliers
@@ -202,16 +186,6 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
           sublabel: s.payment_terms ? `Terms: ${s.payment_terms}` : undefined,
         })),
     [suppliers]
-  );
-
-  const billOptions = useMemo<SearchableSelectOption[]>(
-    () =>
-      bills.map((b) => ({
-        value: String(b.id),
-        label: `${b.bill_number} (${b.status})`,
-        sublabel: `Balance: ${b.balance_due} ${b.currency}`,
-      })),
-    [bills]
   );
 
   const productOptions = useMemo<SearchableSelectOption[]>(
@@ -357,7 +331,7 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
                           </button>
                         )}
                         {(inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID' || inv.status === 'OVERDUE') && (
-                          <button disabled={busy} onClick={() => { setArPayInvoiceId(inv.id); setArPayAmount(String(inv.balance_due)); }} className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]">
+                          <button disabled={busy} onClick={() => { setArPayInvoiceId(inv.id); }} className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]">
                             Select for Payment
                           </button>
                         )}
@@ -369,35 +343,23 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
             </div>
           </div>
 
-          <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-white">AR Payment & Cash Settlement (Maker/Checker + Realized FX)</h3>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-              <SearchableSelect
-                options={invoiceOptions}
-                value={arPayInvoiceId}
-                onChange={(val) => {
-                  setArPayInvoiceId(val);
-                  const found = invoices.find((i) => String(i.id) === val);
-                  if (found) setArPayAmount(String(found.balance_due));
-                }}
-                placeholder="Select Invoice"
-                ariaLabel="Invoice selector"
-                testId="selector-invoice"
-                loading={loadingLookups}
-                error={error}
-                emptyMessage="No invoices available"
-              />
-              <input value={arPayAmount} onChange={(e) => setArPayAmount(e.target.value)} placeholder="Settlement Amount" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
-              <input type="date" value={arPayDate} onChange={(e) => setArPayDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
-              <input value={arDraftPaymentId} onChange={(e) => setArDraftPaymentId(e.target.value)} placeholder="Staged Payment ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white font-mono" />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button disabled={busy || !arPayInvoiceId} onClick={() => runAction('Draft AR Payment', async () => { const res = await FinanceIntelligenceService.draftInvoicePayment(businessId, arPayInvoiceId, { amount: arPayAmount, payment_date: arPayDate, payment_method: 'BANK_TRANSFER' }); if (res?.id) setArDraftPaymentId(res.id); })} className="px-3 py-1.5 rounded bg-cyan-600 text-xs text-white disabled:opacity-50">1. Draft Payment (Maker)</button>
-              <button disabled={busy || !arDraftPaymentId} onClick={() => runAction('Submit AR Payment', async () => { await FinanceIntelligenceService.submitInvoicePayment(businessId, arDraftPaymentId); })} className="px-3 py-1.5 rounded bg-indigo-600 text-xs text-white disabled:opacity-50">2. Submit for Verification</button>
-              <button disabled={busy || !arDraftPaymentId} onClick={() => runAction('Verify & Post AR Payment', async () => { await FinanceIntelligenceService.verifyInvoicePayment(businessId, arDraftPaymentId); })} className="px-3 py-1.5 rounded bg-emerald-600 text-xs text-white disabled:opacity-50">3. Verify & Post GL (Checker)</button>
-              <button disabled={busy || !arDraftPaymentId} onClick={() => runAction('Reject AR Payment', async () => { await FinanceIntelligenceService.rejectInvoicePayment(businessId, arDraftPaymentId, 'Rejected by reviewer'); })} className="px-3 py-1.5 rounded bg-rose-600 text-xs text-white disabled:opacity-50">Reject</button>
-            </div>
-          </div>
+          <PaymentQueueAndAllocationPanel
+            mode="receivables"
+            businessId={businessId}
+            preselectedDocId={arPayInvoiceId}
+            openDocuments={invoices
+              .filter((inv) => inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID' || inv.status === 'OVERDUE')
+              .map((inv) => ({
+                id: inv.id,
+                document_number: inv.invoice_number,
+                document_date: inv.invoice_date,
+                status: inv.status,
+                currency: inv.currency,
+                total_amount: String(inv.total_amount),
+                balance_due: String(inv.balance_due),
+              }))}
+            onActionComplete={loadData}
+          />
         </div>
       )}
 
@@ -465,7 +427,7 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
                         </button>
                       )}
                       {(b.status === 'APPROVED' || b.status === 'PARTIALLY_PAID') && (
-                        <button disabled={busy} onClick={() => { setApPayBillId(b.id); setApPayAmount(String(b.balance_due)); }} className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]">
+                        <button disabled={busy} onClick={() => { setApPayBillId(b.id); }} className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]">
                           Select for Payment
                         </button>
                       )}
@@ -476,35 +438,23 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
             </table>
           </div>
 
-          <div className="bg-surface-card border border-surface-elevated/60 rounded-xl p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-white">AP Bill Payment & Settlement (Maker/Checker + Realized FX)</h3>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-              <SearchableSelect
-                options={billOptions}
-                value={apPayBillId}
-                onChange={(val) => {
-                  setApPayBillId(val);
-                  const found = bills.find((b) => String(b.id) === val);
-                  if (found) setApPayAmount(String(found.balance_due));
-                }}
-                placeholder="Select Vendor Bill"
-                ariaLabel="Vendor bill selector"
-                testId="selector-vendor-bill"
-                loading={loadingLookups}
-                error={error}
-                emptyMessage="No vendor bills available"
-              />
-              <input value={apPayAmount} onChange={(e) => setApPayAmount(e.target.value)} placeholder="Disbursement Amount" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
-              <input type="date" value={apPayDate} onChange={(e) => setApPayDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
-              <input value={apDraftPaymentId} onChange={(e) => setApDraftPaymentId(e.target.value)} placeholder="Staged Payment ID" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white font-mono" />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button disabled={busy || !apPayBillId} onClick={() => runAction('Draft AP Bill Payment', async () => { const res = await FinanceIntelligenceService.draftBillPayment(businessId, apPayBillId, { amount: apPayAmount, payment_date: apPayDate, payment_method: 'BANK_TRANSFER' }); if (res?.id) setApDraftPaymentId(res.id); })} className="px-3 py-1.5 rounded bg-cyan-600 text-xs text-white disabled:opacity-50">1. Draft Payment (Maker)</button>
-              <button disabled={busy || !apDraftPaymentId} onClick={() => runAction('Submit AP Bill Payment', async () => { await FinanceIntelligenceService.submitBillPayment(businessId, apDraftPaymentId); })} className="px-3 py-1.5 rounded bg-indigo-600 text-xs text-white disabled:opacity-50">2. Submit for Authorization</button>
-              <button disabled={busy || !apDraftPaymentId} onClick={() => runAction('Authorize & Post AP Payment', async () => { await FinanceIntelligenceService.authorizeBillPayment(businessId, apDraftPaymentId); })} className="px-3 py-1.5 rounded bg-emerald-600 text-xs text-white disabled:opacity-50">3. Authorize & Post GL (Checker)</button>
-              <button disabled={busy || !apDraftPaymentId} onClick={() => runAction('Reject AP Bill Payment', async () => { await FinanceIntelligenceService.rejectBillPayment(businessId, apDraftPaymentId, 'Rejected by authorizer'); })} className="px-3 py-1.5 rounded bg-rose-600 text-xs text-white disabled:opacity-50">Reject</button>
-            </div>
-          </div>
+          <PaymentQueueAndAllocationPanel
+            mode="payables"
+            businessId={businessId}
+            preselectedDocId={apPayBillId}
+            openDocuments={bills
+              .filter((b) => b.status === 'APPROVED' || b.status === 'PARTIALLY_PAID')
+              .map((b) => ({
+                id: b.id,
+                document_number: b.bill_number,
+                document_date: b.bill_date,
+                status: b.status,
+                currency: b.currency,
+                total_amount: String(b.total_amount),
+                balance_due: String(b.balance_due),
+              }))}
+            onActionComplete={loadData}
+          />
         </div>
       )}
 

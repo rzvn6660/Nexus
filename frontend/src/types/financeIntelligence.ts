@@ -708,3 +708,64 @@ export interface SupplierMasterRecord {
   payment_terms: string;
   is_active: boolean;
 }
+
+// ==============================================================================
+// PENDING PAYMENT QUEUES & ALLOCATION TYPES (WP-4D)
+// ==============================================================================
+
+export interface PaymentAuditHistoryItem {
+  id: string;
+  actor_id: string;
+  actor_role: string;
+  event_category: string;
+  event_timestamp: string;
+  rationale?: string | null;
+  change_summary: Record<string, any>;
+}
+
+export interface PaymentQueueItem {
+  id: string;
+  business_id: string;
+  invoice_id?: string;
+  invoice_number?: string;
+  invoice_balance_due?: string;
+  customer_id?: number;
+  customer_name?: string;
+  bill_id?: string;
+  bill_number?: string;
+  bill_balance_due?: string;
+  supplier_id?: string;
+  supplier_name?: string;
+  payment_number: string;
+  payment_date: string;
+  amount: string;
+  currency: string;
+  payment_method: string;
+  reference?: string | null;
+  status: string;
+  journal_entry_id?: string | null;
+  created_by?: string | null;
+  verified_by?: string | null;
+  verified_at?: string | null;
+  authorized_by?: string | null;
+  authorized_at?: string | null;
+  is_self_approved: boolean;
+  created_at?: string | null;
+  audit_history: PaymentAuditHistoryItem[];
+}
+
+export interface BatchAllocationResult {
+  currency: string;
+  total_payment_amount: string;
+  allocated_total: string;
+  unapplied_amount: string;
+  reconciliation_status: 'FULLY_APPLIED' | 'PARTIALLY_APPLIED';
+  payments: Array<{
+    id: string;
+    invoice_id?: string;
+    bill_id?: string;
+    payment_number: string;
+    amount: string;
+    status: string;
+  }>;
+}

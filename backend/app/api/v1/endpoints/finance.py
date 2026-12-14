@@ -21,8 +21,8 @@ from app.models.customer import Customer
 from app.models.finance.audit import FinancialAuditEvent
 from app.models.finance.fixed_asset import FixedAsset
 from app.models.finance.inventory_movement import InventoryMovement
-from app.models.finance.payables import Supplier, VendorBill
-from app.models.finance.receivables import Invoice
+from app.models.finance.payables import BillPayment, Supplier, VendorBill
+from app.models.finance.receivables import Invoice, InvoicePayment
 from app.models.product import Product
 from app.schemas.finance import (
     AssetDisposalRequest,
@@ -41,6 +41,8 @@ from app.schemas.finance import (
     InventoryMovementResponse,
     InvoiceCreate,
     InvoiceResponse,
+    MultiBillPaymentAllocateRequest,
+    MultiInvoicePaymentAllocateRequest,
     PaymentCreate,
     PaymentResponse,
     PeriodCloseRequest,
@@ -393,6 +395,183 @@ def reject_customer_payment(
     except (ReceivablesError, LedgerError, PeriodError) as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+
+
+def _load_payment_audit_map(
+    db: Session, business_id: str, target_entity: str, payment_ids: list[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """Load immutable audit history grouped by payment ID for queue review."""
+    if not payment_ids:
+        return {}
+    events = (
+        db.execute(
+            select(FinancialAuditEvent)
+            .where(
+                FinancialAuditEvent.business_id == business_id,
+                FinancialAuditEvent.target_entity == target_entity,
+                FinancialAuditEvent.target_id.in_(payment_ids),
+            )
+            .order_by(desc(FinancialAuditEvent.event_timestamp))
+        )
+        .scalars()
+        .all()
+    )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for ev in events:
+        grouped.setdefault(ev.target_id, []).append(
+            {
+                "id": ev.id,
+                "actor_id": ev.actor_id,
+                "actor_role": ev.actor_role,
+                "event_category": ev.event_category,
+                "event_timestamp": ev.event_timestamp.isoformat(),
+                "rationale": ev.rationale,
+                "change_summary": ev.change_summary,
+            }
+        )
+    return grouped
+
+
+@router.get("/{business_id}/invoice-payments")
+def list_customer_payments_queue(
+    business_id: str,
+    status_filter: str | None = Query(default=None, alias="status"),
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=100, ge=1, le=500),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List tenant-scoped AR customer receipts with invoice/customer metadata and audit trail."""
+    stmt = (
+        select(InvoicePayment, Invoice, Customer)
+        .join(Invoice, InvoicePayment.invoice_id == Invoice.id)
+        .outerjoin(Customer, Invoice.customer_id == Customer.id)
+        .where(InvoicePayment.business_id == business_id)
+    )
+    if status_filter and status_filter.strip():
+        st = status_filter.strip().upper()
+        if st == "AWAITING_REVIEW":
+            stmt = stmt.where(InvoicePayment.status.in_(["DRAFT", "PENDING_APPROVAL"]))
+        else:
+            stmt = stmt.where(InvoicePayment.status == st)
+    if search and search.strip():
+        pat = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                InvoicePayment.payment_number.ilike(pat),
+                InvoicePayment.reference.ilike(pat),
+                Invoice.invoice_number.ilike(pat),
+                Customer.name.ilike(pat),
+            )
+        )
+    rows = db.execute(
+        stmt.order_by(desc(InvoicePayment.payment_date), desc(InvoicePayment.created_at)).limit(limit)
+    ).all()
+    audit_map = _load_payment_audit_map(
+        db, business_id, "InvoicePayment", [pmt.id for pmt, _, _ in rows]
+    )
+    return [
+        {
+            "id": pmt.id,
+            "business_id": pmt.business_id,
+            "invoice_id": pmt.invoice_id,
+            "invoice_number": inv.invoice_number,
+            "invoice_balance_due": str(inv.balance_due),
+            "customer_id": inv.customer_id,
+            "customer_name": cust.name if cust else f"Customer #{inv.customer_id}",
+            "payment_number": pmt.payment_number,
+            "payment_date": pmt.payment_date.isoformat(),
+            "amount": str(pmt.amount),
+            "currency": inv.currency,
+            "payment_method": pmt.payment_method,
+            "reference": pmt.reference,
+            "status": pmt.status,
+            "journal_entry_id": pmt.journal_entry_id,
+            "created_by": pmt.created_by,
+            "verified_by": pmt.verified_by,
+            "verified_at": pmt.verified_at.isoformat() if pmt.verified_at else None,
+            "is_self_approved": pmt.is_self_approved,
+            "created_at": pmt.created_at.isoformat() if pmt.created_at else None,
+            "audit_history": audit_map.get(pmt.id, []),
+        }
+        for pmt, inv, cust in rows
+    ]
+
+
+@router.post("/{business_id}/invoice-payments/allocate-draft", status_code=status.HTTP_201_CREATED)
+def allocate_customer_payment_drafts(
+    business_id: str,
+    payload: MultiInvoicePaymentAllocateRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Stage a customer receipt across one or more invoices with currency and over-allocation validation."""
+    seen_ids: set[str] = set()
+    allocated_total = Decimal("0")
+    currencies: set[str] = set()
+    for item in payload.allocations:
+        if item.invoice_id in seen_ids:
+            raise HTTPException(status_code=400, detail=f"Duplicate invoice '{item.invoice_id}' in allocation.")
+        seen_ids.add(item.invoice_id)
+        inv = db.get(Invoice, item.invoice_id)
+        if not inv or inv.business_id != business_id:
+            raise HTTPException(status_code=404, detail=f"Invoice '{item.invoice_id}' not found in this business.")
+        if item.amount > inv.balance_due:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Allocation {item.amount} exceeds balance due {inv.balance_due} on invoice {inv.invoice_number}.",
+            )
+        currencies.add(inv.currency)
+        allocated_total += item.amount
+
+    if len(currencies) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Multi-currency allocation is not supported in one receipt ({', '.join(sorted(currencies))}).",
+        )
+    if allocated_total > payload.total_amount:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Allocated total ({allocated_total}) exceeds receipt amount ({payload.total_amount}).",
+        )
+
+    try:
+        staged: list[dict[str, Any]] = []
+        for item in payload.allocations:
+            pmt = ReceivablesService.create_payment_draft(
+                db=db,
+                business_id=business_id,
+                invoice_id=item.invoice_id,
+                amount=item.amount,
+                payment_date=payload.payment_date,
+                payment_method=payload.payment_method,
+                reference=payload.reference,
+                created_by=auth_ctx.actor_id,
+                actor_role=auth_ctx.role,
+            )
+            staged.append(
+                {
+                    "id": pmt.id,
+                    "invoice_id": pmt.invoice_id,
+                    "payment_number": pmt.payment_number,
+                    "amount": str(pmt.amount),
+                    "status": pmt.status,
+                }
+            )
+        db.commit()
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+    unapplied = payload.total_amount - allocated_total
+    return {
+        "currency": next(iter(currencies)),
+        "total_payment_amount": str(payload.total_amount),
+        "allocated_total": str(allocated_total),
+        "unapplied_amount": str(unapplied),
+        "reconciliation_status": "FULLY_APPLIED" if unapplied == Decimal(0) else "PARTIALLY_APPLIED",
+        "payments": staged,
+    }
 
 
 @router.post(
@@ -787,6 +966,148 @@ def reject_bill_payment(
     except (PayablesError, LedgerError, PeriodError) as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/bill-payments")
+def list_supplier_payments_queue(
+    business_id: str,
+    status_filter: str | None = Query(default=None, alias="status"),
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=100, ge=1, le=500),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List tenant-scoped AP supplier payments with bill/supplier metadata and audit trail."""
+    stmt = (
+        select(BillPayment, VendorBill, Supplier)
+        .join(VendorBill, BillPayment.bill_id == VendorBill.id)
+        .outerjoin(Supplier, VendorBill.supplier_id == Supplier.id)
+        .where(BillPayment.business_id == business_id)
+    )
+    if status_filter and status_filter.strip():
+        st = status_filter.strip().upper()
+        if st == "AWAITING_REVIEW":
+            stmt = stmt.where(BillPayment.status.in_(["DRAFT", "PENDING_APPROVAL"]))
+        else:
+            stmt = stmt.where(BillPayment.status == st)
+    if search and search.strip():
+        pat = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                BillPayment.payment_number.ilike(pat),
+                BillPayment.reference.ilike(pat),
+                VendorBill.bill_number.ilike(pat),
+                Supplier.supplier_name.ilike(pat),
+            )
+        )
+    rows = db.execute(
+        stmt.order_by(desc(BillPayment.payment_date), desc(BillPayment.created_at)).limit(limit)
+    ).all()
+    audit_map = _load_payment_audit_map(
+        db, business_id, "BillPayment", [pmt.id for pmt, _, _ in rows]
+    )
+    return [
+        {
+            "id": pmt.id,
+            "business_id": pmt.business_id,
+            "bill_id": pmt.bill_id,
+            "bill_number": bill.bill_number,
+            "bill_balance_due": str(bill.balance_due),
+            "supplier_id": bill.supplier_id,
+            "supplier_name": sup.supplier_name if sup else f"Supplier {bill.supplier_id}",
+            "payment_number": pmt.payment_number,
+            "payment_date": pmt.payment_date.isoformat(),
+            "amount": str(pmt.amount),
+            "currency": bill.currency,
+            "payment_method": pmt.payment_method,
+            "reference": pmt.reference,
+            "status": pmt.status,
+            "journal_entry_id": pmt.journal_entry_id,
+            "created_by": pmt.created_by,
+            "authorized_by": pmt.authorized_by,
+            "authorized_at": pmt.authorized_at.isoformat() if pmt.authorized_at else None,
+            "is_self_approved": pmt.is_self_approved,
+            "created_at": pmt.created_at.isoformat() if pmt.created_at else None,
+            "audit_history": audit_map.get(pmt.id, []),
+        }
+        for pmt, bill, sup in rows
+    ]
+
+
+@router.post("/{business_id}/bill-payments/allocate-draft", status_code=status.HTTP_201_CREATED)
+def allocate_supplier_payment_drafts(
+    business_id: str,
+    payload: MultiBillPaymentAllocateRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Stage a supplier payment across one or more vendor bills with currency and over-allocation validation."""
+    seen_ids: set[str] = set()
+    allocated_total = Decimal("0")
+    currencies: set[str] = set()
+    for item in payload.allocations:
+        if item.bill_id in seen_ids:
+            raise HTTPException(status_code=400, detail=f"Duplicate vendor bill '{item.bill_id}' in allocation.")
+        seen_ids.add(item.bill_id)
+        bill = db.get(VendorBill, item.bill_id)
+        if not bill or bill.business_id != business_id:
+            raise HTTPException(status_code=404, detail=f"Vendor bill '{item.bill_id}' not found in this business.")
+        if item.amount > bill.balance_due:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Allocation {item.amount} exceeds balance due {bill.balance_due} on bill {bill.bill_number}.",
+            )
+        currencies.add(bill.currency)
+        allocated_total += item.amount
+
+    if len(currencies) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Multi-currency allocation is not supported in one payment ({', '.join(sorted(currencies))}).",
+        )
+    if allocated_total > payload.total_amount:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Allocated total ({allocated_total}) exceeds payment amount ({payload.total_amount}).",
+        )
+
+    try:
+        staged: list[dict[str, Any]] = []
+        for item in payload.allocations:
+            pmt = PayablesService.create_bill_payment_draft(
+                db=db,
+                business_id=business_id,
+                bill_id=item.bill_id,
+                amount=item.amount,
+                payment_date=payload.payment_date,
+                payment_method=payload.payment_method,
+                reference=payload.reference,
+                created_by=auth_ctx.actor_id,
+                actor_role=auth_ctx.role,
+            )
+            staged.append(
+                {
+                    "id": pmt.id,
+                    "bill_id": pmt.bill_id,
+                    "payment_number": pmt.payment_number,
+                    "amount": str(pmt.amount),
+                    "status": pmt.status,
+                }
+            )
+        db.commit()
+    except (PayablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+    unapplied = payload.total_amount - allocated_total
+    return {
+        "currency": next(iter(currencies)),
+        "total_payment_amount": str(payload.total_amount),
+        "allocated_total": str(allocated_total),
+        "unapplied_amount": str(unapplied),
+        "reconciliation_status": "FULLY_APPLIED" if unapplied == Decimal(0) else "PARTIALLY_APPLIED",
+        "payments": staged,
+    }
 
 
 @router.post(
@@ -2701,9 +3022,7 @@ def list_customers(
     stmt = select(Customer).where(Customer.business_id == business_id)
     if search and search.strip():
         pattern = f"%{search.strip()}%"
-        stmt = stmt.where(
-            or_(Customer.name.ilike(pattern), Customer.customer_code.ilike(pattern))
-        )
+        stmt = stmt.where(or_(Customer.name.ilike(pattern), Customer.customer_code.ilike(pattern)))
     rows = db.execute(stmt.order_by(Customer.name).limit(limit)).scalars().all()
     return [
         {
@@ -2742,7 +3061,9 @@ def get_customer_detail(
     )
 
 
-@router.post("/{business_id}/customers", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{business_id}/customers", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED
+)
 def create_customer(
     business_id: str,
     payload: CustomerCreate,
@@ -2811,7 +3132,11 @@ def update_customer(
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found in this business.")
 
-    new_code = payload.customer_code.strip() if payload.customer_code is not None else customer.customer_code
+    new_code = (
+        payload.customer_code.strip()
+        if payload.customer_code is not None
+        else customer.customer_code
+    )
     new_name = payload.name.strip() if payload.name is not None else customer.name
     new_email = payload.email.strip().lower() if payload.email is not None else customer.email
     if not new_code or not new_name:
@@ -2917,7 +3242,9 @@ def get_product_detail(
     )
 
 
-@router.post("/{business_id}/products", response_model=ProductResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{business_id}/products", response_model=ProductResponse, status_code=status.HTTP_201_CREATED
+)
 def create_product(
     business_id: str,
     payload: ProductCreate,
@@ -2985,7 +3312,9 @@ def update_product(
             select(Product).where(Product.sku == new_sku, Product.id != product_id)
         ).scalar_one_or_none()
         if dup:
-            raise HTTPException(status_code=409, detail="Another product with this SKU already exists.")
+            raise HTTPException(
+                status_code=409, detail="Another product with this SKU already exists."
+            )
         product.sku = new_sku
 
     if payload.name is not None:
@@ -3070,11 +3399,7 @@ def list_suppliers(
         stmt = stmt.where(
             or_(Supplier.supplier_name.ilike(pattern), Supplier.supplier_code.ilike(pattern))
         )
-    rows = (
-        db.execute(stmt.order_by(Supplier.supplier_name).limit(limit))
-        .scalars()
-        .all()
-    )
+    rows = db.execute(stmt.order_by(Supplier.supplier_name).limit(limit)).scalars().all()
     return [
         {
             "id": r.id,

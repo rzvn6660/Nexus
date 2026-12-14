@@ -399,3 +399,33 @@ class SupplierUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=64)
     payment_terms: str | None = Field(default=None, min_length=1, max_length=32)
     is_active: bool | None = None
+
+
+# ==============================================================================
+# MULTI-INVOICE / MULTI-BILL ALLOCATION SCHEMAS (WP-4D)
+# ==============================================================================
+
+class InvoiceAllocationItem(BaseModel):
+    invoice_id: str = Field(..., min_length=1)
+    amount: Decimal = Field(..., gt=0)
+
+
+class MultiInvoicePaymentAllocateRequest(BaseModel):
+    total_amount: Decimal = Field(..., gt=0)
+    payment_date: date
+    payment_method: str = "BANK_TRANSFER"
+    reference: str | None = Field(default=None, max_length=128)
+    allocations: list[InvoiceAllocationItem] = Field(..., min_length=1)
+
+
+class BillAllocationItem(BaseModel):
+    bill_id: str = Field(..., min_length=1)
+    amount: Decimal = Field(..., gt=0)
+
+
+class MultiBillPaymentAllocateRequest(BaseModel):
+    total_amount: Decimal = Field(..., gt=0)
+    payment_date: date
+    payment_method: str = "BANK_TRANSFER"
+    reference: str | None = Field(default=None, max_length=128)
+    allocations: list[BillAllocationItem] = Field(..., min_length=1)

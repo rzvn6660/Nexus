@@ -925,8 +925,34 @@ export const FinanceIntelligenceService = {
   async rejectInvoicePayment(businessId: string, paymentId: string, reason: string): Promise<Record<string, any>> {
     return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoice-payments/${paymentId}/reject`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ rejection_reason: reason }),
     });
+  },
+
+  async listInvoicePayments(
+    businessId: string,
+    params?: { status?: string; search?: string }
+  ): Promise<Array<Record<string, any>>> {
+    const search = new URLSearchParams();
+    if (params?.status) search.set('status', params.status);
+    if (params?.search?.trim()) search.set('search', params.search.trim());
+    const qs = search.toString();
+    return apiRequest<Array<Record<string, any>>>(
+      `/api/v1/finance/${businessId}/invoice-payments${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async allocateInvoicePayments(
+    businessId: string,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(
+      `/api/v1/finance/${businessId}/invoice-payments/allocate-draft`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   async draftBillPayment(businessId: string, billId: string, payload: Record<string, any>): Promise<Record<string, any>> {
@@ -947,8 +973,34 @@ export const FinanceIntelligenceService = {
   async rejectBillPayment(businessId: string, paymentId: string, reason: string): Promise<Record<string, any>> {
     return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/bill-payments/${paymentId}/reject`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ rejection_reason: reason }),
     });
+  },
+
+  async listBillPayments(
+    businessId: string,
+    params?: { status?: string; search?: string }
+  ): Promise<Array<Record<string, any>>> {
+    const search = new URLSearchParams();
+    if (params?.status) search.set('status', params.status);
+    if (params?.search?.trim()) search.set('search', params.search.trim());
+    const qs = search.toString();
+    return apiRequest<Array<Record<string, any>>>(
+      `/api/v1/finance/${businessId}/bill-payments${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async allocateBillPayments(
+    businessId: string,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(
+      `/api/v1/finance/${businessId}/bill-payments/allocate-draft`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   async disposeFixedAsset(businessId: string, assetId: string, payload: Record<string, any>): Promise<Record<string, any>> {
