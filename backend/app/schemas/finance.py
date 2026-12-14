@@ -321,3 +321,81 @@ class PeriodCloseRequest(BaseModel):
 
 class PeriodReopenRequest(BaseModel):
     justification: str = Field(..., min_length=10)
+
+
+# ==============================================================================
+# MASTER DATA SCHEMAS (CUSTOMERS, PRODUCTS, SUPPLIERS)
+# ==============================================================================
+
+class CustomerCreate(BaseModel):
+    customer_code: str = Field(..., min_length=1, max_length=32)
+    name: str = Field(..., min_length=1, max_length=255)
+    email: str = Field(..., min_length=3, max_length=255)
+    phone: str | None = Field(default=None, max_length=64)
+    city: str = Field(default="", max_length=128)
+    customer_segment: str = Field(default="Corporate", min_length=1, max_length=64)
+    acquisition_date: date | None = None
+
+
+class CustomerUpdate(BaseModel):
+    customer_code: str | None = Field(default=None, min_length=1, max_length=32)
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    email: str | None = Field(default=None, min_length=3, max_length=255)
+    phone: str | None = Field(default=None, max_length=64)
+    city: str | None = Field(default=None, max_length=128)
+    customer_segment: str | None = Field(default=None, min_length=1, max_length=64)
+    acquisition_date: date | None = None
+
+
+class CustomerResponse(BaseModel):
+    id: int
+    business_id: str
+    customer_code: str
+    name: str
+    email: str
+    phone: str | None = None
+    city: str
+    customer_segment: str
+    acquisition_date: date
+
+
+class ProductCreate(BaseModel):
+    sku: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=255)
+    category: str = Field(..., min_length=1, max_length=128)
+    subcategory: str = Field(default="General", min_length=1, max_length=128)
+    selling_price: Decimal = Field(..., ge=0)
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    active: bool = True
+
+
+class ProductUpdate(BaseModel):
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, min_length=1, max_length=128)
+    subcategory: str | None = Field(default=None, min_length=1, max_length=128)
+    selling_price: Decimal | None = Field(default=None, ge=0)
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    active: bool | None = None
+
+
+class ProductResponse(BaseModel):
+    id: int
+    business_id: str
+    sku: str
+    name: str
+    category: str
+    subcategory: str
+    unit_cost: Decimal | None = None
+    selling_price: Decimal
+    active: bool
+
+
+class SupplierUpdate(BaseModel):
+    supplier_code: str | None = Field(default=None, min_length=1, max_length=32)
+    supplier_name: str | None = Field(default=None, min_length=1, max_length=255)
+    tax_id: str | None = Field(default=None, max_length=64)
+    email: str | None = Field(default=None, max_length=255)
+    phone: str | None = Field(default=None, max_length=64)
+    payment_terms: str | None = Field(default=None, min_length=1, max_length=32)
+    is_active: bool | None = None

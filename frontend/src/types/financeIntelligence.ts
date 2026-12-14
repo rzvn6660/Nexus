@@ -667,3 +667,44 @@ export interface GLTrialBalanceResponse {
   imbalance_variance: string | number;
   line_items: GLTrialBalanceLineItem[];
 }
+
+// ==============================================================================
+// MASTER DATA TYPES (WP-4C)
+// ==============================================================================
+
+export interface CustomerMasterRecord {
+  id: number;
+  business_id?: string;
+  customer_code: string;
+  name: string;
+  email?: string;
+  phone?: string | null;
+  city?: string;
+  customer_segment: string;
+  acquisition_date?: string;
+}
+
+export interface ProductMasterRecord {
+  id: number;
+  business_id?: string;
+  sku: string;
+  name: string;
+  category: string;
+  subcategory?: string;
+  unit_cost?: string | number | null;
+  selling_price: string | number;
+  active: boolean;
+}
+
+export interface SupplierMasterRecord {
+  id: string;
+  business_id?: string;
+  supplier_code: string;
+  name?: string;
+  supplier_name?: string;
+  tax_id?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  payment_terms: string;
+  is_active: boolean;
+}

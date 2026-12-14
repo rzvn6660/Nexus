@@ -1,6 +1,6 @@
 """FastAPI REST API endpoints for NEXUS Finance Brain (Phase 4B Operational Accounting)."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -31,6 +31,9 @@ from app.schemas.finance import (
     CapitalizeAssetRequest,
     CreditNoteCreate,
     CreditNoteResponse,
+    CustomerCreate,
+    CustomerResponse,
+    CustomerUpdate,
     ExpenseRecordRequest,
     ExpenseRecordResponse,
     FixedAssetCreate,
@@ -42,12 +45,16 @@ from app.schemas.finance import (
     PaymentResponse,
     PeriodCloseRequest,
     PeriodReopenRequest,
+    ProductCreate,
+    ProductResponse,
+    ProductUpdate,
     StockAdjustmentRequest,
     StockReceiptRequest,
     SupplierCreate,
     SupplierCreditNoteCreate,
     SupplierCreditNoteResponse,
     SupplierResponse,
+    SupplierUpdate,
     VendorBillCreate,
     VendorBillResponse,
 )
@@ -2709,16 +2716,162 @@ def list_customers(
     ]
 
 
+@router.get("/{business_id}/customers/{customer_id}", response_model=CustomerResponse)
+def get_customer_detail(
+    business_id: str,
+    customer_id: int,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Retrieve full details for a tenant-scoped customer."""
+    customer = db.execute(
+        select(Customer).where(Customer.business_id == business_id, Customer.id == customer_id)
+    ).scalar_one_or_none()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found in this business.")
+    return CustomerResponse(
+        id=customer.id,
+        business_id=customer.business_id or business_id,
+        customer_code=customer.customer_code,
+        name=customer.name,
+        email=customer.email,
+        phone=customer.phone,
+        city=customer.city,
+        customer_segment=customer.customer_segment,
+        acquisition_date=customer.acquisition_date,
+    )
+
+
+@router.post("/{business_id}/customers", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
+def create_customer(
+    business_id: str,
+    payload: CustomerCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a tenant-scoped customer with duplicate code and email checks."""
+    code = payload.customer_code.strip()
+    name = payload.name.strip()
+    email = payload.email.strip().lower()
+    if not code or not name:
+        raise HTTPException(status_code=400, detail="customer_code and name are required.")
+    if "@" not in email or "." not in email.split("@", 1)[-1]:
+        raise HTTPException(status_code=400, detail="Valid customer email is required.")
+
+    dup = db.execute(
+        select(Customer).where(
+            Customer.business_id == business_id,
+            or_(Customer.customer_code == code, Customer.email == email),
+        )
+    ).scalar_one_or_none()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail="A customer with this customer_code or email already exists in this business.",
+        )
+
+    customer = Customer(
+        business_id=business_id,
+        customer_code=code,
+        name=name,
+        email=email,
+        phone=payload.phone.strip() if payload.phone else None,
+        city=payload.city.strip(),
+        customer_segment=payload.customer_segment.strip(),
+        acquisition_date=payload.acquisition_date or datetime.now(UTC).date(),
+    )
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return CustomerResponse(
+        id=customer.id,
+        business_id=customer.business_id or business_id,
+        customer_code=customer.customer_code,
+        name=customer.name,
+        email=customer.email,
+        phone=customer.phone,
+        city=customer.city,
+        customer_segment=customer.customer_segment,
+        acquisition_date=customer.acquisition_date,
+    )
+
+
+@router.patch("/{business_id}/customers/{customer_id}", response_model=CustomerResponse)
+def update_customer(
+    business_id: str,
+    customer_id: int,
+    payload: CustomerUpdate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Update customer master details while preserving historical invoice/sales references."""
+    customer = db.execute(
+        select(Customer).where(Customer.business_id == business_id, Customer.id == customer_id)
+    ).scalar_one_or_none()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found in this business.")
+
+    new_code = payload.customer_code.strip() if payload.customer_code is not None else customer.customer_code
+    new_name = payload.name.strip() if payload.name is not None else customer.name
+    new_email = payload.email.strip().lower() if payload.email is not None else customer.email
+    if not new_code or not new_name:
+        raise HTTPException(status_code=400, detail="customer_code and name cannot be empty.")
+    if "@" not in new_email or "." not in new_email.split("@", 1)[-1]:
+        raise HTTPException(status_code=400, detail="Valid customer email is required.")
+
+    dup = db.execute(
+        select(Customer).where(
+            Customer.business_id == business_id,
+            Customer.id != customer_id,
+            or_(Customer.customer_code == new_code, Customer.email == new_email),
+        )
+    ).scalar_one_or_none()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail="Another customer with this customer_code or email already exists in this business.",
+        )
+
+    customer.customer_code = new_code
+    customer.name = new_name
+    customer.email = new_email
+    if payload.phone is not None:
+        customer.phone = payload.phone.strip() or None
+    if payload.city is not None:
+        customer.city = payload.city.strip()
+    if payload.customer_segment is not None:
+        customer.customer_segment = payload.customer_segment.strip()
+    if payload.acquisition_date is not None:
+        customer.acquisition_date = payload.acquisition_date
+
+    db.commit()
+    db.refresh(customer)
+    return CustomerResponse(
+        id=customer.id,
+        business_id=customer.business_id or business_id,
+        customer_code=customer.customer_code,
+        name=customer.name,
+        email=customer.email,
+        phone=customer.phone,
+        city=customer.city,
+        customer_segment=customer.customer_segment,
+        acquisition_date=customer.acquisition_date,
+    )
+
+
 @router.get("/{business_id}/products")
 def list_products(
     business_id: str,
     limit: int = Query(default=100, ge=1, le=500),
     search: str | None = Query(default=None, max_length=120),
+    include_inactive: bool = Query(default=False),
     auth_ctx: FinanceAuthContext = Depends(require_finance_read),
     db: Session = Depends(get_db),
 ) -> Any:
-    """List tenant-scoped active products with non-sensitive lookup fields only."""
-    stmt = select(Product).where(Product.business_id == business_id, Product.active.is_(True))
+    """List tenant-scoped products/services with non-sensitive lookup fields."""
+    stmt = select(Product).where(Product.business_id == business_id)
+    if not include_inactive:
+        stmt = stmt.where(Product.active.is_(True))
     if search and search.strip():
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(or_(Product.name.ilike(pattern), Product.sku.ilike(pattern)))
@@ -2729,10 +2882,141 @@ def list_products(
             "sku": r.sku,
             "name": r.name,
             "category": r.category,
+            "subcategory": r.subcategory,
+            "unit_cost": str(r.unit_cost) if r.unit_cost is not None else None,
             "selling_price": str(r.selling_price),
+            "active": r.active,
         }
         for r in rows
     ]
+
+
+@router.get("/{business_id}/products/{product_id}", response_model=ProductResponse)
+def get_product_detail(
+    business_id: str,
+    product_id: int,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Retrieve details for a tenant-scoped product or service."""
+    product = db.execute(
+        select(Product).where(Product.business_id == business_id, Product.id == product_id)
+    ).scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found in this business.")
+    return ProductResponse(
+        id=product.id,
+        business_id=product.business_id or business_id,
+        sku=product.sku,
+        name=product.name,
+        category=product.category,
+        subcategory=product.subcategory,
+        unit_cost=product.unit_cost,
+        selling_price=product.selling_price,
+        active=product.active,
+    )
+
+
+@router.post("/{business_id}/products", response_model=ProductResponse, status_code=status.HTTP_201_CREATED)
+def create_product(
+    business_id: str,
+    payload: ProductCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Create a tenant-scoped product or service with duplicate SKU protection."""
+    sku = payload.sku.strip()
+    name = payload.name.strip()
+    category = payload.category.strip()
+    subcategory = payload.subcategory.strip()
+    if not sku or not name or not category:
+        raise HTTPException(status_code=400, detail="sku, name, and category are required.")
+
+    dup = db.execute(select(Product).where(Product.sku == sku)).scalar_one_or_none()
+    if dup:
+        raise HTTPException(status_code=409, detail="A product with this SKU already exists.")
+
+    product = Product(
+        business_id=business_id,
+        sku=sku,
+        name=name,
+        category=category,
+        subcategory=subcategory,
+        unit_cost=payload.unit_cost,
+        selling_price=payload.selling_price,
+        active=payload.active,
+    )
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    return ProductResponse(
+        id=product.id,
+        business_id=product.business_id or business_id,
+        sku=product.sku,
+        name=product.name,
+        category=product.category,
+        subcategory=product.subcategory,
+        unit_cost=product.unit_cost,
+        selling_price=product.selling_price,
+        active=product.active,
+    )
+
+
+@router.patch("/{business_id}/products/{product_id}", response_model=ProductResponse)
+def update_product(
+    business_id: str,
+    product_id: int,
+    payload: ProductUpdate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Update product/service details or active status while preserving historical transactions."""
+    product = db.execute(
+        select(Product).where(Product.business_id == business_id, Product.id == product_id)
+    ).scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found in this business.")
+
+    if payload.sku is not None:
+        new_sku = payload.sku.strip()
+        if not new_sku:
+            raise HTTPException(status_code=400, detail="SKU cannot be empty.")
+        dup = db.execute(
+            select(Product).where(Product.sku == new_sku, Product.id != product_id)
+        ).scalar_one_or_none()
+        if dup:
+            raise HTTPException(status_code=409, detail="Another product with this SKU already exists.")
+        product.sku = new_sku
+
+    if payload.name is not None:
+        new_name = payload.name.strip()
+        if not new_name:
+            raise HTTPException(status_code=400, detail="Product name cannot be empty.")
+        product.name = new_name
+    if payload.category is not None:
+        product.category = payload.category.strip()
+    if payload.subcategory is not None:
+        product.subcategory = payload.subcategory.strip()
+    if "unit_cost" in payload.model_fields_set:
+        product.unit_cost = payload.unit_cost
+    if payload.selling_price is not None:
+        product.selling_price = payload.selling_price
+    if payload.active is not None:
+        product.active = payload.active
+
+    db.commit()
+    db.refresh(product)
+    return ProductResponse(
+        id=product.id,
+        business_id=product.business_id or business_id,
+        sku=product.sku,
+        name=product.name,
+        category=product.category,
+        subcategory=product.subcategory,
+        unit_cost=product.unit_cost,
+        selling_price=product.selling_price,
+        active=product.active,
+    )
 
 
 @router.get("/{business_id}/invoices")
@@ -2773,16 +3057,21 @@ def list_invoices(
 def list_suppliers(
     business_id: str,
     limit: int = Query(default=100, ge=1, le=500),
+    search: str | None = Query(default=None, max_length=120),
+    include_inactive: bool = Query(default=True),
     auth_ctx: FinanceAuthContext = Depends(require_finance_read),
     db: Session = Depends(get_db),
 ) -> Any:
-    rows = (
-        db.execute(
-            select(Supplier)
-            .where(Supplier.business_id == business_id)
-            .order_by(Supplier.supplier_name)
-            .limit(limit)
+    stmt = select(Supplier).where(Supplier.business_id == business_id)
+    if not include_inactive:
+        stmt = stmt.where(Supplier.is_active.is_(True))
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(Supplier.supplier_name.ilike(pattern), Supplier.supplier_code.ilike(pattern))
         )
+    rows = (
+        db.execute(stmt.order_by(Supplier.supplier_name).limit(limit))
         .scalars()
         .all()
     )
@@ -2791,11 +3080,68 @@ def list_suppliers(
             "id": r.id,
             "supplier_code": r.supplier_code,
             "name": r.supplier_name,
+            "tax_id": r.tax_id,
             "email": r.email,
+            "phone": r.phone,
             "payment_terms": r.payment_terms,
+            "is_active": r.is_active,
         }
         for r in rows
     ]
+
+
+@router.patch("/{business_id}/suppliers/{supplier_id}", response_model=SupplierResponse)
+def update_supplier(
+    business_id: str,
+    supplier_id: str,
+    payload: SupplierUpdate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Update supplier details or active status while preserving historical vendor bills."""
+    sup = db.execute(
+        select(Supplier).where(Supplier.business_id == business_id, Supplier.id == supplier_id)
+    ).scalar_one_or_none()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found in this business.")
+
+    if payload.supplier_code is not None:
+        new_code = payload.supplier_code.strip()
+        if not new_code:
+            raise HTTPException(status_code=400, detail="supplier_code cannot be empty.")
+        dup = db.execute(
+            select(Supplier).where(
+                Supplier.business_id == business_id,
+                Supplier.supplier_code == new_code,
+                Supplier.id != supplier_id,
+            )
+        ).scalar_one_or_none()
+        if dup:
+            raise HTTPException(
+                status_code=409,
+                detail="Another supplier with this supplier_code already exists in this business.",
+            )
+        sup.supplier_code = new_code
+
+    if payload.supplier_name is not None:
+        new_name = payload.supplier_name.strip()
+        if not new_name:
+            raise HTTPException(status_code=400, detail="supplier_name cannot be empty.")
+        sup.supplier_name = new_name
+    if payload.tax_id is not None:
+        sup.tax_id = payload.tax_id.strip() or None
+    if payload.email is not None:
+        sup.email = payload.email.strip() or None
+    if payload.phone is not None:
+        sup.phone = payload.phone.strip() or None
+    if payload.payment_terms is not None:
+        sup.payment_terms = payload.payment_terms.strip()
+    if payload.is_active is not None:
+        sup.is_active = payload.is_active
+
+    db.commit()
+    db.refresh(sup)
+    return sup
 
 
 @router.get("/{business_id}/vendor-bills")

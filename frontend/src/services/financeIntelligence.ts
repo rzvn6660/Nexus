@@ -998,9 +998,73 @@ export const FinanceIntelligenceService = {
     return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/customers${q}`);
   },
 
-  async listProducts(businessId: string, search?: string): Promise<Array<Record<string, any>>> {
-    const q = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-    return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/products${q}`);
+  async getCustomerDetail(businessId: string, customerId: number): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/customers/${customerId}`);
+  },
+
+  async createCustomer(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/customers`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCustomer(
+    businessId: string,
+    customerId: number,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/customers/${customerId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listProducts(
+    businessId: string,
+    search?: string,
+    includeInactive: boolean = false
+  ): Promise<Array<Record<string, any>>> {
+    const params = new URLSearchParams();
+    if (search?.trim()) params.set('search', search.trim());
+    if (includeInactive) params.set('include_inactive', 'true');
+    const qs = params.toString();
+    return apiRequest<Array<Record<string, any>>>(
+      `/api/v1/finance/${businessId}/products${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async getProductDetail(businessId: string, productId: number): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/products/${productId}`);
+  },
+
+  async createProduct(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/products`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateProduct(
+    businessId: string,
+    productId: number,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/products/${productId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateSupplier(
+    businessId: string,
+    supplierId: string,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/suppliers/${supplierId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
   },
 
   async getGLIncomeStatement(

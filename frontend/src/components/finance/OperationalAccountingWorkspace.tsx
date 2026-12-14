@@ -194,11 +194,13 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
 
   const supplierOptions = useMemo<SearchableSelectOption[]>(
     () =>
-      suppliers.map((s) => ({
-        value: String(s.id),
-        label: `${s.supplier_code} — ${s.name}`,
-        sublabel: s.payment_terms ? `Terms: ${s.payment_terms}` : undefined,
-      })),
+      suppliers
+        .filter((s) => s.is_active !== false)
+        .map((s) => ({
+          value: String(s.id),
+          label: `${s.supplier_code} — ${s.name}`,
+          sublabel: s.payment_terms ? `Terms: ${s.payment_terms}` : undefined,
+        })),
     [suppliers]
   );
 

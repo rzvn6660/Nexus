@@ -29,6 +29,7 @@ import {
   GLFinancialStatementsWorkspace,
   GLReportTab,
 } from '../components/finance/GLFinancialStatementsWorkspace';
+import { MasterDataWorkspace } from '../components/finance/MasterDataWorkspace';
 import {
   OperationalAccountingWorkspace,
   OperationalTab,
@@ -59,6 +60,7 @@ interface FinanceBrainPageProps {
 type FinanceTab =
   | 'overview'
   | 'financial_statements'
+  | 'master_data'
   | 'opening_balances'
   | 'bank_reconciliation'
   | 'tax_fx'
@@ -101,7 +103,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       return 'financial_statements';
     }
     const validTabs: FinanceTab[] = [
-      'overview', 'financial_statements', 'opening_balances', 'bank_reconciliation', 'tax_fx',
+      'overview', 'financial_statements', 'master_data', 'opening_balances', 'bank_reconciliation', 'tax_fx',
       'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
@@ -397,6 +399,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
           {[
             { id: 'overview', label: 'CFO Overview', icon: Compass },
             { id: 'financial_statements', label: 'Financial Statements (GL)', icon: FileText },
+            { id: 'master_data', label: 'Customers & Products', icon: Layers },
             { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
             { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
             { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
@@ -1709,6 +1712,10 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
           endDate={endDate}
           initialReport={initialGLReport}
         />
+      )}
+
+      {activeTab === 'master_data' && (
+        <MasterDataWorkspace businessId={businessId} />
       )}
 
       {(activeTab === 'opening_balances' ||
