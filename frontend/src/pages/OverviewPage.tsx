@@ -45,6 +45,7 @@ import {
 } from '../utils/formatters';
 import { CardSkeleton } from '../components/common/LoadingState';
 import { EvidencePanel } from '../components/common/EvidencePanel';
+import { getActiveBusinessId } from '../utils/activeBusiness';
 import { DemonstrationModeBanner } from '../components/common/DemonstrationModeBanner';
 import { MetricStatement, MetricItem } from '../components/intelligence/MetricStatement';
 import { SignalRow, SignalData } from '../components/intelligence/SignalRow';
@@ -52,11 +53,13 @@ import { SignalRow, SignalData } from '../components/intelligence/SignalRow';
 interface OverviewPageProps {
   onNavigate: (route: string) => void;
   onAskQuery: (query: string) => void;
+  businessId?: string;
 }
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   onNavigate,
   onAskQuery,
+  businessId: businessIdProp,
 }) => {
   const [activeViewMode, setActiveViewMode] = useState<'unified_executive' | 'classic_telemetry'>('unified_executive');
   const [executiveOverview, setExecutiveOverview] = useState<UnifiedExecutiveOverviewResponse | null>(null);
@@ -75,12 +78,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [selectedEvidence, setSelectedEvidence] = useState<EvidenceRecord | null>(null);
   const [chartGranularity, setChartGranularity] = useState<'monthly' | 'weekly'>('monthly');
 
-  const businessId =
-    localStorage.getItem('nexus_business_id') ||
-    localStorage.getItem('nexus_active_business_id') ||
-    'biz-pilot-001';
+  const businessId = getActiveBusinessId(businessIdProp);
 
   const loadUnifiedExecutiveData = useCallback(async () => {
+    if (!businessId) {
+      setExecutiveOverview(null);
+      setPredictiveTrends(null);
+      setLoadingExecutive(false);
+      return;
+    }
     setLoadingExecutive(true);
     try {
       const [execRes, trendRes] = await Promise.allSettled([
@@ -101,6 +107,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   }, [businessId]);
 
   const loadDashboardData = useCallback(async () => {
+    if (!businessId) {
+      setSummary(null);
+      setRevenueSeries(null);
+      setCategoryBreakdown(null);
+      setInventory(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -141,12 +156,44 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [chartGranularity]);
+  }, [businessId, chartGranularity]);
 
   useEffect(() => {
+    setExecutiveOverview(null);
+    setPredictiveTrends(null);
+    setSummary(null);
+    setRevenueSeries(null);
+    setCategoryBreakdown(null);
+    setInventory(null);
     loadDashboardData();
     loadUnifiedExecutiveData();
-  }, [loadDashboardData, loadUnifiedExecutiveData]);
+  }, [businessId, loadDashboardData, loadUnifiedExecutiveData]);
+
+  if (!businessId) {
+    return (
+      <div
+        data-testid="overview-business-required"
+        className="p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 space-y-3"
+      >
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-sm font-semibold text-amber-100">Active Business Selection Required</h2>
+            <p className="text-xs text-amber-200/80 mt-1">
+              Select or onboard a business workspace before viewing executive overview metrics. NEXUS does not fall back to pilot or demo data.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('/business')}
+          className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors"
+        >
+          Open Business Settings
+        </button>
+      </div>
+    );
+  }
 
   if (loading && !summary && loadingExecutive && !executiveOverview) {
     return (

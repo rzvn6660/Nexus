@@ -4,6 +4,7 @@
 
 import { apiRequest, buildQueryString } from './api';
 import { AuthService } from './auth';
+import { getActiveBusinessId } from '../utils/activeBusiness';
 import {
   PulseChannelConfigureRequest,
   PulseChannelStatusItem,
@@ -97,7 +98,10 @@ export async function downloadPulseReportPdf(
   filename: string = 'NEXUS_Pulse_Report.pdf'
 ): Promise<void> {
   const token = AuthService.getToken() || (typeof window !== 'undefined' ? localStorage.getItem('nexus_access_token') : null);
-  const bizId = AuthService.getActiveBusinessId() || (typeof window !== 'undefined' ? localStorage.getItem('nexus_business_id') : null);
+  const bizId = getActiveBusinessId();
+  if (!bizId) {
+    throw new Error('No active business selected. Please select a business workspace before downloading Pulse reports.');
+  }
   const apiKey = (typeof window !== 'undefined' ? localStorage.getItem('nexus_api_key') : null) || import.meta.env.VITE_API_KEY;
 
   const headers: Record<string, string> = {};

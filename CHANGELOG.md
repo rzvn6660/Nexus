@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-14
+- `frontend/src/utils/activeBusiness.ts`, `frontend/src/utils/activeBusiness.test.ts`, `frontend/src/App.tsx`, `frontend/src/pages/OverviewPage.tsx`, `frontend/src/pages/ConnectorsPage.tsx`, `frontend/src/pages/BusinessSettingsPage.tsx`, `frontend/src/pages/SettingsPage.tsx`, `frontend/src/pages/FinanceBrainPage.tsx`, `frontend/src/services/merchantOnboarding.ts`, `frontend/src/services/pulse.ts`: Eliminated all hardcoded business ID fallbacks (`biz-pilot-001`, `APEX_TENANT_ID`, `biz_default`, `biz_demo_b1ee8ed1`, legacy `nexus_active_business_id`), centralized `getActiveBusinessId`/`requireActiveBusinessId`, and added explicit business-selection-required guards preventing business-scoped API calls without a valid selection (WP-4B).
 - `frontend/src/types/financeIntelligence.ts`, `frontend/src/services/financeIntelligence.ts`, `frontend/src/components/finance/GLFinancialStatementsWorkspace.tsx`, `frontend/src/components/finance/GLFinancialStatementsWorkspace.test.ts`, `frontend/src/pages/FinanceBrainPage.tsx`, `backend/tests/test_wp4a_financial_statements_api.py`, `backend/tests/e2e/test_wp4a_financial_statements_e2e.py`: Connected GL-backed Income Statement, Balance Sheet, Cash Flow Statement, and Trial Balance endpoints to Finance Brain with explicit business-selection guard, date filters, currency formatting, and backend/frontend/Playwright test coverage (WP-4A).
 
 ## 2026-12-07

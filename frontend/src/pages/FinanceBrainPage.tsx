@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { R5AccountingWorkspace } from '../components/finance/R5AccountingWorkspace';
+import { getActiveBusinessId } from '../utils/activeBusiness';
 import {
   GLFinancialStatementsWorkspace,
   GLReportTab,
@@ -86,10 +87,7 @@ type FinanceTab =
 export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
   businessId: businessIdProp,
 }) => {
-  const businessId =
-    businessIdProp ||
-    (typeof window !== 'undefined' ? localStorage.getItem('nexus_business_id') : null) ||
-    '';
+  const businessId = getActiveBusinessId(businessIdProp);
   const resolveTabFromUrl = (): FinanceTab => {
     if (typeof window === 'undefined') return 'overview';
     const raw = new URLSearchParams(window.location.search).get('tab');

@@ -2,6 +2,7 @@
  * API client service for NEXUS Phase 6 — Secure Merchant Data Onboarding & Operational Readiness
  */
 
+import { requireActiveBusinessId } from '../utils/activeBusiness';
 import { apiRequest } from './api';
 import {
   AuthorizationChallengeResponse,
@@ -133,10 +134,7 @@ export const MerchantOnboardingService = {
     ownerSignature: string,
     confirmedBusinessId?: string
   ): Promise<AuthorizationChallengeSignResponse> {
-    const resolvedBizId =
-      confirmedBusinessId ||
-      (typeof window !== 'undefined' ? localStorage.getItem('nexus_business_id') : '') ||
-      '';
+    const resolvedBizId = requireActiveBusinessId(confirmedBusinessId);
     return apiRequest<AuthorizationChallengeSignResponse>(
       `/api/v1/merchant-onboarding/batches/${batchId}/sign-challenge`,
       {

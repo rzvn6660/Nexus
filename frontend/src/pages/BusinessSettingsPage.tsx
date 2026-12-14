@@ -231,7 +231,7 @@ export const BusinessSettingsPage: React.FC<BusinessSettingsPageProps> = ({ onNa
       )?.id ||
       profile?.tenants?.[0]?.businesses?.[0]?.id ||
       AuthService.getActiveBusinessId() ||
-      'biz_default'
+      ''
     );
   }, [status, profile]);
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { getActiveBusinessId } from '../utils/activeBusiness';
 import {
   Sun,
   Moon,
@@ -832,7 +833,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="p-3 rounded-lg bg-surface-elevated border border-surface-border">
                     <span className="text-slate-500">Active Business ID</span>
                     <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">
-                      {localStorage.getItem('nexus_business_id') || 'biz_demo_b1ee8ed1'}
+                      {getActiveBusinessId() || 'Not Selected'}
                     </p>
                   </div>
                   <div className="p-3 rounded-lg bg-surface-elevated border border-surface-border">

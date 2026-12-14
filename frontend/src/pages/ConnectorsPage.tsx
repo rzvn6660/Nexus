@@ -35,22 +35,25 @@ import { CadenceSafetyBadge } from '../components/common/CadenceSafetyBadge';
 import { SeasonalCautionBanner } from '../components/common/SeasonalCautionBanner';
 import { LoadingState } from '../components/common/LoadingState';
 import { formatNumber } from '../utils/formatters';
+import { getActiveBusinessId } from '../utils/activeBusiness';
 
 interface ConnectorsPageProps {
   onNavigate?: (route: string) => void;
+  businessId?: string;
 }
 
-const APEX_TENANT_ID = 'ab044b1a-835a-4a38-bf45-62fe38624151';
-
-export const ConnectorsPage: React.FC<ConnectorsPageProps> = () => {
+export const ConnectorsPage: React.FC<ConnectorsPageProps> = ({
+  onNavigate,
+  businessId: businessIdProp,
+}) => {
   const [activeTab, setActiveTab] = useState<'credentials' | 'checkpoints' | 'period-close'>('credentials');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Tenant state
-  const businessId = (typeof window !== 'undefined' ? localStorage.getItem('nexus_business_id') : null) || APEX_TENANT_ID;
-  const isApex = businessId === APEX_TENANT_ID || businessId.toLowerCase().includes('apex');
+  const businessId = getActiveBusinessId(businessIdProp);
+  const isApex = Boolean(businessId) && businessId.toLowerCase().includes('apex');
 
   // Data states
   const [credentials, setCredentials] = useState<ConnectorCredentialSummary[]>([]);
@@ -78,6 +81,16 @@ export const ConnectorsPage: React.FC<ConnectorsPageProps> = () => {
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    if (!businessId) {
+      setCredentials([]);
+      setCheckpoints([]);
+      setWebhookSummaries([]);
+      setSubmissions([]);
+      setCadenceVerdict(null);
+      setSeasonalCaution(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -184,6 +197,34 @@ export const ConnectorsPage: React.FC<ConnectorsPageProps> = () => {
 
   const shopifyCred = credentials.find((c) => c.provider === 'shopify');
   const stripeCred = credentials.find((c) => c.provider === 'stripe');
+
+  if (!businessId) {
+    return (
+      <div
+        data-testid="connectors-business-required"
+        className="p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 space-y-3"
+      >
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-sm font-semibold text-amber-100">Active Business Selection Required</h2>
+            <p className="text-xs text-amber-200/80 mt-1">
+              Select or onboard a business workspace before managing connectors or period-close submissions.
+            </p>
+          </div>
+        </div>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('/business')}
+            className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-medium transition-colors"
+          >
+            Open Business Settings
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-12">

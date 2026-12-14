@@ -255,7 +255,7 @@ export const App: React.FC = () => {
       case '/history':
         return <HistoryPage onNavigate={handleNavigate} />;
       case '/connectors':
-        return <ConnectorsPage onNavigate={handleNavigate} />;
+        return <ConnectorsPage onNavigate={handleNavigate} businessId={activeBiz?.id} />;
       case '/retention':
         return (
           <RetentionPage
@@ -283,6 +283,7 @@ export const App: React.FC = () => {
           <OverviewPage
             onNavigate={handleNavigate}
             onAskQuery={handleTriggerAsk}
+            businessId={activeBiz?.id}
           />
         );
     }
