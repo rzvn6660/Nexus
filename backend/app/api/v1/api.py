@@ -9,6 +9,7 @@ from app.api.v1.endpoints import (
     auth,
     bi,
     businesses,
+    commercial,
     connectors,
     continuous,
     data,
@@ -48,6 +49,7 @@ api_v1_router.include_router(connectors.router, prefix="/connectors", tags=["con
 api_v1_router.include_router(pulse.router, prefix="/pulse", tags=["pulse"])
 api_v1_router.include_router(analyst.router, prefix="/analyst", tags=["analyst"])
 api_v1_router.include_router(finance.router, prefix="/finance", tags=["finance"])
+api_v1_router.include_router(commercial.router, prefix="/commercial", tags=["commercial"])
 api_v1_router.include_router(finance_intelligence.router, prefix="/finance/intelligence", tags=["finance-intelligence"])
 api_v1_router.include_router(bi.router, prefix="/bi", tags=["bi"])
 api_v1_router.include_router(merchant_onboarding.router, prefix="/merchant-onboarding", tags=["merchant-onboarding"])

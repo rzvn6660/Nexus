@@ -13,6 +13,16 @@ from app.models.finance.bank_reconciliation import (
     BankStatementTransaction,
     FinanceBankAccount,
 )
+from app.models.finance.commercial import (
+    CustomerQuotation,
+    CustomerQuotationLine,
+    GoodsReceiptLine,
+    GoodsReceiptNote,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    SalesOrder,
+    SalesOrderLine,
+)
 from app.models.finance.fixed_asset import (
     AssetCategory,
     AssetStatus,

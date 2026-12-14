@@ -1003,6 +1003,78 @@ export const FinanceIntelligenceService = {
     );
   },
 
+  // Commercial & Purchasing (WP-4E)
+  async listQuotations(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/commercial/${businessId}/quotations`);
+  },
+  async createQuotation(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/quotations`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async approveQuotation(businessId: string, id: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/quotations/${id}/approve`, { method: 'POST' });
+  },
+  async acceptQuotation(businessId: string, id: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/quotations/${id}/accept`, { method: 'POST' });
+  },
+  async convertQuotationToSO(businessId: string, id: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/quotations/${id}/convert-to-sales-order`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async listSalesOrders(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/commercial/${businessId}/sales-orders`);
+  },
+  async createSalesOrder(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/sales-orders`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async approveSalesOrder(businessId: string, id: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/sales-orders/${id}/approve`, { method: 'POST' });
+  },
+  async convertSOToInvoice(businessId: string, id: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/sales-orders/${id}/convert-to-invoice`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async listPurchaseOrders(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/commercial/${businessId}/purchase-orders`);
+  },
+  async createPurchaseOrder(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/purchase-orders`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async approvePurchaseOrder(businessId: string, id: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/purchase-orders/${id}/approve`, { method: 'POST' });
+  },
+  async listGoodsReceipts(businessId: string): Promise<Array<Record<string, any>>> {
+    return apiRequest<Array<Record<string, any>>>(`/api/v1/commercial/${businessId}/goods-receipts`);
+  },
+  async createGoodsReceipt(businessId: string, poId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/purchase-orders/${poId}/goods-receipts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async convertPOToBill(businessId: string, poId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/purchase-orders/${poId}/convert-to-bill`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async evaluateThreeWayMatch(businessId: string, poId: string, billId: string): Promise<Record<string, any>> {
+    const qs = new URLSearchParams({ purchase_order_id: poId, vendor_bill_id: billId }).toString();
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/three-way-match?${qs}`);
+  },
+
   async disposeFixedAsset(businessId: string, assetId: string, payload: Record<string, any>): Promise<Record<string, any>> {
     return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/fixed-assets/${assetId}/dispose`, {
       method: 'POST',
