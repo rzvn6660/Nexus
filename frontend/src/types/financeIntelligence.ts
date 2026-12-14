@@ -543,3 +543,127 @@ export interface ForecastAccuracyReport {
   known_limitations: string[];
   created_at: string;
 }
+
+// ==============================================================================
+// GL-BACKED FINANCIAL STATEMENTS & TRIAL BALANCE (WP-4A)
+// ==============================================================================
+
+export interface GLIncomeStatementMetrics {
+  gross_sales: string;
+  discounts_allowed: string;
+  returns_and_allowances: string;
+  net_revenue: string;
+  cogs: string;
+  gross_profit: string;
+  uncosted_inventory_hold_balance: string;
+  cost_disclosure: string;
+  operating_expenses: Record<string, string>;
+  total_operating_expenses: string;
+  ebitda: string;
+  depreciation: string;
+  operating_income_ebit: string;
+  other_income: string;
+  tax_expense: string;
+  net_income: string;
+}
+
+export interface GLIncomeStatementResponse {
+  business_id: string;
+  report_name: string;
+  currency: string;
+  period: {
+    start_date: string;
+    end_date: string;
+  };
+  primary: GLIncomeStatementMetrics;
+  comparative?: GLIncomeStatementMetrics | null;
+}
+
+export interface GLBalanceSheetResponse {
+  business_id: string;
+  report_name: string;
+  as_of_date: string;
+  currency: string;
+  is_balanced: boolean;
+  balance_discrepancy: string;
+  assets: {
+    current_assets: Record<string, string>;
+    total_current_assets: string;
+    non_current_assets: {
+      gross_fixed_assets: string;
+      accumulated_depreciation: string;
+      net_fixed_assets: string;
+    };
+    total_assets: string;
+  };
+  liabilities: {
+    current_liabilities: Record<string, string>;
+    total_current_liabilities: string;
+    non_current_liabilities: Record<string, string>;
+    total_liabilities: string;
+  };
+  equity: {
+    contributed_capital: Record<string, string>;
+    retained_earnings_historical: string;
+    current_period_earnings: string;
+    total_equity: string;
+  };
+  total_liabilities_and_equity: string;
+}
+
+export interface GLCashFlowMetrics {
+  cash_flows_from_operating_activities: {
+    cash_receipts_from_operations: string;
+    cash_paid_for_operations_and_suppliers: string;
+    net_cash_from_operating_activities: string;
+  };
+  cash_flows_from_investing_activities: {
+    capital_expenditures_and_asset_transactions: string;
+    net_cash_from_investing_activities: string;
+  };
+  cash_flows_from_financing_activities: {
+    owner_capital_drawings_and_borrowings: string;
+    net_cash_from_financing_activities: string;
+  };
+  reconciliation: {
+    net_change_in_cash: string;
+    opening_cash_balance: string;
+    ending_cash_balance: string;
+  };
+}
+
+export interface GLCashFlowResponse {
+  business_id: string;
+  report_name: string;
+  currency: string;
+  period: {
+    start_date: string;
+    end_date: string;
+  };
+  primary: GLCashFlowMetrics;
+  comparative?: GLCashFlowMetrics | null;
+}
+
+export interface GLTrialBalanceLineItem {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: string;
+  normal_balance: string;
+  debit_total: string | number;
+  credit_total: string | number;
+  net_debit: string | number;
+  net_credit: string | number;
+}
+
+export interface GLTrialBalanceResponse {
+  business_id: string;
+  as_of_date?: string | null;
+  period_id?: string | null;
+  currency: string;
+  is_balanced: boolean;
+  total_debits: string | number;
+  total_credits: string | number;
+  imbalance_variance: string | number;
+  line_items: GLTrialBalanceLineItem[];
+}

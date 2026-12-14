@@ -14,6 +14,10 @@ import {
   DCFValuationReport,
   ForecastAccuracyReport,
   ForecastVarianceItem,
+  GLBalanceSheetResponse,
+  GLCashFlowResponse,
+  GLIncomeStatementResponse,
+  GLTrialBalanceResponse,
   LineageRecord,
   QualityGateReport,
   ScenarioComparisonReport,
@@ -997,5 +1001,73 @@ export const FinanceIntelligenceService = {
   async listProducts(businessId: string, search?: string): Promise<Array<Record<string, any>>> {
     const q = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
     return apiRequest<Array<Record<string, any>>>(`/api/v1/finance/${businessId}/products${q}`);
+  },
+
+  async getGLIncomeStatement(
+    businessId: string,
+    params: {
+      start_date: string;
+      end_date: string;
+      comparative_start_date?: string;
+      comparative_end_date?: string;
+    }
+  ): Promise<GLIncomeStatementResponse> {
+    const search = new URLSearchParams({
+      start_date: params.start_date,
+      end_date: params.end_date,
+    });
+    if (params.comparative_start_date) {
+      search.set('comparative_start_date', params.comparative_start_date);
+    }
+    if (params.comparative_end_date) {
+      search.set('comparative_end_date', params.comparative_end_date);
+    }
+    return apiRequest<GLIncomeStatementResponse>(
+      `/api/v1/finance/${businessId}/statements/income-statement?${search.toString()}`
+    );
+  },
+
+  async getGLBalanceSheet(
+    businessId: string,
+    params?: { as_of_date?: string }
+  ): Promise<GLBalanceSheetResponse> {
+    const search = new URLSearchParams();
+    if (params?.as_of_date) {
+      search.set('as_of_date', params.as_of_date);
+    }
+    const qs = search.toString();
+    return apiRequest<GLBalanceSheetResponse>(
+      `/api/v1/finance/${businessId}/statements/balance-sheet${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async getGLCashFlowStatement(
+    businessId: string,
+    params: { start_date: string; end_date: string }
+  ): Promise<GLCashFlowResponse> {
+    const search = new URLSearchParams({
+      start_date: params.start_date,
+      end_date: params.end_date,
+    });
+    return apiRequest<GLCashFlowResponse>(
+      `/api/v1/finance/${businessId}/statements/cash-flow?${search.toString()}`
+    );
+  },
+
+  async getGLTrialBalance(
+    businessId: string,
+    params?: { start_date?: string; as_of_date?: string }
+  ): Promise<GLTrialBalanceResponse> {
+    const search = new URLSearchParams();
+    if (params?.start_date) {
+      search.set('start_date', params.start_date);
+    }
+    if (params?.as_of_date) {
+      search.set('as_of_date', params.as_of_date);
+    }
+    const qs = search.toString();
+    return apiRequest<GLTrialBalanceResponse>(
+      `/api/v1/finance/${businessId}/trial-balance${qs ? `?${qs}` : ''}`
+    );
   },
 };

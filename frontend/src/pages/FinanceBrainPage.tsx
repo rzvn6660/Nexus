@@ -25,6 +25,10 @@ import {
 } from 'lucide-react';
 import { R5AccountingWorkspace } from '../components/finance/R5AccountingWorkspace';
 import {
+  GLFinancialStatementsWorkspace,
+  GLReportTab,
+} from '../components/finance/GLFinancialStatementsWorkspace';
+import {
   OperationalAccountingWorkspace,
   OperationalTab,
 } from '../components/finance/OperationalAccountingWorkspace';
@@ -53,6 +57,7 @@ interface FinanceBrainPageProps {
 
 type FinanceTab =
   | 'overview'
+  | 'financial_statements'
   | 'opening_balances'
   | 'bank_reconciliation'
   | 'tax_fx'
@@ -89,8 +94,16 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
     if (typeof window === 'undefined') return 'overview';
     const raw = new URLSearchParams(window.location.search).get('tab');
     if (raw === 'ledger') return 'quality_gates';
+    if (
+      raw === 'income_statement' ||
+      raw === 'balance_sheet' ||
+      raw === 'cash_flow' ||
+      raw === 'trial_balance'
+    ) {
+      return 'financial_statements';
+    }
     const validTabs: FinanceTab[] = [
-      'overview', 'opening_balances', 'bank_reconciliation', 'tax_fx',
+      'overview', 'financial_statements', 'opening_balances', 'bank_reconciliation', 'tax_fx',
       'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
@@ -99,7 +112,16 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
     ];
     return raw && (validTabs as string[]).includes(raw) ? (raw as FinanceTab) : 'overview';
   };
+  const resolveGLReportFromUrl = (): GLReportTab => {
+    if (typeof window === 'undefined') return 'income_statement';
+    const raw = new URLSearchParams(window.location.search).get('tab');
+    if (raw === 'balance_sheet' || raw === 'cash_flow' || raw === 'trial_balance') {
+      return raw;
+    }
+    return 'income_statement';
+  };
   const [activeTab, setActiveTab] = useState<FinanceTab>(resolveTabFromUrl);
+  const [initialGLReport] = useState<GLReportTab>(resolveGLReportFromUrl);
   const [loading, setLoading] = useState<boolean>(false);
 
   // Date range filters
@@ -376,6 +398,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         <nav className="flex space-x-1 min-w-max pb-1">
           {[
             { id: 'overview', label: 'CFO Overview', icon: Compass },
+            { id: 'financial_statements', label: 'Financial Statements (GL)', icon: FileText },
             { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
             { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
             { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
@@ -420,6 +443,18 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
           })}
         </nav>
       </div>
+
+      {!businessId && (
+        <div
+          data-testid="finance-business-required-banner"
+          className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center gap-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>
+            No active business selected. Select or onboard a business workspace to load General Ledger data and financial intelligence.
+          </span>
+        </div>
+      )}
 
       {/* ==================================================================== */}
       {/* TAB 1: CFO OVERVIEW */}
@@ -1667,6 +1702,15 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
             </p>
           </div>
         </div>
+      )}
+
+      {activeTab === 'financial_statements' && (
+        <GLFinancialStatementsWorkspace
+          businessId={businessId}
+          startDate={startDate}
+          endDate={endDate}
+          initialReport={initialGLReport}
+        />
       )}
 
       {(activeTab === 'opening_balances' ||
