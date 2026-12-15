@@ -43,8 +43,40 @@ def test_wp4d_payment_queue_persistence_and_allocation_e2e() -> None:
         )
         assert signup.status_code == 201, signup.text
         token = signup.json()["access_token"]
+        org_id = signup.json()["organization"]["id"]
         biz_id = signup.json()["business"]["id"]
         headers = {"Authorization": f"Bearer {token}", "X-Business-ID": biz_id}
+
+        db_url = os.getenv("E2E_DATABASE_URL") or os.getenv("DATABASE_URL", "")
+        if not db_url:
+            pytest.skip("DATABASE_URL or E2E_DATABASE_URL required to provision dual-control checker.")
+
+        checker_email = f"wp4d_checker_{tag}@nexus.test"
+        checker_signup = api.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": checker_email,
+                "password": pw,
+                "full_name": f"WP4D Checker {tag}",
+                "organization_name": f"WP4D CheckerOrg {tag}",
+                "business_name": f"WP4D CheckerBiz {tag}",
+            },
+        )
+        assert checker_signup.status_code == 201, checker_signup.text
+        checker_user_id = checker_signup.json()["user"]["id"]
+        checker_token = checker_signup.json()["access_token"]
+        checker_headers = {"Authorization": f"Bearer {checker_token}", "X-Business-ID": biz_id}
+
+        from app.models.tenant import OrganizationMembership
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        eng = create_engine(db_url)
+        SessionLocal = sessionmaker(bind=eng)
+        with SessionLocal() as db:
+            db.add(OrganizationMembership(organization_id=org_id, user_id=checker_user_id, role="admin"))
+            db.commit()
+        eng.dispose()
 
         api.post(
             f"/api/v1/finance/{biz_id}/legacy-cutover/initialize-coa",
@@ -73,7 +105,9 @@ def test_wp4d_payment_queue_persistence_and_allocation_e2e() -> None:
             headers=headers,
         )
         assert inv.status_code == 201, inv.text
-        assert api.post(f"/api/v1/finance/{biz_id}/invoices/{inv.json()['id']}/issue", headers=headers).status_code == 200
+        inv_id = inv.json()["id"]
+        assert api.post(f"/api/v1/finance/{biz_id}/invoices/{inv_id}/issue", headers=headers).status_code == 403
+        assert api.post(f"/api/v1/finance/{biz_id}/invoices/{inv_id}/issue", headers=checker_headers).status_code == 200
 
     console_errors: list[str] = []
     failed_5xx: list[str] = []

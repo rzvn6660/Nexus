@@ -43,8 +43,40 @@ def test_wp4a_gl_financial_statements_browser_e2e() -> None:
         )
         assert signup.status_code == 201, signup.text
         token = signup.json()["access_token"]
+        org_id = signup.json()["organization"]["id"]
         biz_id = signup.json()["business"]["id"]
         headers = {"Authorization": f"Bearer {token}", "X-Business-ID": biz_id}
+
+        db_url = os.getenv("E2E_DATABASE_URL") or os.getenv("DATABASE_URL", "")
+        if not db_url:
+            pytest.skip("DATABASE_URL or E2E_DATABASE_URL required to provision dual-control checker.")
+
+        checker_email = f"wp4a_checker_{tag}@nexus.test"
+        checker_signup = api.post(
+            "/api/v1/auth/signup",
+            json={
+                "email": checker_email,
+                "password": pw,
+                "full_name": f"WP4A Checker {tag}",
+                "organization_name": f"WP4A CheckerOrg {tag}",
+                "business_name": f"WP4A CheckerBiz {tag}",
+            },
+        )
+        assert checker_signup.status_code == 201, checker_signup.text
+        checker_user_id = checker_signup.json()["user"]["id"]
+        checker_token = checker_signup.json()["access_token"]
+        checker_headers = {"Authorization": f"Bearer {checker_token}", "X-Business-ID": biz_id}
+
+        from app.models.tenant import OrganizationMembership
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        eng = create_engine(db_url)
+        SessionLocal = sessionmaker(bind=eng)
+        with SessionLocal() as db:
+            db.add(OrganizationMembership(organization_id=org_id, user_id=checker_user_id, role="admin"))
+            db.commit()
+        eng.dispose()
 
         coa_init = api.post(
             f"/api/v1/finance/{biz_id}/legacy-cutover/initialize-coa",
@@ -53,16 +85,16 @@ def test_wp4a_gl_financial_statements_browser_e2e() -> None:
         )
         assert coa_init.status_code in (200, 201), coa_init.text
 
-        accounts_res = api.get(f"/api/v1/finance/{biz_id}/accounts", headers=headers)
+        accounts_res = api.get(f"/api/v1/finance/{biz_id}/coa", headers=headers)
         assert accounts_res.status_code == 200, accounts_res.text
         by_code = {a["account_code"]: a["id"] for a in accounts_res.json()}
 
         je_create = api.post(
             f"/api/v1/finance/{biz_id}/journals",
             json={
+                "entry_date": "2026-12-05",
                 "accounting_date": "2026-12-05",
                 "description": f"WP4A Cash Sale {tag}",
-                "source_type": "MANUAL",
                 "lines": [
                     {"account_id": by_code["1010"], "debit_amount": "1500.00", "credit_amount": "0.00"},
                     {"account_id": by_code["4010"], "debit_amount": "0.00", "credit_amount": "1500.00"},
@@ -73,7 +105,8 @@ def test_wp4a_gl_financial_statements_browser_e2e() -> None:
         assert je_create.status_code == 201, je_create.text
         je_id = je_create.json()["id"]
 
-        je_post = api.post(f"/api/v1/finance/{biz_id}/journals/{je_id}/post", headers=headers)
+        assert api.post(f"/api/v1/finance/{biz_id}/journals/{je_id}/post", headers=headers).status_code == 403
+        je_post = api.post(f"/api/v1/finance/{biz_id}/journals/{je_id}/post", headers=checker_headers)
         assert je_post.status_code == 200, je_post.text
 
     console_errors: list[str] = []
@@ -127,10 +160,11 @@ def test_wp4a_gl_financial_statements_browser_e2e() -> None:
         page.get_by_test_id("gl-statements-refresh").click()
         page.get_by_test_id("gl-trial-balance-panel").wait_for(state="visible", timeout=10000)
 
-        # Explicit business-selection guard when nexus_business_id is cleared
+        # Clearing nexus_business_id and reloading re-hydrates the user's authorized business (never biz-pilot-001)
         page.evaluate("localStorage.removeItem('nexus_business_id')")
         page.goto(f"{FRONTEND_URL}/finance?tab=financial_statements", wait_until="networkidle")
-        page.get_by_test_id("gl-business-required").wait_for(state="visible", timeout=10000)
+        page.get_by_test_id("gl-statements-workspace").wait_for(state="visible", timeout=10000)
+        assert page.evaluate("localStorage.getItem('nexus_business_id')") == biz_id
 
         browser.close()
 
