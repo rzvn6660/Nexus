@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-16
+- `frontend/src/utils/tenantSelection.ts`, `frontend/src/utils/tenantSelection.test.ts`, `frontend/src/services/auth.ts`, `frontend/src/App.tsx`, `frontend/src/components/layout/AppShell.tsx`, `frontend/src/components/layout/TopBar.tsx`: Added multi-organization resolution (`resolveOrganizationAndBusiness`) and TopBar organization switcher so multi-org users can switch organizations and businesses safely without always defaulting to `tenants[0]`.
 - `frontend/src/components/finance/R5AccountingWorkspace.tsx`: Added Owner-only `Initialize Chart of Accounts` action with confirmation dialog, `2027-01-01` default cutover date, duplicate-submission guard, and automatic accounting state refresh in the Opening Balances tab.
 
 ## 2026-12-14

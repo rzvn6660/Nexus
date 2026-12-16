@@ -24,6 +24,7 @@ import { AuthService, UserProfileResponse } from './services/auth';
 import { HealthResponse } from './types/api';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { setGlobalCurrency } from './utils/formatters';
+import { resolveOrganizationAndBusiness } from './utils/tenantSelection';
 
 export const App: React.FC = () => {
   const [currentRoute, setCurrentRoute] = useState<string>(() => {
@@ -35,6 +36,7 @@ export const App: React.FC = () => {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => AuthService.isAuthenticated());
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
+  const [activeOrgIdState, setActiveOrgIdState] = useState<string | null>(() => AuthService.getActiveOrgId());
   const [activeBusinessIdState, setActiveBusinessIdState] = useState<string | null>(() => AuthService.getActiveBusinessId());
 
   // Synchronize browser popstate (back/forward) and auth events
@@ -107,12 +109,14 @@ export const App: React.FC = () => {
       });
   }, []);
 
-  // Active Business & Role resolution (top-level to ensure hook order stability)
-  const currentOrg = userProfile?.tenants?.[0];
+  // Active Organization, Business & Role resolution (top-level to ensure hook order stability)
+  const resolvedOrgId = activeOrgIdState || AuthService.getActiveOrgId();
   const resolvedBizId = activeBusinessIdState || AuthService.getActiveBusinessId();
-  const activeBiz = currentOrg?.businesses?.find(
-    (b) => b.id === resolvedBizId
-  ) || currentOrg?.businesses?.[0];
+  const { currentOrg, activeBiz } = resolveOrganizationAndBusiness(
+    userProfile?.tenants,
+    resolvedOrgId,
+    resolvedBizId,
+  );
   const activeBusinessName = activeBiz?.name || 'Workspace';
   const userRole = currentOrg?.role || 'owner';
 
@@ -123,15 +127,39 @@ export const App: React.FC = () => {
     }
   }, [activeBiz?.currency]);
 
-  const handleSwitchBusiness = useCallback((bizId: string) => {
-    AuthService.setActiveBusinessId(bizId);
-    setActiveBusinessIdState(bizId);
+  const handleSwitchOrganization = useCallback((orgId: string) => {
+    const targetOrg = userProfile?.tenants?.find((t) => t.organization_id === orgId);
+    if (!targetOrg) return;
+    AuthService.setActiveOrgId(targetOrg.organization_id);
+    setActiveOrgIdState(targetOrg.organization_id);
+    const nextBiz = targetOrg.businesses?.[0];
+    if (nextBiz) {
+      AuthService.setActiveBusinessId(nextBiz.id);
+      AuthService.setActiveBusinessName(nextBiz.name);
+      setActiveBusinessIdState(nextBiz.id);
+    } else {
+      AuthService.setActiveBusinessId('');
+      AuthService.setActiveBusinessName('');
+      setActiveBusinessIdState(null);
+    }
     loadProfile();
     window.dispatchEvent(new Event('nexus-business-changed'));
-  }, [loadProfile]);
+  }, [loadProfile, userProfile?.tenants]);
+
+  const handleSwitchBusiness = useCallback((bizId: string) => {
+    const orgBusinesses = currentOrg?.businesses || [];
+    const targetBiz = orgBusinesses.find((b) => b.id === bizId);
+    if (!targetBiz) return;
+    AuthService.setActiveBusinessId(targetBiz.id);
+    AuthService.setActiveBusinessName(targetBiz.name);
+    setActiveBusinessIdState(targetBiz.id);
+    loadProfile();
+    window.dispatchEvent(new Event('nexus-business-changed'));
+  }, [currentOrg?.businesses, loadProfile]);
 
   const handleAuthSuccess = () => {
     setIsAuthenticated(true);
+    setActiveOrgIdState(AuthService.getActiveOrgId());
     setActiveBusinessIdState(AuthService.getActiveBusinessId());
     loadProfile();
   };
@@ -139,6 +167,7 @@ export const App: React.FC = () => {
   const handleLogout = () => {
     AuthService.logout();
     setIsAuthenticated(false);
+    setActiveOrgIdState(null);
     setActiveBusinessIdState(null);
     setUserProfile(null);
     handleNavigate('/login');
@@ -301,6 +330,9 @@ export const App: React.FC = () => {
       businesses={currentOrg?.businesses || []}
       activeBusinessId={activeBiz?.id}
       onSwitchBusiness={handleSwitchBusiness}
+      organizations={userProfile?.tenants || []}
+      activeOrganizationId={currentOrg?.organization_id}
+      onSwitchOrganization={handleSwitchOrganization}
     >
       <ErrorBoundary key={activeBiz?.id || resolvedBizId || 'default'} fallbackTitle="NEXUS Workspace Diagnostic">
         {renderActivePage()}

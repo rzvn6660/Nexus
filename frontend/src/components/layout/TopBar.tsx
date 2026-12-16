@@ -31,6 +31,14 @@ interface TopBarProps {
   businesses?: Array<{ id: string; name: string }>;
   activeBusinessId?: string;
   onSwitchBusiness?: (businessId: string) => void;
+  organizations?: Array<{
+    organization_id: string;
+    organization_name: string;
+    role: string;
+    businesses?: Array<{ id: string; name: string; currency?: string }>;
+  }>;
+  activeOrganizationId?: string;
+  onSwitchOrganization?: (organizationId: string) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -46,6 +54,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   businesses = [],
   activeBusinessId,
   onSwitchBusiness,
+  organizations = [],
+  activeOrganizationId,
+  onSwitchOrganization,
 }) => {
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -314,12 +325,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Active Workspace Switcher & User Profile */}
         <div className="relative flex items-center pl-1 border-l border-surface-elevated/80" ref={workspaceMenuRef}>
-          {businesses.length > 1 ? (
+          {organizations.length > 1 || businesses.length > 1 ? (
             <div>
               <button
+                data-testid="workspace-switcher-btn"
                 onClick={() => setWorkspaceMenuOpen(!workspaceMenuOpen)}
                 className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-surface/80 hover:bg-surface-elevated border border-surface-elevated text-xs transition-all"
-                title="Switch Active Business Workspace"
+                title="Switch Active Organization or Business Workspace"
                 aria-expanded={workspaceMenuOpen}
                 aria-haspopup="true"
               >
@@ -332,16 +344,59 @@ export const TopBar: React.FC<TopBarProps> = ({
 
               {/* Workspace Switcher Dropdown */}
               {workspaceMenuOpen && (
-                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-surface border border-surface-highlight shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+                <div
+                  data-testid="workspace-switcher-menu"
+                  className="absolute right-0 mt-2 w-72 rounded-2xl bg-surface border border-surface-highlight shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-100"
+                >
+                  {organizations.length > 1 && (
+                    <div className="mb-1 pb-1 border-b border-surface-highlight/60">
+                      <div className="px-3 py-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider font-sans">
+                        Switch Organization
+                      </div>
+                      <div className="py-1 max-h-40 overflow-y-auto space-y-0.5">
+                        {organizations.map((org) => {
+                          const isOrgSelected = org.organization_id === activeOrganizationId;
+                          const primaryCurrency = org.businesses?.[0]?.currency;
+                          return (
+                            <button
+                              key={org.organization_id}
+                              data-testid={`org-switch-${org.organization_id}`}
+                              onClick={() => {
+                                if (onSwitchOrganization) {
+                                  onSwitchOrganization(org.organization_id);
+                                }
+                                setWorkspaceMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left transition-all ${
+                                isOrgSelected
+                                  ? 'bg-cyan-950/60 text-cyan-400 font-semibold border border-cyan-500/30'
+                                  : 'text-slate-300 hover:text-white hover:bg-surface-elevated'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate">{org.organization_name}</div>
+                                <div className="text-[10px] text-slate-400 font-mono">
+                                  {org.role}
+                                  {primaryCurrency ? ` · ${primaryCurrency}` : ''}
+                                </div>
+                              </div>
+                              {isOrgSelected && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <div className="px-3 py-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider font-sans border-b border-surface-highlight/60">
                     Switch Business Workspace
                   </div>
                   <div className="py-1 max-h-48 overflow-y-auto space-y-0.5">
                     {businesses.map((b) => {
-                      const isSelected = b.id === activeBusinessId || b.name === activeBusinessName;
+                      const isSelected = b.id === activeBusinessId;
                       return (
                         <button
                           key={b.id}
+                          data-testid={`biz-switch-${b.id}`}
                           onClick={() => {
                             if (onSwitchBusiness) {
                               onSwitchBusiness(b.id);

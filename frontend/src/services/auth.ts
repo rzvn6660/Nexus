@@ -6,6 +6,7 @@
  */
 
 import { apiRequest } from './api';
+import { resolveOrganizationAndBusiness } from '../utils/tenantSelection';
 
 export interface UserIdentity {
   id: string;
@@ -189,15 +190,17 @@ export const AuthService = {
   async getMe(): Promise<UserProfileResponse> {
     const profile = await apiRequest<UserProfileResponse>('/api/v1/auth/me');
     if (profile.tenants && profile.tenants.length > 0) {
-      const activeBiz = this.getActiveBusinessId();
-      const allBiz = profile.tenants.flatMap((t) => t.businesses);
-      const match = allBiz.find((b) => b.id === activeBiz);
-      if (match) {
-        this.setActiveBusinessName(match.name);
-      } else if (allBiz.length > 0) {
-        this.setActiveBusinessId(allBiz[0].id);
-        this.setActiveBusinessName(allBiz[0].name);
-        this.setActiveOrgId(profile.tenants[0].organization_id);
+      const { currentOrg, activeBiz } = resolveOrganizationAndBusiness(
+        profile.tenants,
+        this.getActiveOrgId(),
+        this.getActiveBusinessId(),
+      );
+      if (currentOrg) {
+        this.setActiveOrgId(currentOrg.organization_id);
+      }
+      if (activeBiz) {
+        this.setActiveBusinessId(activeBiz.id);
+        this.setActiveBusinessName(activeBiz.name);
       }
       if (profile.user) {
         localStorage.setItem(USER_CACHE_KEY, JSON.stringify(profile.user));

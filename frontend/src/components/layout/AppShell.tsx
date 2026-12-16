@@ -16,6 +16,14 @@ interface AppShellProps {
   businesses?: Array<{ id: string; name: string }>;
   activeBusinessId?: string;
   onSwitchBusiness?: (businessId: string) => void;
+  organizations?: Array<{
+    organization_id: string;
+    organization_name: string;
+    role: string;
+    businesses?: Array<{ id: string; name: string; currency?: string }>;
+  }>;
+  activeOrganizationId?: string;
+  onSwitchOrganization?: (organizationId: string) => void;
 }
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -30,6 +38,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   businesses,
   activeBusinessId,
   onSwitchBusiness,
+  organizations,
+  activeOrganizationId,
+  onSwitchOrganization,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -85,6 +96,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           businesses={businesses}
           activeBusinessId={activeBusinessId}
           onSwitchBusiness={onSwitchBusiness}
+          organizations={organizations}
+          activeOrganizationId={activeOrganizationId}
+          onSwitchOrganization={onSwitchOrganization}
         />
 
         {/* Primary Content Container: Independent Vertical Scrolling with Contained Layout */}
