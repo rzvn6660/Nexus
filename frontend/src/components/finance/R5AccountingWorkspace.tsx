@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { FinanceIntelligenceService } from '../../services/financeIntelligence';
+import { AuthService } from '../../services/auth';
 
 export type R5AccountingTab = 'opening_balances' | 'bank_reconciliation' | 'tax_fx';
 
@@ -33,6 +34,11 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
 
   // Opening Balances state
   const [legacyStatus, setLegacyStatus] = useState<Record<string, any> | null>(null);
+  const [businessMeta, setBusinessMeta] = useState<{ name: string; currency: string; role: string } | null>(null);
+  const [coaCutoverDate, setCoaCutoverDate] = useState<string>('2027-01-01');
+  const [initCoaModalOpen, setInitCoaModalOpen] = useState<boolean>(false);
+  const [initCoaBusy, setInitCoaBusy] = useState<boolean>(false);
+  const [initCoaResult, setInitCoaResult] = useState<Record<string, any> | null>(null);
   const [obBatches, setObBatches] = useState<Array<Record<string, any>>>([]);
   const [obDate, setObDate] = useState<string>('2026-01-01');
   const [obCurrency, setObCurrency] = useState<string>('AED');
@@ -122,12 +128,28 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
       }
 
       if (activeTab === 'opening_balances') {
-        const [batches, cutover] = await Promise.all([
+        const [batches, cutover, me] = await Promise.all([
           FinanceIntelligenceService.listOpeningBalanceBatches(businessId),
           FinanceIntelligenceService.getLegacyCutoverStatus(businessId).catch(() => null),
+          AuthService.getMe().catch(() => null),
         ]);
         setObBatches(batches);
         setLegacyStatus(cutover);
+        if (me?.tenants) {
+          const matchedTenant = me.tenants.find((t) =>
+            t.businesses.some((b) => b.id === businessId)
+          );
+          const matchedBiz = matchedTenant?.businesses.find((b) => b.id === businessId);
+          if (matchedTenant && matchedBiz) {
+            setBusinessMeta({
+              name: matchedBiz.name,
+              currency: (matchedBiz.currency || 'AED').toUpperCase(),
+              role: matchedTenant.role,
+            });
+          } else {
+            setBusinessMeta(null);
+          }
+        }
       } else if (activeTab === 'bank_reconciliation') {
         const accts = await FinanceIntelligenceService.listBankAccounts(businessId);
         setBankAccounts(accts);
@@ -160,6 +182,35 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
   useEffect(() => {
     loadTab();
   }, [loadTab]);
+
+  const isOwner = businessMeta?.role === 'owner';
+
+  const handleConfirmInitializeCoa = async () => {
+    if (initCoaBusy || !isOwner || !businessId || !coaCutoverDate) return;
+    setInitCoaBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await FinanceIntelligenceService.initializeLegacyCoa(businessId, {
+        cutover_date: coaCutoverDate,
+      });
+      setInitCoaResult(res);
+      setInitCoaModalOpen(false);
+      setNotice(
+        `Chart of Accounts initialized (${res.coa_accounts_count ?? 0} accounts) for period ${res.period_code ?? coaCutoverDate}.`
+      );
+      await loadTab();
+    } catch (err: any) {
+      setInitCoaModalOpen(false);
+      setError(
+        err?.data?.detail ||
+          err?.message ||
+          'Failed to initialize Chart of Accounts.'
+      );
+    } finally {
+      setInitCoaBusy(false);
+    }
+  };
 
   const handleCreateObBatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -282,6 +333,119 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
               )}
             </div>
           )}
+
+          {/* Chart of Accounts Initialization */}
+          <div
+            data-testid="init-coa-panel"
+            className="p-5 rounded-xl bg-surface border border-surface-elevated space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                  <Landmark className="w-4 h-4 text-cyan-400" />
+                  Initialize Chart of Accounts
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Business: <span className="text-slate-200 font-medium">{businessMeta?.name || businessId}</span>
+                  {' · '}Currency: <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
+                  {' · '}Existing COA Accounts: <span className="font-mono text-slate-200">{coaAccounts.length}</span>
+                </p>
+              </div>
+              <div className="flex items-end gap-3 text-xs">
+                <div>
+                  <label htmlFor="coa-cutover-date" className="block text-slate-400 mb-1">
+                    Cutover Date
+                  </label>
+                  <input
+                    id="coa-cutover-date"
+                    data-testid="coa-cutover-date-input"
+                    type="date"
+                    value={coaCutoverDate}
+                    onChange={(e) => setCoaCutoverDate(e.target.value)}
+                    disabled={!isOwner || initCoaBusy}
+                    className="bg-void border border-surface-elevated rounded-lg px-2.5 py-1.5 text-slate-100 font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="init-coa-btn"
+                  disabled={!isOwner || initCoaBusy || !coaCutoverDate}
+                  onClick={() => setInitCoaModalOpen(true)}
+                  className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold flex items-center gap-2"
+                >
+                  <Landmark className="w-3.5 h-3.5" />
+                  {initCoaBusy ? 'Initializing...' : 'Initialize Chart of Accounts'}
+                </button>
+              </div>
+            </div>
+            {!isOwner && (
+              <p className="text-xs text-amber-300">
+                Owner role required to initialize the Chart of Accounts.
+              </p>
+            )}
+            {initCoaResult && (
+              <div
+                data-testid="init-coa-result"
+                className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 font-mono"
+              >
+                Initialized {initCoaResult.coa_accounts_count} account(s) | Period: {initCoaResult.period_code} | Currency: {businessMeta?.currency || 'AED'}
+              </div>
+            )}
+          </div>
+
+          {initCoaModalOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="init-coa-dialog-title"
+              data-testid="init-coa-confirm-dialog"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            >
+              <div className="w-full max-w-md rounded-2xl bg-surface border border-surface-elevated p-6 space-y-4 shadow-2xl">
+                <h4 id="init-coa-dialog-title" className="text-base font-semibold text-white">
+                  Confirm Chart of Accounts Initialization
+                </h4>
+                <div className="text-xs text-slate-300 space-y-1.5 bg-void/70 p-3 rounded-lg border border-surface-elevated">
+                  <div>
+                    <span className="text-slate-400">Business:</span>{' '}
+                    <span className="text-white font-medium">{businessMeta?.name || businessId}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Currency:</span>{' '}
+                    <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Cutover Date:</span>{' '}
+                    <span className="font-mono text-white">{coaCutoverDate}</span>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-400">
+                  This will seed the default Chart of Accounts and open the cutover accounting period. No opening balance batches or journal entries will be created.
+                </p>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    data-testid="init-coa-cancel-btn"
+                    disabled={initCoaBusy}
+                    onClick={() => setInitCoaModalOpen(false)}
+                    className="px-3.5 py-1.5 rounded-lg border border-surface-elevated text-xs text-slate-300 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="init-coa-confirm-btn"
+                    disabled={initCoaBusy}
+                    onClick={handleConfirmInitializeCoa}
+                    className="px-4 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs text-white font-semibold"
+                  >
+                    {initCoaBusy ? 'Initializing...' : 'Confirm & Initialize'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <form
             onSubmit={handleCreateObBatch}
             className="p-5 rounded-xl bg-surface border border-surface-elevated space-y-4"

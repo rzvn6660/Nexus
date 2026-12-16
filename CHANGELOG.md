@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-16
+- `frontend/src/components/finance/R5AccountingWorkspace.tsx`: Added Owner-only `Initialize Chart of Accounts` action with confirmation dialog, `2027-01-01` default cutover date, duplicate-submission guard, and automatic accounting state refresh in the Opening Balances tab.
+
 ## 2026-12-14
 - `backend/tests/test_config.py`, `backend/tests/test_postgres_integration_phase30.py`: Updated expected Alembic migration head assertions from `041_finance_ws1_fx_tax_accruals` to `042_commercial_and_purchasing_workflows` (WP-5A.1).
 - `backend/app/models/finance/commercial.py`, `backend/app/models/finance/__init__.py`, `backend/alembic/versions/042_commercial_and_purchasing_workflows.py`, `backend/app/services/finance/commercial_service.py`, `backend/app/api/v1/endpoints/commercial.py`, `backend/app/api/v1/api.py`, `backend/tests/test_wp4e_commercial_and_purchasing.py`, `backend/tests/e2e/test_wp4e_commercial_e2e.py`, `frontend/src/services/financeIntelligence.ts`, `frontend/src/components/finance/CommercialPurchasingWorkspace.tsx`, `frontend/src/components/finance/CommercialPurchasingWorkspace.test.ts`, `frontend/src/pages/FinanceBrainPage.tsx`: Implemented Customer Quotations, Sales Orders, Purchase Orders, Goods Receipt Notes (partial/full), Three-Way Matching, and non-destructive Migration `042` with conversion safeguards and RBAC/SoD enforcement (WP-4E).
