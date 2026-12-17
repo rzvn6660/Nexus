@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-17
+- `frontend/src/utils/financialTruthfulness.ts`, `frontend/src/utils/financialTruthfulness.test.ts`, `frontend/src/pages/FinanceBrainPage.tsx`, `frontend/src/components/finance/R5AccountingWorkspace.tsx`: Removed hardcoded fallback figures (`105,600.00`, `82.50`, `HEALTHY`, `68,400.00`) from Finance Overview, preserved genuine zeroes, and separated COA `loading`, `loaded_empty`, `loaded`, and `error` states (WP-12A).
+
 ## 2026-12-16
 - `frontend/src/utils/tenantSelection.ts`, `frontend/src/utils/tenantSelection.test.ts`, `frontend/src/services/auth.ts`, `frontend/src/App.tsx`, `frontend/src/components/layout/AppShell.tsx`, `frontend/src/components/layout/TopBar.tsx`: Added multi-organization resolution (`resolveOrganizationAndBusiness`) and TopBar organization switcher so multi-org users can switch organizations and businesses safely without always defaulting to `tenants[0]`.
 - `frontend/src/components/finance/R5AccountingWorkspace.tsx`: Added Owner-only `Initialize Chart of Accounts` action with confirmation dialog, `2027-01-01` default cutover date, duplicate-submission guard, and automatic accounting state refresh in the Opening Balances tab.

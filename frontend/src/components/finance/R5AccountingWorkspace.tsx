@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { FinanceIntelligenceService } from '../../services/financeIntelligence';
 import { AuthService } from '../../services/auth';
+import { type CoaLoadState, formatCoaStatusLabel } from '../../utils/financialTruthfulness';
 
 export type R5AccountingTab = 'opening_balances' | 'bank_reconciliation' | 'tax_fx';
 
@@ -31,6 +32,8 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
 
   // Shared COA
   const [coaAccounts, setCoaAccounts] = useState<Array<Record<string, any>>>([]);
+  const [coaLoadState, setCoaLoadState] = useState<CoaLoadState>('loading');
+  const [coaError, setCoaError] = useState<string | null>(null);
 
   // Opening Balances state
   const [legacyStatus, setLegacyStatus] = useState<Record<string, any> | null>(null);
@@ -115,10 +118,13 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
   const loadTab = useCallback(async () => {
     if (!businessId) return;
     setError(null);
+    setCoaError(null);
+    setCoaLoadState('loading');
     setBusy(true);
     try {
       const coa = await FinanceIntelligenceService.listChartOfAccounts(businessId);
       setCoaAccounts(coa);
+      setCoaLoadState(coa.length === 0 ? 'loaded_empty' : 'loaded');
       if (!obDebitAcct && coa.length > 0) {
         const cash = coa.find((a) => a.account_code === '1020') || coa[0];
         const eq = coa.find((a) => a.account_code === '3200') || coa[coa.length - 1];
@@ -173,7 +179,10 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
         setTaxKeys(keys);
       }
     } catch (err: any) {
-      setError(err?.message || 'Failed to load accounting workspace data.');
+      const msg = err?.data?.detail || err?.message || 'Failed to load accounting workspace data.';
+      setCoaLoadState('error');
+      setCoaError(msg);
+      setError(msg);
     } finally {
       setBusy(false);
     }
@@ -348,7 +357,10 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 <p className="text-xs text-slate-400 mt-1">
                   Business: <span className="text-slate-200 font-medium">{businessMeta?.name || businessId}</span>
                   {' · '}Currency: <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
-                  {' · '}Existing COA Accounts: <span className="font-mono text-slate-200">{coaAccounts.length}</span>
+                  {' · '}
+                  <span data-testid="coa-status-label" className="font-mono text-slate-200">
+                    {formatCoaStatusLabel(coaLoadState, coaAccounts.length, coaError)}
+                  </span>
                 </p>
               </div>
               <div className="flex items-end gap-3 text-xs">

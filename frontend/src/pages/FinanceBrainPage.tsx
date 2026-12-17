@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { R5AccountingWorkspace } from '../components/finance/R5AccountingWorkspace';
 import { getActiveBusinessId } from '../utils/activeBusiness';
+import { formatOverviewMetrics } from '../utils/financialTruthfulness';
 import {
   GLFinancialStatementsWorkspace,
   GLReportTab,
@@ -125,6 +126,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
   const [activeTab, setActiveTab] = useState<FinanceTab>(resolveTabFromUrl);
   const [initialGLReport] = useState<GLReportTab>(resolveGLReportFromUrl);
   const [loading, setLoading] = useState<boolean>(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   // Date range filters
   const [startDate, setStartDate] = useState<string>('2026-01-01');
@@ -151,9 +153,11 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
   const loadInitialData = useCallback(async () => {
     if (!businessId) {
       setLoading(false);
+      setOverviewError(null);
       return;
     }
     setLoading(true);
+    setOverviewError(null);
     try {
       // 1. Radar
       const r = await FinanceIntelligenceService.getHealthRadar(businessId, {
@@ -185,7 +189,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       setQualityGate(qg);
     } catch (err: any) {
       console.warn('Finance Brain data notice:', err);
-      // Fallback to synthetic preview state if backend is initializing
+      setOverviewError(err?.data?.detail || err?.message || 'Unable to load financial overview data.');
     } finally {
       setLoading(false);
     }
@@ -463,8 +467,32 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       {/* ==================================================================== */}
       {/* TAB 1: CFO OVERVIEW */}
       {/* ==================================================================== */}
-      {activeTab === 'overview' && (
+      {activeTab === 'overview' && (() => {
+        const overviewMetrics = formatOverviewMetrics({
+          radarData,
+          wcData,
+          cashForecast,
+          currency: 'AED',
+        });
+        return (
         <div className="space-y-6">
+          {loading && !radarData && !wcData && !cashForecast && (
+            <div
+              data-testid="finance-overview-loading"
+              className="p-3 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300"
+            >
+              Loading financial overview metrics...
+            </div>
+          )}
+          {overviewError && (
+            <div
+              data-testid="finance-overview-error"
+              className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Financial overview unavailable: {overviewError}</span>
+            </div>
+          )}
           {/* Health Score Banner */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="p-5 rounded-xl bg-surface border border-surface-elevated flex flex-col justify-between">
@@ -473,13 +501,15 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
               </span>
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="text-3xl font-extrabold text-slate-100">
-                  {radarData?.overall_health_score || '82.50'}
+                  {overviewMetrics.healthScoreDisplay}
                 </span>
-                <span className="text-xs text-slate-400">/ 100</span>
+                {overviewMetrics.healthScoreDisplay !== 'Unavailable' && (
+                  <span className="text-xs text-slate-400">/ 100</span>
+                )}
               </div>
               <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-400">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Status: {radarData?.overall_status || 'HEALTHY'}</span>
+                <span>Status: {overviewMetrics.healthStatusDisplay}</span>
               </div>
             </div>
 
@@ -489,11 +519,11 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
               </span>
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-slate-100">
-                  AED {wcData ? Number(wcData.net_working_capital).toLocaleString(undefined, { minimumFractionDigits: 2 }) : '105,600.00'}
+                  {overviewMetrics.nwcDisplay}
                 </span>
               </div>
               <div className="mt-2 text-xs text-slate-400">
-                DSO: {wcData?.dso_days || '35.0'}d | DPO: {wcData?.dpo_days || '30.0'}d
+                DSO: {overviewMetrics.dsoDisplay} | DPO: {overviewMetrics.dpoDisplay}
               </div>
             </div>
 
@@ -503,12 +533,12 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
               </span>
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-slate-100">
-                  AED {cashForecast ? Number(cashForecast.ending_cash).toLocaleString(undefined, { minimumFractionDigits: 2 }) : '68,400.00'}
+                  {overviewMetrics.endingCashDisplay}
                 </span>
               </div>
-              <div className="mt-2 text-xs text-emerald-400 flex items-center gap-1">
+              <div className="mt-2 text-xs text-slate-400 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Sufficient buffer above minimum</span>
+                <span>{cashForecast ? 'Projected 13-week closing cash' : 'Cash forecast unavailable'}</span>
               </div>
             </div>
 
@@ -585,11 +615,10 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
               Executive Findings & Evidence Synthesis
             </h3>
             <div className="space-y-2.5">
-              {(radarData?.summary_findings || [
-                'Overall CFO health rating is HEALTHY (82.50/100).',
-                'Robust operating margins supporting sustained capital reinvestment.',
-                'Cash conversion cycle of 65 days warrants receivables acceleration review.',
-              ]).map((finding, idx) => (
+              {(radarData?.summary_findings && radarData.summary_findings.length > 0
+                ? radarData.summary_findings
+                : ['Financial diagnostic findings are currently unavailable.']
+              ).map((finding, idx) => (
                 <div key={idx} className="flex items-start gap-2.5 text-xs text-slate-300">
                   <ChevronRight className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                   <span>{finding}</span>
@@ -620,12 +649,12 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
                 {[
                   {
                     q: '1. What is happening financially?',
-                    a: `Financial health status is ${radarData?.overall_status || 'HEALTHY'} (${radarData?.overall_health_score || '82.50'}/100) with AED ${wcData ? Number(wcData.net_working_capital).toLocaleString() : '105,600.00'} net working capital.`,
+                    a: `Financial health status is ${overviewMetrics.healthStatusDisplay} (${overviewMetrics.healthScoreDisplay}${overviewMetrics.healthScoreDisplay !== 'Unavailable' ? '/100' : ''}) with ${overviewMetrics.nwcDisplay} net working capital.`,
                     tab: 'health_radar',
                   },
                   {
                     q: '2. What changed?',
-                    a: `DSO stands at ${wcData?.dso_days || '35.0'} days; past-due receivables stand at AED ${wcData ? Number(wcData.ar_past_due_balance).toLocaleString() : '0.00'}.`,
+                    a: `DSO stands at ${overviewMetrics.dsoDisplay}; past-due receivables stand at ${overviewMetrics.arPastDueDisplay}.`,
                     tab: 'working_capital',
                   },
                   {
@@ -640,7 +669,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
                   },
                   {
                     q: '5. What could happen next?',
-                    a: `13-week cash forecast projects ending cash balance of AED ${cashForecast ? Number(cashForecast.ending_cash).toLocaleString() : '68,400.00'}.`,
+                    a: `13-week cash forecast projects ending cash balance of ${overviewMetrics.endingCashDisplay}.`,
                     tab: 'cash_forecast',
                   },
                   {
@@ -687,7 +716,8 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ==================================================================== */}
       {/* TAB 2: FINANCIAL HEALTH RADAR */}
