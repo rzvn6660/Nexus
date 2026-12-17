@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { NotificationChannelHub } from '../components/settings/NotificationChannelHub';
+import { TeamMembersPanel } from '../components/settings/TeamMembersPanel';
 import { AuthService, UserProfileResponse } from '../services/auth';
 import {
   listPulseRecipients,
@@ -46,7 +47,7 @@ import {
 
 interface SettingsPageProps {
   onNavigate: (route: string) => void;
-  initialTab?: 'appearance' | 'channels' | 'preferences' | 'recipients' | 'security' | 'business' | 'system';
+  initialTab?: 'appearance' | 'channels' | 'preferences' | 'recipients' | 'security' | 'business' | 'team' | 'system';
 }
 
 type SettingsTab =
@@ -56,6 +57,7 @@ type SettingsTab =
   | 'recipients'
   | 'security'
   | 'business'
+  | 'team'
   | 'system';
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
@@ -221,6 +223,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     { id: 'recipients', label: 'Authorized Recipients', icon: <Users className="w-4 h-4" />, badge: `${recipients.length}` },
     { id: 'security', label: 'Account & Security', icon: <Shield className="w-4 h-4" /> },
     { id: 'business', label: 'Business & Workspace', icon: <Building className="w-4 h-4" /> },
+    { id: 'team', label: 'Team & Members', icon: <UserCheck className="w-4 h-4" /> },
     { id: 'system', label: 'System Information', icon: <Server className="w-4 h-4" />, badge: '₹0.00 / mo' },
   ];
 
@@ -991,6 +994,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
           )}
+
+          {activeTab === 'team' && (() => {
+            const storedOrgId =
+              typeof window !== 'undefined' ? window.localStorage.getItem('nexus_org_id') || '' : '';
+            const activeTenant =
+              userProfile?.tenants?.find((t) => t.organization_id === storedOrgId) ??
+              userProfile?.tenants?.[0];
+            return (
+              <TeamMembersPanel
+                organizationId={activeTenant?.organization_id || storedOrgId}
+                organizationName={activeTenant?.organization_name || 'Active Organization'}
+                currentUserId={userProfile?.user?.id || ''}
+                currentUserRole={activeTenant?.role || ''}
+              />
+            );
+          })()}
         </div>
       </div>
     </div>

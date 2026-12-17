@@ -1,6 +1,9 @@
 # Changelog
 
 ## 2026-12-17
+- `backend/app/api/v1/endpoints/organizations.py`, `backend/app/api/v1/api.py`, `backend/tests/test_wp14b_org_memberships.py`, `frontend/src/services/organizations.ts`, `frontend/src/components/settings/TeamMembersPanel.tsx`, `frontend/src/components/settings/TeamMembersPanel.test.ts`, `frontend/src/pages/SettingsPage.tsx`, `docs/operations/WP-14B_IMPLEMENTATION_REPORT.md`: Added organization membership management API and Settings Team & Members UI with strict owner/admin RBAC, last-owner protection, self-elevation prevention, and audit logging (WP-14B).
+- `docs/operations/WP-14A_INTERNAL_PILOT_READINESS_ASSESSMENT.md`: Added WP-14A read-only internal pilot readiness gap assessment and prioritized P0-P3 roadmap.
+- `docs/operations/WP-13.3_VIEWER_ACCEPTANCE.md`: Added WP-13.3 staging Viewer-role provisioning and read-only permission acceptance report.
 - `backend/tests/test_redis_lifecycle_phase31b.py`, `docs/operations/WP-13.2A_IMPLEMENTATION_REPORT.md`: Updated `test_bounded_socket_timeouts_configured` to assert the WP-12B bounded Redis retry and health-check configuration (WP-13.2A.2).
 - `backend/app/api/v1/endpoints/commercial.py`, `backend/app/services/finance/commercial_service.py`, `frontend/src/services/financeIntelligence.ts`, `frontend/src/components/finance/CommercialPurchasingWorkspace.tsx`, `backend/tests/test_wp13_2a_quotation_editing.py`, `frontend/src/components/finance/CommercialPurchasingWorkspace.test.ts`, `docs/operations/WP-13.2A_IMPLEMENTATION_REPORT.md`: Implemented and hardened DRAFT customer quotation editing (`PATCH /{business_id}/quotations/{quotation_id}`, 3-char currency validation, RBAC/status gating, total recalculation, audit logging, and regression tests) plus frontend edit UI (WP-13.2A / WP-13.2A.1).
 - `docs/operations/WP-13_INTERNAL_PILOT_ACCEPTANCE.md`: Added WP-13 internal pilot functional acceptance report on staging commit `76f5a05`.

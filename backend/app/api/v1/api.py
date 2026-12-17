@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends
 
 from app.api.v1.endpoints import (
     agent,
-    analytics,
     analyst,
+    analytics,
     auth,
     bi,
     businesses,
@@ -23,6 +23,7 @@ from app.api.v1.endpoints import (
     knowledge,
     merchant_onboarding,
     onboarding,
+    organizations,
     pulse,
     semantic,
 )
@@ -33,6 +34,7 @@ api_v1_router = APIRouter(dependencies=[Depends(verify_api_key)])
 
 api_v1_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_v1_router.include_router(onboarding.router, prefix="/onboarding", tags=["onboarding"])
+api_v1_router.include_router(organizations.router, prefix="/organizations", tags=["organizations"])
 api_v1_router.include_router(businesses.router, prefix="/businesses", tags=["businesses"])
 api_v1_router.include_router(gateway.router, prefix="/gateway", tags=["gateway"])
 api_v1_router.include_router(health.router, prefix="/health", tags=["health"])
