@@ -31,6 +31,21 @@ class InvoiceCreate(BaseModel):
     invoice_number: Optional[str] = None
 
 
+class InvoiceUpdate(BaseModel):
+    customer_id: Optional[int] = None
+    invoice_date: Optional[date] = None
+    due_date: Optional[date] = None
+    payment_terms: Optional[str] = None
+    currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
+    discount_amount: Optional[Decimal] = Field(default=None, ge=0)
+    notes: Optional[str] = None
+    lines: Optional[List[InvoiceLineCreate]] = Field(default=None, min_length=1)
+
+
+class InvoiceCancelReverseRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
 class InvoiceResponse(BaseModel):
     id: str
     business_id: str

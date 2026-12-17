@@ -39,8 +39,10 @@ from app.schemas.finance import (
     FixedAssetCreate,
     FixedAssetResponse,
     InventoryMovementResponse,
+    InvoiceCancelReverseRequest,
     InvoiceCreate,
     InvoiceResponse,
+    InvoiceUpdate,
     MultiBillPaymentAllocateRequest,
     MultiInvoicePaymentAllocateRequest,
     PaymentCreate,
@@ -116,6 +118,7 @@ from app.services.finance.purchases_and_expenses_service import (
 )
 from app.services.finance.receivables_service import (
     ReceivablesError,
+    ReceivablesNotFoundError,
     ReceivablesService,
 )
 from app.services.finance.tax_and_fx_service import (
@@ -199,6 +202,195 @@ def create_sales_invoice(
         )
         db.commit()
         return inv
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/invoices/{invoice_id}")
+def get_sales_invoice_detail(
+    business_id: str,
+    invoice_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Retrieve individual invoice details, lines, payment allocations, and audit history."""
+    inv = db.get(Invoice, invoice_id)
+    if not inv or inv.business_id != business_id:
+        raise HTTPException(status_code=404, detail="Invoice not found.")
+    customer = db.get(Customer, inv.customer_id)
+    direct_payments = db.execute(
+        select(InvoicePayment)
+        .where(InvoicePayment.business_id == business_id, InvoicePayment.invoice_id == inv.id)
+        .order_by(InvoicePayment.payment_date.asc())
+    ).scalars().all()
+    payments_out = [
+        {
+            "payment_id": pmt.id,
+            "payment_number": pmt.payment_number,
+            "payment_date": pmt.payment_date.isoformat(),
+            "payment_method": pmt.payment_method,
+            "allocated_amount": str(pmt.amount),
+            "status": pmt.status,
+            "currency": inv.currency,
+        }
+        for pmt in direct_payments
+    ]
+    audits = db.execute(
+        select(FinancialAuditEvent)
+        .where(
+            FinancialAuditEvent.business_id == business_id,
+            FinancialAuditEvent.target_entity == "Invoice",
+            FinancialAuditEvent.target_id == inv.id,
+        )
+        .order_by(FinancialAuditEvent.created_at.asc())
+    ).scalars().all()
+    return {
+        "id": inv.id,
+        "business_id": inv.business_id,
+        "customer_id": inv.customer_id,
+        "customer_name": customer.name if customer else None,
+        "invoice_number": inv.invoice_number,
+        "invoice_date": inv.invoice_date.isoformat(),
+        "due_date": inv.due_date.isoformat(),
+        "payment_terms": inv.payment_terms,
+        "status": inv.status,
+        "currency": inv.currency,
+        "subtotal": str(inv.subtotal),
+        "discount_amount": str(inv.discount_amount),
+        "tax_amount": str(inv.tax_amount),
+        "total_amount": str(inv.total_amount),
+        "paid_amount": str(inv.amount_paid),
+        "amount_paid": str(inv.amount_paid),
+        "balance_due": str(inv.balance_due),
+        "notes": inv.notes,
+        "journal_entry_id": inv.journal_entry_id,
+        "created_by": inv.created_by,
+        "posted_by": inv.issued_by,
+        "posted_at": inv.issued_at.isoformat() if inv.issued_at else None,
+        "lines": [
+            {
+                "id": ln.id,
+                "line_number": ln.line_number,
+                "product_id": ln.product_id,
+                "description": ln.description,
+                "quantity": str(ln.quantity),
+                "unit_price": str(ln.unit_price),
+                "tax_rate": str(ln.tax_rate),
+                "subtotal": str(ln.subtotal),
+                "tax_amount": str(ln.tax_amount),
+                "line_total": str(ln.total_amount),
+                "account_id": ln.account_id,
+            }
+            for ln in inv.lines
+        ],
+        "payments": payments_out,
+        "audit_events": [
+            {
+                "id": a.id,
+                "event_category": a.event_category,
+                "actor_id": a.actor_id,
+                "actor_role": a.actor_role,
+                "event_timestamp": a.event_timestamp.isoformat() if a.event_timestamp else None,
+                "change_summary": a.change_summary,
+                "rationale": a.rationale,
+            }
+            for a in audits
+        ],
+    }
+
+
+@router.patch("/{business_id}/invoices/{invoice_id}", response_model=InvoiceResponse)
+def update_draft_sales_invoice(
+    business_id: str,
+    invoice_id: str,
+    payload: InvoiceUpdate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Update a DRAFT sales invoice and recalculate totals."""
+    try:
+        fields_set = payload.model_fields_set
+        inv = ReceivablesService.update_draft_invoice(
+            db,
+            business_id,
+            invoice_id,
+            customer_id=payload.customer_id if "customer_id" in fields_set else None,
+            invoice_date=payload.invoice_date if "invoice_date" in fields_set else None,
+            due_date=payload.due_date if "due_date" in fields_set else None,
+            payment_terms=payload.payment_terms if "payment_terms" in fields_set else None,
+            currency=payload.currency if "currency" in fields_set else None,
+            discount_amount=payload.discount_amount if "discount_amount" in fields_set else None,
+            notes=payload.notes if "notes" in fields_set else None,
+            update_notes="notes" in fields_set,
+            lines_data=[l.model_dump() for l in payload.lines] if payload.lines is not None else None,
+            updated_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return inv
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoices/{invoice_id}/cancel", response_model=InvoiceResponse)
+def cancel_draft_sales_invoice(
+    business_id: str,
+    invoice_id: str,
+    payload: InvoiceCancelReverseRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Cancel a DRAFT sales invoice (transitions to VOIDED without GL impact)."""
+    try:
+        inv = ReceivablesService.cancel_draft_invoice(
+            db,
+            business_id,
+            invoice_id,
+            reason=payload.reason,
+            cancelled_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return inv
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except ReceivablesError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/invoices/{invoice_id}/reverse", response_model=InvoiceResponse)
+def reverse_issued_sales_invoice(
+    business_id: str,
+    invoice_id: str,
+    payload: InvoiceCancelReverseRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Reverse an unpaid ISSUED/OVERDUE invoice by posting a GL reversal journal."""
+    try:
+        inv = ReceivablesService.reverse_issued_invoice(
+            db,
+            business_id,
+            invoice_id,
+            reason=payload.reason,
+            reversed_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return inv
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(e))
     except (ReceivablesError, LedgerError, PeriodError) as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -3351,25 +3543,48 @@ def update_product(
 @router.get("/{business_id}/invoices")
 def list_invoices(
     business_id: str,
+    search: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    customer_id: int | None = Query(default=None),
+    sort_by: str = Query(default="invoice_date"),
+    sort_dir: str = Query(default="desc"),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     auth_ctx: FinanceAuthContext = Depends(require_finance_read),
     db: Session = Depends(get_db),
 ) -> Any:
-    rows = (
-        db.execute(
-            select(Invoice)
-            .where(Invoice.business_id == business_id)
-            .order_by(desc(Invoice.invoice_date), desc(Invoice.created_at))
-            .limit(limit)
-        )
-        .scalars()
-        .all()
+    stmt = (
+        select(Invoice, Customer.name)
+        .outerjoin(Customer, Invoice.customer_id == Customer.id)
+        .where(Invoice.business_id == business_id)
     )
+    if status_filter:
+        stmt = stmt.where(Invoice.status == status_filter.strip().upper())
+    if customer_id is not None:
+        stmt = stmt.where(Invoice.customer_id == customer_id)
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(Invoice.invoice_number.ilike(term), Customer.name.ilike(term))
+        )
+    sort_col_map = {
+        "invoice_date": Invoice.invoice_date,
+        "due_date": Invoice.due_date,
+        "total_amount": Invoice.total_amount,
+        "invoice_number": Invoice.invoice_number,
+        "created_at": Invoice.created_at,
+    }
+    sort_col = sort_col_map.get(sort_by, Invoice.invoice_date)
+    order_expr = sort_col.asc() if sort_dir.lower() == "asc" else sort_col.desc()
+    rows = db.execute(
+        stmt.order_by(order_expr, desc(Invoice.created_at)).offset(offset).limit(limit)
+    ).all()
     return [
         {
             "id": r.id,
             "invoice_number": r.invoice_number,
             "customer_id": r.customer_id,
+            "customer_name": cust_name,
             "invoice_date": r.invoice_date.isoformat(),
             "due_date": r.due_date.isoformat(),
             "status": r.status,
@@ -3378,7 +3593,7 @@ def list_invoices(
             "paid_amount": str(r.amount_paid),
             "balance_due": str(r.balance_due),
         }
-        for r in rows
+        for r, cust_name in rows
     ]
 
 

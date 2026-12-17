@@ -1268,4 +1268,74 @@ export const FinanceIntelligenceService = {
       `/api/v1/finance/${businessId}/trial-balance${qs ? `?${qs}` : ''}`
     );
   },
+
+  // Invoice Lifecycle (WP-15)
+  async listInvoicesFiltered(
+    businessId: string,
+    params?: {
+      search?: string;
+      status?: string;
+      customer_id?: number;
+      sort_by?: string;
+      sort_dir?: 'asc' | 'desc';
+      offset?: number;
+      limit?: number;
+    }
+  ): Promise<Array<Record<string, any>>> {
+    const search = new URLSearchParams();
+    if (params?.search) search.set('search', params.search);
+    if (params?.status && params.status !== 'ALL') search.set('status', params.status);
+    if (params?.customer_id !== undefined) search.set('customer_id', String(params.customer_id));
+    if (params?.sort_by) search.set('sort_by', params.sort_by);
+    if (params?.sort_dir) search.set('sort_dir', params.sort_dir);
+    if (params?.offset !== undefined) search.set('offset', String(params.offset));
+    if (params?.limit !== undefined) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return apiRequest<Array<Record<string, any>>>(
+      `/api/v1/finance/${businessId}/invoices${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async getInvoice(businessId: string, invoiceId: string): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoices/${invoiceId}`);
+  },
+
+  async updateDraftInvoice(
+    businessId: string,
+    invoiceId: string,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/invoices/${invoiceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelDraftInvoice(
+    businessId: string,
+    invoiceId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(
+      `/api/v1/finance/${businessId}/invoices/${invoiceId}/cancel`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    );
+  },
+
+  async reverseIssuedInvoice(
+    businessId: string,
+    invoiceId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(
+      `/api/v1/finance/${businessId}/invoices/${invoiceId}/reverse`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    );
+  },
+
+  async getCustomerStatement(businessId: string, customerId: number): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(
+      `/api/v1/finance/${businessId}/customers/${customerId}/statement`
+    );
+  },
 };

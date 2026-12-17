@@ -32,6 +32,7 @@ import {
 } from '../components/finance/GLFinancialStatementsWorkspace';
 import { MasterDataWorkspace } from '../components/finance/MasterDataWorkspace';
 import { CommercialPurchasingWorkspace } from '../components/finance/CommercialPurchasingWorkspace';
+import { InvoiceManagementWorkspace } from '../components/finance/InvoiceManagementWorkspace';
 import {
   OperationalAccountingWorkspace,
   OperationalTab,
@@ -64,6 +65,7 @@ type FinanceTab =
   | 'financial_statements'
   | 'master_data'
   | 'commercial'
+  | 'invoices'
   | 'opening_balances'
   | 'bank_reconciliation'
   | 'tax_fx'
@@ -106,7 +108,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       return 'financial_statements';
     }
     const validTabs: FinanceTab[] = [
-      'overview', 'financial_statements', 'master_data', 'commercial', 'opening_balances', 'bank_reconciliation', 'tax_fx',
+      'overview', 'financial_statements', 'master_data', 'commercial', 'invoices', 'opening_balances', 'bank_reconciliation', 'tax_fx',
       'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
@@ -407,6 +409,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
             { id: 'financial_statements', label: 'Financial Statements (GL)', icon: FileText },
             { id: 'master_data', label: 'Customers & Products', icon: Layers },
             { id: 'commercial', label: 'Commercial & Purchasing', icon: FileCheck },
+            { id: 'invoices', label: 'Invoices & AR', icon: FileText },
             { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
             { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
             { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
@@ -1753,6 +1756,10 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
 
       {activeTab === 'commercial' && (
         <CommercialPurchasingWorkspace businessId={businessId} />
+      )}
+
+      {activeTab === 'invoices' && (
+        <InvoiceManagementWorkspace businessId={businessId} />
       )}
 
       {(activeTab === 'opening_balances' ||

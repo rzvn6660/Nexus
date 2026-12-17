@@ -36,6 +36,10 @@ class ReceivablesError(Exception):
     """Base exception for accounts receivable operations."""
 
 
+class ReceivablesNotFoundError(ReceivablesError):
+    """Raised when a receivables record does not exist in the target business."""
+
+
 class ReceivablesService:
     """
     Core service for managing customer billing, payments, and AR ledger integrity.
@@ -171,6 +175,213 @@ class ReceivablesService:
 
         invoice.lines = line_objs
         invoice.recompute_totals()
+        db.flush()
+        return invoice
+
+    @classmethod
+    def update_draft_invoice(
+        cls,
+        db: Session,
+        business_id: str,
+        invoice_id: str,
+        *,
+        customer_id: int | None = None,
+        invoice_date: date | None = None,
+        due_date: date | None = None,
+        payment_terms: str | None = None,
+        currency: str | None = None,
+        discount_amount: Decimal | None = None,
+        notes: str | None = None,
+        update_notes: bool = False,
+        lines_data: list[dict[str, Any]] | None = None,
+        updated_by: str,
+        actor_role: str = "operator",
+    ) -> Invoice:
+        """Update a DRAFT sales invoice and recalculate totals."""
+        invoice = db.get(Invoice, invoice_id)
+        if not invoice or invoice.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Invoice '{invoice_id}' not found.")
+        if invoice.status != InvoiceStatus.DRAFT.value:
+            raise ReceivablesError(f"Invoice in '{invoice.status}' status cannot be edited.")
+
+        updated_fields: list[str] = []
+        if customer_id is not None:
+            customer = db.get(Customer, customer_id)
+            if not customer or (customer.business_id and customer.business_id != business_id):
+                raise ReceivablesError(f"Customer {customer_id} not found in this business.")
+            invoice.customer_id = customer_id
+            updated_fields.append("customer_id")
+
+        new_inv_date = invoice_date if invoice_date is not None else invoice.invoice_date
+        new_due_date = due_date if due_date is not None else invoice.due_date
+        if new_due_date < new_inv_date:
+            raise ReceivablesError("Due date cannot precede invoice date.")
+        if invoice_date is not None:
+            invoice.invoice_date = invoice_date
+            updated_fields.append("invoice_date")
+        if due_date is not None:
+            invoice.due_date = due_date
+            updated_fields.append("due_date")
+        if payment_terms is not None:
+            invoice.payment_terms = payment_terms
+            updated_fields.append("payment_terms")
+        if currency is not None:
+            curr = currency.strip().upper()
+            if len(curr) != 3:
+                raise ReceivablesError("Currency must be a 3-letter ISO code.")
+            invoice.currency = curr
+            updated_fields.append("currency")
+        if discount_amount is not None:
+            disc = Decimal(str(discount_amount)).quantize(Decimal("0.0001"))
+            if disc < Decimal("0.0000"):
+                raise ReceivablesError("Discount amount cannot be negative.")
+            invoice.discount_amount = disc
+            updated_fields.append("discount_amount")
+        if update_notes:
+            invoice.notes = notes
+            updated_fields.append("notes")
+
+        if lines_data is not None:
+            if not lines_data:
+                raise ReceivablesError("Invoice must have at least one line item.")
+            sales_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_SALES)
+            if not sales_acc:
+                ChartOfAccountsService.seed_default_chart_of_accounts(db, business_id, currency=invoice.currency)
+                sales_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_SALES)
+            for old_line in list(invoice.lines):
+                db.delete(old_line)
+            db.flush()
+            new_lines = []
+            for idx, l in enumerate(lines_data, start=1):
+                if "tax_rate" not in l or l["tax_rate"] is None:
+                    raise ReceivablesError(f"Line {idx}: tax_rate is mandatory.")
+                line = InvoiceLine(
+                    invoice_id=invoice.id,
+                    line_number=idx,
+                    product_id=l.get("product_id"),
+                    description=str(l.get("description") or "").strip() or "Sales Item",
+                    quantity=Decimal(str(l.get("quantity", 1))).quantize(Decimal("0.0001")),
+                    unit_price=Decimal(str(l.get("unit_price", 0))).quantize(Decimal("0.0001")),
+                    tax_rate=Decimal(str(l["tax_rate"])).quantize(Decimal("0.0001")),
+                    account_id=l.get("account_id") or sales_acc.id,
+                )
+                line.calculate_amounts()
+                db.add(line)
+                new_lines.append(line)
+            invoice.lines = new_lines
+            updated_fields.append("lines")
+
+        invoice.recompute_totals()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=updated_by,
+            actor_role=actor_role,
+            event_category="INVOICE_UPDATE",
+            target_entity="Invoice",
+            target_id=invoice.id,
+            change_summary={
+                "invoice_number": invoice.invoice_number,
+                "updated_fields": sorted(updated_fields),
+                "total_amount": str(invoice.total_amount),
+            },
+        )
+        db.flush()
+        return invoice
+
+    @classmethod
+    def cancel_draft_invoice(
+        cls,
+        db: Session,
+        business_id: str,
+        invoice_id: str,
+        *,
+        reason: str,
+        cancelled_by: str,
+        actor_role: str = "operator",
+    ) -> Invoice:
+        """Cancel a DRAFT invoice (transitions to VOIDED without GL impact)."""
+        invoice = db.get(Invoice, invoice_id)
+        if not invoice or invoice.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Invoice '{invoice_id}' not found.")
+        if invoice.status != InvoiceStatus.DRAFT.value:
+            raise ReceivablesError(f"Only DRAFT invoices can be cancelled directly (current: '{invoice.status}').")
+        invoice.status = InvoiceStatus.VOIDED.value
+        invoice.balance_due = Decimal("0.0000")
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=cancelled_by,
+            actor_role=actor_role,
+            event_category="INVOICE_CANCEL",
+            target_entity="Invoice",
+            target_id=invoice.id,
+            change_summary={"invoice_number": invoice.invoice_number, "reason": reason},
+            rationale=reason,
+        )
+        db.flush()
+        return invoice
+
+    @classmethod
+    def reverse_issued_invoice(
+        cls,
+        db: Session,
+        business_id: str,
+        invoice_id: str,
+        *,
+        reason: str,
+        reversed_by: str,
+        actor_role: str,
+    ) -> Invoice:
+        """Reverse an unpaid ISSUED/OVERDUE invoice by posting a GL reversal journal."""
+        invoice = db.get(Invoice, invoice_id)
+        if not invoice or invoice.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Invoice '{invoice_id}' not found.")
+        if invoice.status not in (InvoiceStatus.ISSUED.value, InvoiceStatus.OVERDUE.value):
+            raise ReceivablesError(f"Invoice in '{invoice.status}' status cannot be reversed.")
+        if invoice.amount_paid > Decimal("0.0000"):
+            raise ReceivablesError("Cannot reverse an invoice with recorded payments.")
+        if not invoice.journal_entry_id:
+            raise ReceivablesError("Issued invoice has no linked journal entry to reverse.")
+
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=reversed_by,
+            actor_role=actor_role,
+            record_created_by=invoice.issued_by or invoice.created_by,
+            record_description=f"Reverse Invoice {invoice.invoice_number}",
+            target_entity="Invoice",
+            target_id=invoice.id,
+        )
+
+        _, reversal_entry = LedgerService.reverse_entry(
+            db,
+            business_id=business_id,
+            entry_id=invoice.journal_entry_id,
+            reversal_date=invoice.invoice_date,
+            reason=f"Invoice {invoice.invoice_number} reversed: {reason}",
+            reversed_by=reversed_by,
+            actor_role=actor_role,
+        )
+        invoice.status = InvoiceStatus.VOIDED.value
+        invoice.balance_due = Decimal("0.0000")
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=reversed_by,
+            actor_role=actor_role,
+            event_category="INVOICE_REVERSE",
+            target_entity="Invoice",
+            target_id=invoice.id,
+            change_summary={
+                "invoice_number": invoice.invoice_number,
+                "original_journal_entry_id": invoice.journal_entry_id,
+                "reversal_journal_entry_id": reversal_entry.id,
+                "reason": reason,
+            },
+            rationale=reason,
+        )
         db.flush()
         return invoice
 
