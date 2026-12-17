@@ -13,8 +13,11 @@ from sqlalchemy.orm import Session
 from app.models.finance.account import Account
 from app.models.finance.bank_reconciliation import (
     BankReconciliationAudit,
+    BankReconciliationSession,
+    BankReconciliationSessionStatus,
     BankReconciliationStatus,
     BankStatementImport,
+    BankStatementMatch,
     BankStatementTransaction,
     FinanceBankAccount,
 )
@@ -26,7 +29,10 @@ from app.models.finance.journal import (
 )
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
 from app.services.finance.ledger_service import LedgerService
-from app.services.finance.maker_checker_service import MakerCheckerService
+from app.services.finance.maker_checker_service import (
+    MakerCheckerService,
+    record_financial_audit_event,
+)
 
 
 class BankReconciliationError(ValueError):
@@ -486,6 +492,20 @@ class BankReconciliationService:
         if txn.reconciliation_status != BankReconciliationStatus.MATCHED.value:
             raise BankReconciliationError("Only MATCHED transactions can be unmatched.")
 
+        locked_session = db.execute(
+            select(BankReconciliationSession.id).where(
+                BankReconciliationSession.business_id == business_id,
+                BankReconciliationSession.bank_account_id == txn.bank_account_id,
+                BankReconciliationSession.status == BankReconciliationSessionStatus.APPROVED.value,
+                BankReconciliationSession.statement_start_date <= txn.transaction_date,
+                BankReconciliationSession.statement_end_date >= txn.transaction_date,
+            )
+        ).scalar_one_or_none()
+        if locked_session:
+            raise BankReconciliationError(
+                "Cannot unmatch a transaction belonging to an APPROVED reconciliation close period."
+            )
+
         prev_je = txn.matched_journal_entry_id
         prev_jl = txn.matched_journal_line_id
         txn.reconciliation_status = BankReconciliationStatus.UNMATCHED.value
@@ -493,6 +513,15 @@ class BankReconciliationService:
         txn.matched_journal_line_id = None
         txn.matched_by = None
         txn.matched_at = None
+
+        multi_matches = db.execute(
+            select(BankStatementMatch).where(
+                BankStatementMatch.business_id == business_id,
+                BankStatementMatch.bank_transaction_id == txn.id,
+            )
+        ).scalars().all()
+        for m in multi_matches:
+            db.delete(m)
 
         db.add(
             BankReconciliationAudit(
@@ -688,3 +717,391 @@ class BankReconciliationService:
             "matched_total": str(sum((t.amount for t in matched), Decimal("0.0000"))),
             "unmatched_total": str(sum((t.amount for t in unmatched), Decimal("0.0000"))),
         }
+
+    @classmethod
+    def match_transaction_multi(
+        cls,
+        db: Session,
+        business_id: str,
+        txn_id: str,
+        journal_line_ids: list[str],
+        actor_id: str,
+        actor_role: str,
+    ) -> BankStatementTransaction:
+        """Match 1 bank statement transaction to multiple posted GL journal lines (sum must match)."""
+        if not journal_line_ids:
+            raise BankReconciliationError("At least one journal line ID must be provided.")
+        unique_ids = list(dict.fromkeys(journal_line_ids))
+        txn = db.get(BankStatementTransaction, txn_id)
+        if not txn or txn.business_id != business_id:
+            raise BankReconciliationError("Bank statement transaction not found.")
+        if txn.reconciliation_status != BankReconciliationStatus.UNMATCHED.value:
+            raise BankReconciliationError(f"Transaction is already in '{txn.reconciliation_status}' status.")
+
+        bank_acct = db.get(FinanceBankAccount, txn.bank_account_id)
+        if not bank_acct:
+            raise BankReconciliationError("Bank account not found.")
+
+        total_net = Decimal("0.0000")
+        resolved_lines: list[tuple[JournalEntry, JournalLine, Decimal]] = []
+        for jl_id in unique_ids:
+            jline = db.get(JournalLine, jl_id)
+            if not jline:
+                raise BankReconciliationError(f"Journal line '{jl_id}' not found.")
+            jentry = db.get(JournalEntry, jline.journal_entry_id)
+            if not jentry or jentry.business_id != business_id:
+                raise BankReconciliationError("Journal line does not belong to specified business.")
+            if jentry.status != JournalEntryStatus.POSTED.value:
+                raise BankReconciliationError("Only POSTED journal entries can be reconciled.")
+            if jline.account_id != bank_acct.gl_account_id:
+                raise BankReconciliationError("Journal line does not post to this bank account's GL account.")
+            if jentry.currency.upper() != bank_acct.currency.upper():
+                raise BankReconciliationError("Currency mismatch between bank transaction and journal entry.")
+
+            conflict_single = db.execute(
+                select(BankStatementTransaction.id).where(
+                    BankStatementTransaction.business_id == business_id,
+                    BankStatementTransaction.matched_journal_line_id == jline.id,
+                )
+            ).scalar_one_or_none()
+            conflict_multi = db.execute(
+                select(BankStatementMatch.id).where(
+                    BankStatementMatch.business_id == business_id,
+                    BankStatementMatch.journal_line_id == jline.id,
+                )
+            ).scalar_one_or_none()
+            if conflict_single or conflict_multi:
+                raise BankReconciliationError(f"Journal line '{jline.id}' is already matched.")
+
+            net_amt = (jline.debit_amount - jline.credit_amount).quantize(Decimal("0.0001"))
+            total_net += net_amt
+            resolved_lines.append((jentry, jline, net_amt))
+
+        if total_net != txn.amount:
+            raise BankReconciliationError(
+                f"Multi-match sum ({total_net}) does not equal bank transaction amount ({txn.amount})."
+            )
+
+        txn.reconciliation_status = BankReconciliationStatus.MATCHED.value
+        txn.matched_journal_entry_id = resolved_lines[0][0].id
+        txn.matched_journal_line_id = resolved_lines[0][1].id
+        txn.matched_by = actor_id
+        txn.matched_at = datetime.now(UTC)
+
+        for jentry, jline, net_amt in resolved_lines:
+            db.add(
+                BankStatementMatch(
+                    business_id=business_id,
+                    bank_transaction_id=txn.id,
+                    journal_entry_id=jentry.id,
+                    journal_line_id=jline.id,
+                    matched_amount=net_amt,
+                    matched_by=actor_id,
+                )
+            )
+
+        db.add(
+            BankReconciliationAudit(
+                business_id=business_id,
+                bank_transaction_id=txn.id,
+                action="MATCHED_MULTI",
+                journal_entry_id=resolved_lines[0][0].id,
+                journal_line_id=resolved_lines[0][1].id,
+                actor_id=actor_id,
+                actor_role=actor_role,
+                reason=f"Matched to {len(resolved_lines)} GL lines totaling {total_net}",
+            )
+        )
+        db.flush()
+        return txn
+
+    @classmethod
+    def exclude_transaction(
+        cls,
+        db: Session,
+        business_id: str,
+        txn_id: str,
+        actor_id: str,
+        actor_role: str,
+        reason: str,
+    ) -> BankStatementTransaction:
+        """Mark an UNMATCHED bank statement line as EXCLUDED with an audit reason."""
+        txn = db.get(BankStatementTransaction, txn_id)
+        if not txn or txn.business_id != business_id:
+            raise BankReconciliationError("Bank statement transaction not found.")
+        if txn.reconciliation_status != BankReconciliationStatus.UNMATCHED.value:
+            raise BankReconciliationError("Only UNMATCHED transactions can be excluded.")
+        txn.reconciliation_status = BankReconciliationStatus.EXCLUDED.value
+        db.add(
+            BankReconciliationAudit(
+                business_id=business_id,
+                bank_transaction_id=txn.id,
+                action="EXCLUDED",
+                actor_id=actor_id,
+                actor_role=actor_role,
+                reason=reason,
+            )
+        )
+        db.flush()
+        return txn
+
+    @classmethod
+    def create_reconciliation_session(
+        cls,
+        db: Session,
+        business_id: str,
+        bank_account_id: str,
+        *,
+        statement_start_date: date,
+        statement_end_date: date,
+        opening_balance: Decimal,
+        closing_balance: Decimal,
+        notes: str | None = None,
+        actor_id: str,
+        actor_role: str,
+    ) -> BankReconciliationSession:
+        """Create a period-end bank reconciliation close session using explicit statement balances."""
+        if statement_end_date < statement_start_date:
+            raise BankReconciliationError("statement_end_date cannot be before statement_start_date.")
+        bank_acct = db.get(FinanceBankAccount, bank_account_id)
+        if not bank_acct or bank_acct.business_id != business_id:
+            raise BankReconciliationError("Bank account not found for business.")
+
+        overlap = db.execute(
+            select(BankReconciliationSession.id).where(
+                BankReconciliationSession.business_id == business_id,
+                BankReconciliationSession.bank_account_id == bank_account_id,
+                BankReconciliationSession.status == BankReconciliationSessionStatus.APPROVED.value,
+                BankReconciliationSession.statement_start_date <= statement_end_date,
+                BankReconciliationSession.statement_end_date >= statement_start_date,
+            )
+        ).scalar_one_or_none()
+        if overlap:
+            raise BankReconciliationError(
+                "An APPROVED reconciliation session already overlaps this statement date range."
+            )
+
+        gl_lines = db.execute(
+            select(JournalLine)
+            .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
+            .where(
+                JournalEntry.business_id == business_id,
+                JournalEntry.status == JournalEntryStatus.POSTED.value,
+                JournalEntry.accounting_date <= statement_end_date,
+                JournalLine.account_id == bank_acct.gl_account_id,
+            )
+        ).scalars().all()
+        gl_book_balance = sum(
+            ((l.debit_amount - l.credit_amount) for l in gl_lines),
+            Decimal("0.0000"),
+        ).quantize(Decimal("0.0001"))
+
+        period_txns = db.execute(
+            select(BankStatementTransaction).where(
+                BankStatementTransaction.business_id == business_id,
+                BankStatementTransaction.bank_account_id == bank_account_id,
+                BankStatementTransaction.transaction_date >= statement_start_date,
+                BankStatementTransaction.transaction_date <= statement_end_date,
+            )
+        ).scalars().all()
+        matched_count = sum(
+            1
+            for t in period_txns
+            if t.reconciliation_status
+            in (BankReconciliationStatus.MATCHED.value, BankReconciliationStatus.ADJUSTMENT_POSTED.value)
+        )
+        unmatched_count = sum(
+            1
+            for t in period_txns
+            if t.reconciliation_status == BankReconciliationStatus.UNMATCHED.value
+        )
+
+        open_bal = Decimal(str(opening_balance)).quantize(Decimal("0.0001"))
+        close_bal = Decimal(str(closing_balance)).quantize(Decimal("0.0001"))
+        diff = (close_bal - gl_book_balance).quantize(Decimal("0.0001"))
+
+        sess = BankReconciliationSession(
+            business_id=business_id,
+            bank_account_id=bank_account_id,
+            statement_start_date=statement_start_date,
+            statement_end_date=statement_end_date,
+            opening_balance=open_bal,
+            closing_balance=close_bal,
+            gl_book_balance=gl_book_balance,
+            unreconciled_difference=diff,
+            matched_count=matched_count,
+            unmatched_count=unmatched_count,
+            status=BankReconciliationSessionStatus.DRAFT.value,
+            notes=notes,
+            created_by=actor_id,
+        )
+        db.add(sess)
+        db.flush()
+
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="BANK_RECON_SESSION_CREATE",
+            target_entity="BankReconciliationSession",
+            target_id=sess.id,
+            change_summary={
+                "bank_account_id": bank_account_id,
+                "closing_balance": str(close_bal),
+                "gl_book_balance": str(gl_book_balance),
+                "unreconciled_difference": str(diff),
+            },
+            rationale=notes or "Created bank reconciliation close session",
+        )
+        db.flush()
+        return sess
+
+    @classmethod
+    def submit_reconciliation_session(
+        cls, db: Session, business_id: str, session_id: str, actor_id: str, actor_role: str
+    ) -> BankReconciliationSession:
+        sess = db.get(BankReconciliationSession, session_id)
+        if not sess or sess.business_id != business_id:
+            raise BankReconciliationError("Reconciliation session not found.")
+        if sess.status != BankReconciliationSessionStatus.DRAFT.value:
+            raise BankReconciliationError(f"Session in '{sess.status}' status cannot be submitted.")
+        sess.status = BankReconciliationSessionStatus.SUBMITTED.value
+        sess.submitted_by = actor_id
+        sess.submitted_at = datetime.now(UTC)
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="BANK_RECON_SESSION_SUBMIT",
+            target_entity="BankReconciliationSession",
+            target_id=sess.id,
+            change_summary={"status": sess.status},
+            rationale="Submitted bank reconciliation session for approval",
+        )
+        db.flush()
+        return sess
+
+    @classmethod
+    def approve_reconciliation_session(
+        cls, db: Session, business_id: str, session_id: str, actor_id: str, actor_role: str
+    ) -> BankReconciliationSession:
+        sess = db.get(BankReconciliationSession, session_id)
+        if not sess or sess.business_id != business_id:
+            raise BankReconciliationError("Reconciliation session not found.")
+        if sess.status not in (
+            BankReconciliationSessionStatus.DRAFT.value,
+            BankReconciliationSessionStatus.SUBMITTED.value,
+        ):
+            raise BankReconciliationError(f"Session in '{sess.status}' status cannot be approved.")
+        if sess.unmatched_count > 0:
+            raise BankReconciliationError(
+                f"Cannot approve reconciliation close while {sess.unmatched_count} unmatched transactions remain in the period."
+            )
+
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            record_created_by=sess.submitted_by or sess.created_by,
+            record_description=f"Approve Bank Reconciliation {sess.statement_start_date}..{sess.statement_end_date}",
+            target_entity="BankReconciliationSession",
+            target_id=sess.id,
+        )
+
+        sess.status = BankReconciliationSessionStatus.APPROVED.value
+        sess.approved_by = actor_id
+        sess.approved_at = datetime.now(UTC)
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="BANK_RECON_SESSION_APPROVE",
+            target_entity="BankReconciliationSession",
+            target_id=sess.id,
+            change_summary={
+                "closing_balance": str(sess.closing_balance),
+                "gl_book_balance": str(sess.gl_book_balance),
+                "unreconciled_difference": str(sess.unreconciled_difference),
+            },
+            rationale="Approved bank reconciliation close session",
+        )
+        db.flush()
+        return sess
+
+    @classmethod
+    def reject_reconciliation_session(
+        cls,
+        db: Session,
+        business_id: str,
+        session_id: str,
+        actor_id: str,
+        actor_role: str,
+        reason: str,
+    ) -> BankReconciliationSession:
+        sess = db.get(BankReconciliationSession, session_id)
+        if not sess or sess.business_id != business_id:
+            raise BankReconciliationError("Reconciliation session not found.")
+        if sess.status != BankReconciliationSessionStatus.SUBMITTED.value:
+            raise BankReconciliationError("Only SUBMITTED reconciliation sessions can be rejected.")
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            record_created_by=sess.submitted_by or sess.created_by,
+            record_description="Reject Bank Reconciliation Session",
+            target_entity="BankReconciliationSession",
+            target_id=sess.id,
+        )
+        sess.status = BankReconciliationSessionStatus.REJECTED.value
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="BANK_RECON_SESSION_REJECT",
+            target_entity="BankReconciliationSession",
+            target_id=sess.id,
+            change_summary={"reason": reason},
+            rationale=reason,
+        )
+        db.flush()
+        return sess
+
+    @classmethod
+    def list_reconciliation_sessions(
+        cls, db: Session, business_id: str, bank_account_id: str
+    ) -> list[BankReconciliationSession]:
+        return list(
+            db.execute(
+                select(BankReconciliationSession)
+                .where(
+                    BankReconciliationSession.business_id == business_id,
+                    BankReconciliationSession.bank_account_id == bank_account_id,
+                )
+                .order_by(BankReconciliationSession.statement_end_date.desc())
+            ).scalars().all()
+        )
+
+    @classmethod
+    def list_bank_audit_events(
+        cls, db: Session, business_id: str, bank_account_id: str
+    ) -> list[BankReconciliationAudit]:
+        return list(
+            db.execute(
+                select(BankReconciliationAudit)
+                .join(
+                    BankStatementTransaction,
+                    BankStatementTransaction.id == BankReconciliationAudit.bank_transaction_id,
+                )
+                .where(
+                    BankReconciliationAudit.business_id == business_id,
+                    BankStatementTransaction.bank_account_id == bank_account_id,
+                )
+                .order_by(BankReconciliationAudit.created_at.desc())
+            ).scalars().all()
+        )

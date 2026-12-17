@@ -34,6 +34,10 @@ import { MasterDataWorkspace } from '../components/finance/MasterDataWorkspace';
 import { CommercialPurchasingWorkspace } from '../components/finance/CommercialPurchasingWorkspace';
 import { InvoiceManagementWorkspace } from '../components/finance/InvoiceManagementWorkspace';
 import {
+  FinanceOperationsWorkspace,
+  FinanceOpsTab,
+} from '../components/finance/FinanceOperationsWorkspace';
+import {
   OperationalAccountingWorkspace,
   OperationalTab,
 } from '../components/finance/OperationalAccountingWorkspace';
@@ -66,6 +70,9 @@ type FinanceTab =
   | 'master_data'
   | 'commercial'
   | 'invoices'
+  | 'credit_notes'
+  | 'customer_advances'
+  | 'vendor_prepayments'
   | 'opening_balances'
   | 'bank_reconciliation'
   | 'tax_fx'
@@ -108,7 +115,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       return 'financial_statements';
     }
     const validTabs: FinanceTab[] = [
-      'overview', 'financial_statements', 'master_data', 'commercial', 'invoices', 'opening_balances', 'bank_reconciliation', 'tax_fx',
+      'overview', 'financial_statements', 'master_data', 'commercial', 'invoices', 'credit_notes', 'customer_advances', 'vendor_prepayments', 'opening_balances', 'bank_reconciliation', 'tax_fx',
       'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
@@ -410,6 +417,9 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
             { id: 'master_data', label: 'Customers & Products', icon: Layers },
             { id: 'commercial', label: 'Commercial & Purchasing', icon: FileCheck },
             { id: 'invoices', label: 'Invoices & AR', icon: FileText },
+            { id: 'credit_notes', label: 'Credit Notes', icon: FileText },
+            { id: 'customer_advances', label: 'Customer Advances', icon: DollarSign },
+            { id: 'vendor_prepayments', label: 'Vendor Prepayments', icon: DollarSign },
             { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
             { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
             { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
@@ -1760,6 +1770,12 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
 
       {activeTab === 'invoices' && (
         <InvoiceManagementWorkspace businessId={businessId} />
+      )}
+
+      {(activeTab === 'credit_notes' ||
+        activeTab === 'customer_advances' ||
+        activeTab === 'vendor_prepayments') && (
+        <FinanceOperationsWorkspace businessId={businessId} activeTab={activeTab as FinanceOpsTab} />
       )}
 
       {(activeTab === 'opening_balances' ||

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -97,20 +97,31 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
   const [signedPkgJson, setSignedPkgJson] = useState<string>('');
   const [signedPkgSig, setSignedPkgSig] = useState<string>('');
   const [signedPkgKeyId, setSignedPkgKeyId] = useState<string>('');
+  const [bankSessions, setBankSessions] = useState<Array<Record<string, any>>>([]);
+  const [bankAudits, setBankAudits] = useState<Array<Record<string, any>>>([]);
+  const [sessStart, setSessStart] = useState<string>(new Date().toISOString().slice(0, 8) + '01');
+  const [sessEnd, setSessEnd] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [sessOpenBal, setSessOpenBal] = useState<string>('0');
+  const [sessCloseBal, setSessCloseBal] = useState<string>('');
+  const [sessNotes, setSessNotes] = useState<string>('');
 
   const refreshBankDetails = useCallback(
     async (bankId: string) => {
       if (!businessId || !bankId) return;
-      const [imps, txns, sum, suggs] = await Promise.all([
+      const [imps, txns, sum, suggs, sessions, audits] = await Promise.all([
         FinanceIntelligenceService.listBankStatementImports(businessId, bankId),
         FinanceIntelligenceService.listBankTransactions(businessId, bankId),
         FinanceIntelligenceService.getBankSummary(businessId, bankId),
         FinanceIntelligenceService.getBankSuggestions(businessId, bankId),
+        FinanceIntelligenceService.listBankReconciliationSessions(businessId, bankId),
+        FinanceIntelligenceService.listBankAuditEvents(businessId, bankId),
       ]);
       setBankImports(imps);
       setBankTxns(txns);
       setBankSummary(sum);
       setBankSuggestions(suggs);
+      setBankSessions(sessions);
+      setBankAudits(audits);
     },
     [businessId]
   );
@@ -356,8 +367,8 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
                   Business: <span className="text-slate-200 font-medium">{businessMeta?.name || businessId}</span>
-                  {' · '}Currency: <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
-                  {' · '}
+                  {' Â· '}Currency: <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
+                  {' Â· '}
                   <span data-testid="coa-status-label" className="font-mono text-slate-200">
                     {formatCoaStatusLabel(coaLoadState, coaAccounts.length, coaError)}
                   </span>
@@ -465,7 +476,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
                 <Scale className="w-4 h-4 text-cyan-400" />
-                Create Opening Balance Batch (Draft → Submit → Independent Approve & Post)
+                Create Opening Balance Batch (Draft â†’ Submit â†’ Independent Approve & Post)
               </h3>
               <button
                 type="button"
@@ -519,7 +530,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 >
                   {coaAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.account_code} — {a.account_name}
+                      {a.account_code} â€” {a.account_name}
                     </option>
                   ))}
                 </select>
@@ -533,7 +544,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 >
                   {coaAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.account_code} — {a.account_name}
+                      {a.account_code} â€” {a.account_name}
                     </option>
                   ))}
                 </select>
@@ -590,7 +601,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                       <td className="py-2 text-right">{b.currency} {b.total_debits}</td>
                       <td className="py-2 text-right">{b.currency} {b.total_credits}</td>
                       <td className="py-2 text-slate-400">{b.created_by || 'Unknown (Historical)'}</td>
-                      <td className="py-2 font-sans text-slate-400">{b.source_reference || '—'}</td>
+                      <td className="py-2 font-sans text-slate-400">{b.source_reference || 'â€”'}</td>
                       <td className="py-2 text-right space-x-2">
                         {b.status === 'DRAFT' && (
                           <button
@@ -660,6 +671,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
               </div>
             )}
           </div>
+
         </div>
       )}
 
@@ -701,7 +713,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 >
                   {coaAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.account_code} — {a.account_name}
+                      {a.account_code} â€” {a.account_name}
                     </option>
                   ))}
                 </select>
@@ -796,7 +808,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
             <div className="p-5 rounded-xl bg-surface border border-cyan-500/30 space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
                 <Link2 className="w-4 h-4" />
-                Evidence-Backed Match Suggestions (Human Confirmation Required — Never Auto-Posted)
+                Evidence-Backed Match Suggestions (Human Confirmation Required â€” Never Auto-Posted)
               </h4>
               {bankSuggestions.map((s) => (
                 <div
@@ -807,11 +819,11 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                     <span className="font-mono text-slate-200">
                       {s.transaction_date} | {s.amount}
                     </span>{' '}
-                    — <span className="text-slate-400">{s.description}</span>
+                    â€” <span className="text-slate-400">{s.description}</span>
                     {s.candidates[0] && (
                       <p className="text-[11px] text-cyan-300 mt-0.5">
-                        Suggested: {s.candidates[0].entry_number} ({s.candidates[0].accounting_date}) •{' '}
-                        {s.candidates[0].reasons.join(' · ')}
+                        Suggested: {s.candidates[0].entry_number} ({s.candidates[0].accounting_date}) â€¢{' '}
+                        {s.candidates[0].reasons.join(' Â· ')}
                       </p>
                     )}
                   </div>
@@ -892,24 +904,45 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                           </button>
                         )}
                         {t.reconciliation_status === 'UNMATCHED' && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const adjType = Number(t.amount) < 0 ? 'BANK_CHARGE' : 'BANK_INTEREST';
-                                await FinanceIntelligenceService.draftBankAdjustment(businessId, t.id, {
-                                  adjustment_type: adjType,
-                                });
-                                setNotice(`Drafted ${adjType} awaiting independent approval.`);
-                                await refreshBankDetails(selectedBankId);
-                              } catch (err: any) {
-                                setError(err?.message || 'Adjustment draft failed.');
-                              }
-                            }}
-                            className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px]"
-                          >
-                            Draft Adjustment
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const adjType = Number(t.amount) < 0 ? 'BANK_CHARGE' : 'BANK_INTEREST';
+                                  await FinanceIntelligenceService.draftBankAdjustment(businessId, t.id, {
+                                    adjustment_type: adjType,
+                                  });
+                                  setNotice(`Drafted ${adjType} awaiting independent approval.`);
+                                  await refreshBankDetails(selectedBankId);
+                                } catch (err: any) {
+                                  setError(err?.message || 'Adjustment draft failed.');
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px]"
+                            >
+                              Draft Adjustment
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await FinanceIntelligenceService.excludeBankTransaction(
+                                    businessId,
+                                    t.id,
+                                    'Excluded non-GL item'
+                                  );
+                                  setNotice('Transaction excluded.');
+                                  await refreshBankDetails(selectedBankId);
+                                } catch (err: any) {
+                                  setError(err?.message || 'Exclude failed.');
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-slate-700 text-slate-200 text-[11px]"
+                            >
+                              Exclude
+                            </button>
+                          </>
                         )}
                         {t.reconciliation_status === 'ADJUSTMENT_DRAFTED' && (
                           <button
@@ -935,6 +968,175 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
               </table>
             )}
           </div>
+
+          {/* Reconciliation Close & Maker/Checker Approval */}
+          {selectedBankId && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="p-5 rounded-xl bg-surface border border-surface-elevated space-y-4">
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Reconciliation Close Sessions (Maker / Checker)
+                </h3>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setError(null);
+                    setNotice(null);
+                    if (!sessCloseBal) {
+                      setError('Explicit statement closing balance is required.');
+                      return;
+                    }
+                    try {
+                      await FinanceIntelligenceService.createBankReconciliationSession(
+                        businessId,
+                        selectedBankId,
+                        {
+                          statement_start_date: sessStart,
+                          statement_end_date: sessEnd,
+                          opening_balance: Number(sessOpenBal || 0),
+                          closing_balance: Number(sessCloseBal),
+                          notes: sessNotes || undefined,
+                        }
+                      );
+                      setNotice('Reconciliation close session created.');
+                      setSessNotes('');
+                      await refreshBankDetails(selectedBankId);
+                    } catch (err: any) {
+                      setError(err?.message || 'Failed to create reconciliation session.');
+                    }
+                  }}
+                  className="grid grid-cols-2 gap-2 text-xs"
+                >
+                  <input
+                    type="date"
+                    value={sessStart}
+                    onChange={(e) => setSessStart(e.target.value)}
+                    className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  />
+                  <input
+                    type="date"
+                    value={sessEnd}
+                    onChange={(e) => setSessEnd(e.target.value)}
+                    className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={sessOpenBal}
+                    onChange={(e) => setSessOpenBal(e.target.value)}
+                    placeholder="Opening Balance"
+                    className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={sessCloseBal}
+                    onChange={(e) => setSessCloseBal(e.target.value)}
+                    placeholder="Statement Closing Balance"
+                    className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  />
+                  <input
+                    type="text"
+                    value={sessNotes}
+                    onChange={(e) => setSessNotes(e.target.value)}
+                    placeholder="Notes"
+                    className="col-span-2 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="col-span-2 px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-medium"
+                  >
+                    Create Close Session
+                  </button>
+                </form>
+
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {bankSessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="p-3 rounded-lg bg-slate-950/70 border border-slate-800 text-xs space-y-1.5"
+                    >
+                      <div className="flex justify-between font-medium text-white">
+                        <span>
+                          {s.statement_start_date} â†’ {s.statement_end_date}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px]">{s.status}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Stmt Close: {s.closing_balance} | GL Book: {s.gl_book_balance} | Diff:{' '}
+                        {s.unreconciled_difference} | Unmatched: {s.unmatched_count}
+                      </div>
+                      <div className="flex gap-2">
+                        {s.status === 'DRAFT' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await FinanceIntelligenceService.submitBankReconciliationSession(
+                                  businessId,
+                                  s.id
+                                );
+                                setNotice('Session submitted for approval.');
+                                await refreshBankDetails(selectedBankId);
+                              } catch (err: any) {
+                                setError(err?.message || 'Submit failed.');
+                              }
+                            }}
+                            className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px]"
+                          >
+                            Submit
+                          </button>
+                        )}
+                        {(s.status === 'DRAFT' || s.status === 'SUBMITTED') && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await FinanceIntelligenceService.approveBankReconciliationSession(
+                                  businessId,
+                                  s.id
+                                );
+                                setNotice('Reconciliation close approved.');
+                                await refreshBankDetails(selectedBankId);
+                              } catch (err: any) {
+                                setError(err?.message || 'Approve failed.');
+                              }
+                            }}
+                            className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]"
+                          >
+                            Approve Close
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-5 rounded-xl bg-surface border border-surface-elevated space-y-3">
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Bank Reconciliation Audit History
+                </h3>
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {bankAudits.length === 0 ? (
+                    <div className="text-xs text-slate-400">No reconciliation audit events yet.</div>
+                  ) : (
+                    bankAudits.map((a) => (
+                      <div
+                        key={a.id}
+                        className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 text-[11px]"
+                      >
+                        <div className="flex justify-between text-cyan-300 font-medium">
+                          <span>{a.action}</span>
+                          <span>{a.actor_role}</span>
+                        </div>
+                        <div className="text-slate-400">{a.reason || 'Recorded'}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

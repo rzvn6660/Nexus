@@ -444,3 +444,85 @@ class MultiBillPaymentAllocateRequest(BaseModel):
     payment_method: str = "BANK_TRANSFER"
     reference: str | None = Field(default=None, max_length=128)
     allocations: list[BillAllocationItem] = Field(..., min_length=1)
+
+
+# ==============================================================================
+# WP-16: CREDIT NOTES, CUSTOMER ADVANCES, VENDOR PREPAYMENTS & BANK RECON
+# ==============================================================================
+
+
+class CreditNoteUpdate(BaseModel):
+    customer_id: int | None = None
+    credit_note_date: date | None = None
+    reason: str | None = Field(default=None, min_length=1, max_length=500)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    invoice_id: str | None = None
+    lines: List[CreditNoteLineCreate] | None = Field(default=None, min_length=1)
+
+
+class CreditNoteActionReasonRequest(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+class CreditNoteApplyRequest(BaseModel):
+    allocation_date: date
+    notes: str | None = Field(default=None, max_length=500)
+    allocations: list[InvoiceAllocationItem] = Field(..., min_length=1)
+
+
+class CustomerAdvanceCreate(BaseModel):
+    customer_id: int
+    receipt_date: date
+    amount: Decimal = Field(..., gt=0)
+    payment_method: str = Field(default="BANK_TRANSFER", min_length=1, max_length=32)
+    bank_account_id: str | None = None
+    currency: str = Field(default="AED", min_length=3, max_length=3)
+    reference: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=500)
+    advance_number: str | None = Field(default=None, max_length=64)
+
+
+class CustomerAdvanceApplyRequest(BaseModel):
+    allocation_date: date
+    notes: str | None = Field(default=None, max_length=500)
+    allocations: list[InvoiceAllocationItem] = Field(..., min_length=1)
+
+
+class AdvanceRefundRequest(BaseModel):
+    refund_amount: Decimal = Field(..., gt=0)
+    refund_date: date
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+class VendorPrepaymentCreate(BaseModel):
+    supplier_id: str = Field(..., min_length=1)
+    payment_date: date
+    amount: Decimal = Field(..., gt=0)
+    payment_method: str = Field(default="BANK_TRANSFER", min_length=1, max_length=32)
+    bank_account_id: str | None = None
+    currency: str = Field(default="AED", min_length=3, max_length=3)
+    reference: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=500)
+    prepayment_number: str | None = Field(default=None, max_length=64)
+
+
+class VendorPrepaymentApplyRequest(BaseModel):
+    allocation_date: date
+    notes: str | None = Field(default=None, max_length=500)
+    allocations: list[BillAllocationItem] = Field(..., min_length=1)
+
+
+class BankMultiMatchRequest(BaseModel):
+    journal_line_ids: list[str] = Field(..., min_length=1)
+
+
+class BankExcludeRequest(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+class BankReconciliationSessionCreate(BaseModel):
+    statement_start_date: date
+    statement_end_date: date
+    opening_balance: Decimal
+    closing_balance: Decimal
+    notes: str | None = Field(default=None, max_length=500)

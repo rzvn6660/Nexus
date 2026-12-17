@@ -1,4 +1,4 @@
-"""FastAPI REST API endpoints for NEXUS Finance Brain (Phase 4B Operational Accounting)."""
+﻿"""FastAPI REST API endpoints for NEXUS Finance Brain (Phase 4B Operational Accounting)."""
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -25,12 +25,21 @@ from app.models.finance.payables import BillPayment, Supplier, VendorBill
 from app.models.finance.receivables import Invoice, InvoicePayment
 from app.models.product import Product
 from app.schemas.finance import (
+    AdvanceRefundRequest,
     AssetDisposalRequest,
+    BankExcludeRequest,
+    BankMultiMatchRequest,
+    BankReconciliationSessionCreate,
     BillPaymentCreate,
     BillPaymentResponse,
     CapitalizeAssetRequest,
+    CreditNoteActionReasonRequest,
+    CreditNoteApplyRequest,
     CreditNoteCreate,
     CreditNoteResponse,
+    CreditNoteUpdate,
+    CustomerAdvanceApplyRequest,
+    CustomerAdvanceCreate,
     CustomerCreate,
     CustomerResponse,
     CustomerUpdate,
@@ -61,10 +70,17 @@ from app.schemas.finance import (
     SupplierUpdate,
     VendorBillCreate,
     VendorBillResponse,
+    VendorPrepaymentApplyRequest,
+    VendorPrepaymentCreate,
 )
 from app.services.finance.accruals_service import (
     AccrualScheduleError,
     AccrualsService,
+)
+from app.services.finance.advances_prepayments_service import (
+    AdvancesPrepaymentsError,
+    AdvancesPrepaymentsNotFoundError,
+    AdvancesPrepaymentsService,
 )
 from app.services.finance.bank_reconciliation_service import (
     BankReconciliationError,
@@ -790,9 +806,14 @@ def create_customer_credit_note(
             invoice_id=payload.invoice_id,
             currency=payload.currency,
             credit_note_number=payload.credit_note_number,
+            created_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
         )
         db.commit()
         return cn
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
     except (ReceivablesError, LedgerError, PeriodError) as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -4089,3 +4110,885 @@ def reverse_accrual_schedule_line(
     except (AccrualScheduleError, LedgerError, PeriodError) as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ==============================================================================
+# WP-16: CREDIT NOTES LIFECYCLE, CUSTOMER ADVANCES, VENDOR PREPAYMENTS & BANK RECON
+# ==============================================================================
+
+
+def _serialize_credit_note(cn: Any) -> dict[str, Any]:
+    return {
+        "id": cn.id,
+        "business_id": cn.business_id,
+        "customer_id": cn.customer_id,
+        "invoice_id": cn.invoice_id,
+        "credit_note_number": cn.credit_note_number,
+        "credit_note_date": cn.credit_note_date.isoformat(),
+        "reason": cn.reason,
+        "status": cn.status,
+        "currency": cn.currency,
+        "subtotal": str(cn.subtotal),
+        "tax_amount": str(cn.tax_amount),
+        "total_amount": str(cn.total_amount),
+        "allocated_amount": str(cn.allocated_amount),
+        "remaining_credit": str(max(Decimal("0.0000"), cn.total_amount - cn.allocated_amount)),
+        "journal_entry_id": cn.journal_entry_id,
+        "created_by": cn.created_by,
+        "approved_by": cn.approved_by,
+        "approved_at": cn.approved_at.isoformat() if cn.approved_at else None,
+        "lines": [
+            {
+                "id": ln.id,
+                "line_number": ln.line_number,
+                "description": ln.description,
+                "quantity": str(ln.quantity),
+                "unit_price": str(ln.unit_price),
+                "tax_rate": str(ln.tax_rate),
+                "tax_amount": str(ln.tax_amount),
+                "line_total": str(ln.total_amount),
+                "account_id": ln.account_id,
+            }
+            for ln in (cn.lines or [])
+        ],
+    }
+
+
+def _serialize_customer_advance(adv: Any) -> dict[str, Any]:
+    remaining = max(Decimal("0.0000"), adv.amount - adv.applied_amount - adv.refunded_amount)
+    return {
+        "id": adv.id,
+        "business_id": adv.business_id,
+        "customer_id": adv.customer_id,
+        "advance_number": adv.advance_number,
+        "receipt_date": adv.receipt_date.isoformat(),
+        "payment_method": adv.payment_method,
+        "bank_account_id": adv.bank_account_id,
+        "currency": adv.currency,
+        "amount": str(adv.amount),
+        "applied_amount": str(adv.applied_amount),
+        "refunded_amount": str(adv.refunded_amount),
+        "unapplied_balance": str(remaining),
+        "status": adv.status,
+        "reference": adv.reference,
+        "notes": adv.notes,
+        "journal_entry_id": adv.journal_entry_id,
+        "refund_journal_entry_id": adv.refund_journal_entry_id,
+        "created_by": adv.created_by,
+        "approved_by": adv.approved_by,
+        "approved_at": adv.approved_at.isoformat() if adv.approved_at else None,
+    }
+
+
+def _serialize_vendor_prepayment(pp: Any) -> dict[str, Any]:
+    remaining = max(Decimal("0.0000"), pp.amount - pp.applied_amount - pp.refunded_amount)
+    return {
+        "id": pp.id,
+        "business_id": pp.business_id,
+        "supplier_id": pp.supplier_id,
+        "prepayment_number": pp.prepayment_number,
+        "payment_date": pp.payment_date.isoformat(),
+        "payment_method": pp.payment_method,
+        "bank_account_id": pp.bank_account_id,
+        "currency": pp.currency,
+        "amount": str(pp.amount),
+        "applied_amount": str(pp.applied_amount),
+        "refunded_amount": str(pp.refunded_amount),
+        "unapplied_balance": str(remaining),
+        "status": pp.status,
+        "reference": pp.reference,
+        "notes": pp.notes,
+        "journal_entry_id": pp.journal_entry_id,
+        "refund_journal_entry_id": pp.refund_journal_entry_id,
+        "created_by": pp.created_by,
+        "approved_by": pp.approved_by,
+        "approved_at": pp.approved_at.isoformat() if pp.approved_at else None,
+    }
+
+
+def _serialize_audit_events(events: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": ev.id,
+            "event_category": ev.event_category,
+            "actor_id": ev.actor_id,
+            "actor_role": ev.actor_role,
+            "change_summary": ev.change_summary,
+            "rationale": ev.rationale,
+            "created_at": ev.created_at.isoformat() if ev.created_at else None,
+        }
+        for ev in events
+    ]
+
+
+@router.get("/{business_id}/credit-notes")
+def list_credit_notes_endpoint(
+    business_id: str,
+    search: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    customer_id: int | None = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    items, total = ReceivablesService.list_credit_notes(
+        db, business_id, search=search, status=status_filter, customer_id=customer_id, skip=skip, limit=limit
+    )
+    return {
+        "business_id": business_id,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "credit_notes": [_serialize_credit_note(cn) for cn in items],
+    }
+
+
+@router.get("/{business_id}/credit-notes/{credit_note_id}")
+def get_credit_note_detail_endpoint(
+    business_id: str,
+    credit_note_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        detail = ReceivablesService.get_credit_note_detail(db, business_id, credit_note_id)
+        data = _serialize_credit_note(detail["credit_note"])
+        data["allocations"] = [
+            {
+                "id": a.id,
+                "invoice_id": a.invoice_id,
+                "allocated_amount": str(a.allocated_amount),
+                "allocation_date": a.allocation_date.isoformat(),
+                "allocated_by": a.allocated_by,
+                "notes": a.notes,
+            }
+            for a in detail["allocations"]
+        ]
+        data["audit_events"] = _serialize_audit_events(detail["audit_events"])
+        return data
+    except ReceivablesNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.patch("/{business_id}/credit-notes/{credit_note_id}")
+def update_draft_credit_note_endpoint(
+    business_id: str,
+    credit_note_id: str,
+    payload: CreditNoteUpdate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        lines_dict = [l.model_dump() for l in payload.lines] if payload.lines is not None else None
+        cn = ReceivablesService.update_draft_credit_note(
+            db,
+            business_id,
+            credit_note_id,
+            customer_id=payload.customer_id,
+            credit_note_date=payload.credit_note_date,
+            reason=payload.reason,
+            currency=payload.currency,
+            invoice_id=payload.invoice_id,
+            lines_data=lines_dict,
+            updated_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_credit_note(cn)
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except ReceivablesError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/credit-notes/{credit_note_id}/cancel")
+def cancel_draft_credit_note_endpoint(
+    business_id: str,
+    credit_note_id: str,
+    payload: CreditNoteActionReasonRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        cn = ReceivablesService.cancel_draft_credit_note(
+            db,
+            business_id,
+            credit_note_id,
+            reason=payload.reason,
+            cancelled_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_credit_note(cn)
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except ReceivablesError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/credit-notes/{credit_note_id}/apply")
+def apply_credit_note_endpoint(
+    business_id: str,
+    credit_note_id: str,
+    payload: CreditNoteApplyRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        cn = ReceivablesService.apply_credit_note(
+            db,
+            business_id,
+            credit_note_id,
+            allocations=[a.model_dump() for a in payload.allocations],
+            allocation_date=payload.allocation_date,
+            applied_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            notes=payload.notes,
+        )
+        db.commit()
+        return _serialize_credit_note(cn)
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except ReceivablesError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/credit-notes/{credit_note_id}/reverse")
+def reverse_issued_credit_note_endpoint(
+    business_id: str,
+    credit_note_id: str,
+    payload: CreditNoteActionReasonRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        cn = ReceivablesService.reverse_issued_credit_note(
+            db,
+            business_id,
+            credit_note_id,
+            reason=payload.reason,
+            reversed_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_credit_note(cn)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "CreditNote", credit_note_id, e)
+    except ReceivablesNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (ReceivablesError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# --- Customer Advances ---
+
+
+@router.get("/{business_id}/customer-advances")
+def list_customer_advances_endpoint(
+    business_id: str,
+    search: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    customer_id: int | None = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    items, total = AdvancesPrepaymentsService.list_customer_advances(
+        db, business_id, search=search, status=status_filter, customer_id=customer_id, skip=skip, limit=limit
+    )
+    return {
+        "business_id": business_id,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "customer_advances": [_serialize_customer_advance(a) for a in items],
+    }
+
+
+@router.post("/{business_id}/customer-advances", status_code=status.HTTP_201_CREATED)
+def create_customer_advance_endpoint(
+    business_id: str,
+    payload: CustomerAdvanceCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        adv = AdvancesPrepaymentsService.create_customer_advance(
+            db,
+            business_id,
+            customer_id=payload.customer_id,
+            receipt_date=payload.receipt_date,
+            amount=payload.amount,
+            payment_method=payload.payment_method,
+            bank_account_id=payload.bank_account_id,
+            currency=payload.currency,
+            reference=payload.reference,
+            notes=payload.notes,
+            advance_number=payload.advance_number,
+            created_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_customer_advance(adv)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except AdvancesPrepaymentsError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/customer-advances/{advance_id}")
+def get_customer_advance_detail_endpoint(
+    business_id: str,
+    advance_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        detail = AdvancesPrepaymentsService.get_customer_advance_detail(db, business_id, advance_id)
+        data = _serialize_customer_advance(detail["advance"])
+        data["allocations"] = [
+            {
+                "id": a.id,
+                "invoice_id": a.invoice_id,
+                "allocated_amount": str(a.allocated_amount),
+                "allocation_date": a.allocation_date.isoformat(),
+                "journal_entry_id": a.journal_entry_id,
+                "allocated_by": a.allocated_by,
+                "notes": a.notes,
+            }
+            for a in detail["allocations"]
+        ]
+        data["audit_events"] = _serialize_audit_events(detail["audit_events"])
+        return data
+    except AdvancesPrepaymentsNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{business_id}/customer-advances/{advance_id}/approve")
+def approve_customer_advance_endpoint(
+    business_id: str,
+    advance_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        adv = AdvancesPrepaymentsService.approve_customer_advance(
+            db, business_id, advance_id, approved_by=auth_ctx.actor_id, actor_role=auth_ctx.role
+        )
+        db.commit()
+        return _serialize_customer_advance(adv)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "CustomerAdvance", advance_id, e)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (AdvancesPrepaymentsError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/customer-advances/{advance_id}/apply")
+def apply_customer_advance_endpoint(
+    business_id: str,
+    advance_id: str,
+    payload: CustomerAdvanceApplyRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        adv = AdvancesPrepaymentsService.apply_customer_advance(
+            db,
+            business_id,
+            advance_id,
+            allocations=[a.model_dump() for a in payload.allocations],
+            allocation_date=payload.allocation_date,
+            applied_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            notes=payload.notes,
+        )
+        db.commit()
+        return _serialize_customer_advance(adv)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (AdvancesPrepaymentsError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/customer-advances/{advance_id}/refund")
+def refund_customer_advance_endpoint(
+    business_id: str,
+    advance_id: str,
+    payload: AdvanceRefundRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        adv = AdvancesPrepaymentsService.refund_customer_advance(
+            db,
+            business_id,
+            advance_id,
+            refund_amount=payload.refund_amount,
+            refund_date=payload.refund_date,
+            reason=payload.reason,
+            refunded_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_customer_advance(adv)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "CustomerAdvance", advance_id, e)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (AdvancesPrepaymentsError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/customer-advances/{advance_id}/cancel")
+def cancel_customer_advance_endpoint(
+    business_id: str,
+    advance_id: str,
+    payload: CreditNoteActionReasonRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        adv = AdvancesPrepaymentsService.cancel_draft_customer_advance(
+            db,
+            business_id,
+            advance_id,
+            reason=payload.reason,
+            cancelled_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_customer_advance(adv)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except AdvancesPrepaymentsError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# --- Vendor Prepayments & Supplier Statement ---
+
+
+@router.get("/{business_id}/vendor-prepayments")
+def list_vendor_prepayments_endpoint(
+    business_id: str,
+    search: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    supplier_id: str | None = Query(default=None),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    items, total = AdvancesPrepaymentsService.list_vendor_prepayments(
+        db, business_id, search=search, status=status_filter, supplier_id=supplier_id, skip=skip, limit=limit
+    )
+    return {
+        "business_id": business_id,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "vendor_prepayments": [_serialize_vendor_prepayment(p) for p in items],
+    }
+
+
+@router.post("/{business_id}/vendor-prepayments", status_code=status.HTTP_201_CREATED)
+def create_vendor_prepayment_endpoint(
+    business_id: str,
+    payload: VendorPrepaymentCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        pp = AdvancesPrepaymentsService.create_vendor_prepayment(
+            db,
+            business_id,
+            supplier_id=payload.supplier_id,
+            payment_date=payload.payment_date,
+            amount=payload.amount,
+            payment_method=payload.payment_method,
+            bank_account_id=payload.bank_account_id,
+            currency=payload.currency,
+            reference=payload.reference,
+            notes=payload.notes,
+            prepayment_number=payload.prepayment_number,
+            created_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_vendor_prepayment(pp)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except AdvancesPrepaymentsError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/vendor-prepayments/{prepayment_id}")
+def get_vendor_prepayment_detail_endpoint(
+    business_id: str,
+    prepayment_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        detail = AdvancesPrepaymentsService.get_vendor_prepayment_detail(db, business_id, prepayment_id)
+        data = _serialize_vendor_prepayment(detail["prepayment"])
+        data["allocations"] = [
+            {
+                "id": a.id,
+                "bill_id": a.bill_id,
+                "allocated_amount": str(a.allocated_amount),
+                "allocation_date": a.allocation_date.isoformat(),
+                "journal_entry_id": a.journal_entry_id,
+                "allocated_by": a.allocated_by,
+                "notes": a.notes,
+            }
+            for a in detail["allocations"]
+        ]
+        data["audit_events"] = _serialize_audit_events(detail["audit_events"])
+        return data
+    except AdvancesPrepaymentsNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-prepayments/{prepayment_id}/approve")
+def approve_vendor_prepayment_endpoint(
+    business_id: str,
+    prepayment_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        pp = AdvancesPrepaymentsService.approve_vendor_prepayment(
+            db, business_id, prepayment_id, approved_by=auth_ctx.actor_id, actor_role=auth_ctx.role
+        )
+        db.commit()
+        return _serialize_vendor_prepayment(pp)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "VendorPrepayment", prepayment_id, e)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (AdvancesPrepaymentsError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-prepayments/{prepayment_id}/apply")
+def apply_vendor_prepayment_endpoint(
+    business_id: str,
+    prepayment_id: str,
+    payload: VendorPrepaymentApplyRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        pp = AdvancesPrepaymentsService.apply_vendor_prepayment(
+            db,
+            business_id,
+            prepayment_id,
+            allocations=[a.model_dump() for a in payload.allocations],
+            allocation_date=payload.allocation_date,
+            applied_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+            notes=payload.notes,
+        )
+        db.commit()
+        return _serialize_vendor_prepayment(pp)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (AdvancesPrepaymentsError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-prepayments/{prepayment_id}/refund")
+def refund_vendor_prepayment_endpoint(
+    business_id: str,
+    prepayment_id: str,
+    payload: AdvanceRefundRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        pp = AdvancesPrepaymentsService.refund_vendor_prepayment(
+            db,
+            business_id,
+            prepayment_id,
+            refund_amount=payload.refund_amount,
+            refund_date=payload.refund_date,
+            reason=payload.reason,
+            refunded_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_vendor_prepayment(pp)
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "VendorPrepayment", prepayment_id, e)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except (AdvancesPrepaymentsError, LedgerError, PeriodError) as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/vendor-prepayments/{prepayment_id}/cancel")
+def cancel_vendor_prepayment_endpoint(
+    business_id: str,
+    prepayment_id: str,
+    payload: CreditNoteActionReasonRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        pp = AdvancesPrepaymentsService.cancel_draft_vendor_prepayment(
+            db,
+            business_id,
+            prepayment_id,
+            reason=payload.reason,
+            cancelled_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_vendor_prepayment(pp)
+    except AdvancesPrepaymentsNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
+    except AdvancesPrepaymentsError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/suppliers/{supplier_id}/statement")
+def get_supplier_statement_endpoint(
+    business_id: str,
+    supplier_id: str,
+    as_of_date: date | None = Query(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        return AdvancesPrepaymentsService.get_supplier_statement(
+            db, business_id, supplier_id, as_of_date=as_of_date
+        )
+    except AdvancesPrepaymentsNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+# --- Bank Reconciliation Enhancements ---
+
+
+@router.post("/{business_id}/bank-transactions/{txn_id}/match-multi")
+def match_bank_transaction_multi_endpoint(
+    business_id: str,
+    txn_id: str,
+    payload: BankMultiMatchRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        txn = BankReconciliationService.match_transaction_multi(
+            db, business_id, txn_id, payload.journal_line_ids, auth_ctx.actor_id, auth_ctx.role
+        )
+        db.commit()
+        return {"id": txn.id, "reconciliation_status": txn.reconciliation_status}
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-transactions/{txn_id}/exclude")
+def exclude_bank_transaction_endpoint(
+    business_id: str,
+    txn_id: str,
+    payload: BankExcludeRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        txn = BankReconciliationService.exclude_transaction(
+            db, business_id, txn_id, auth_ctx.actor_id, auth_ctx.role, payload.reason
+        )
+        db.commit()
+        return {"id": txn.id, "reconciliation_status": txn.reconciliation_status}
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/bank-accounts/{bank_account_id}/reconciliation-sessions")
+def list_bank_reconciliation_sessions_endpoint(
+    business_id: str,
+    bank_account_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    sessions = BankReconciliationService.list_reconciliation_sessions(
+        db, business_id, bank_account_id
+    )
+    return [
+        {
+            "id": s.id,
+            "bank_account_id": s.bank_account_id,
+            "statement_start_date": s.statement_start_date.isoformat(),
+            "statement_end_date": s.statement_end_date.isoformat(),
+            "opening_balance": str(s.opening_balance),
+            "closing_balance": str(s.closing_balance),
+            "gl_book_balance": str(s.gl_book_balance),
+            "unreconciled_difference": str(s.unreconciled_difference),
+            "matched_count": s.matched_count,
+            "unmatched_count": s.unmatched_count,
+            "status": s.status,
+            "notes": s.notes,
+            "created_by": s.created_by,
+            "submitted_by": s.submitted_by,
+            "approved_by": s.approved_by,
+            "approved_at": s.approved_at.isoformat() if s.approved_at else None,
+        }
+        for s in sessions
+    ]
+
+
+@router.post(
+    "/{business_id}/bank-accounts/{bank_account_id}/reconciliation-sessions",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_bank_reconciliation_session_endpoint(
+    business_id: str,
+    bank_account_id: str,
+    payload: BankReconciliationSessionCreate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        sess = BankReconciliationService.create_reconciliation_session(
+            db,
+            business_id,
+            bank_account_id,
+            statement_start_date=payload.statement_start_date,
+            statement_end_date=payload.statement_end_date,
+            opening_balance=payload.opening_balance,
+            closing_balance=payload.closing_balance,
+            notes=payload.notes,
+            actor_id=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return {
+            "id": sess.id,
+            "status": sess.status,
+            "gl_book_balance": str(sess.gl_book_balance),
+            "unreconciled_difference": str(sess.unreconciled_difference),
+            "matched_count": sess.matched_count,
+            "unmatched_count": sess.unmatched_count,
+        }
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-reconciliation-sessions/{session_id}/submit")
+def submit_bank_reconciliation_session_endpoint(
+    business_id: str,
+    session_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        sess = BankReconciliationService.submit_reconciliation_session(
+            db, business_id, session_id, auth_ctx.actor_id, auth_ctx.role
+        )
+        db.commit()
+        return {"id": sess.id, "status": sess.status}
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-reconciliation-sessions/{session_id}/approve")
+def approve_bank_reconciliation_session_endpoint(
+    business_id: str,
+    session_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        sess = BankReconciliationService.approve_reconciliation_session(
+            db, business_id, session_id, auth_ctx.actor_id, auth_ctx.role
+        )
+        db.commit()
+        return {"id": sess.id, "status": sess.status, "approved_by": sess.approved_by}
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "BankReconciliationSession", session_id, e)
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{business_id}/bank-reconciliation-sessions/{session_id}/reject")
+def reject_bank_reconciliation_session_endpoint(
+    business_id: str,
+    session_id: str,
+    payload: CreditNoteActionReasonRequest,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        sess = BankReconciliationService.reject_reconciliation_session(
+            db, business_id, session_id, auth_ctx.actor_id, auth_ctx.role, payload.reason
+        )
+        db.commit()
+        return {"id": sess.id, "status": sess.status}
+    except (MakerCheckerViolationError, PostApprovalMutationError) as e:
+        _raise_sod_403(db, business_id, auth_ctx, "BankReconciliationSession", session_id, e)
+    except BankReconciliationError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/bank-accounts/{bank_account_id}/audit")
+def list_bank_reconciliation_audit_endpoint(
+    business_id: str,
+    bank_account_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    audits = BankReconciliationService.list_bank_audit_events(db, business_id, bank_account_id)
+    return [
+        {
+            "id": a.id,
+            "bank_transaction_id": a.bank_transaction_id,
+            "action": a.action,
+            "journal_entry_id": a.journal_entry_id,
+            "journal_line_id": a.journal_line_id,
+            "actor_id": a.actor_id,
+            "actor_role": a.actor_role,
+            "reason": a.reason,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in audits
+    ]

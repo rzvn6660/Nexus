@@ -628,7 +628,7 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
     }
     total_routes = 0
     for router_obj, expected_count in [
-        (finance.router, 120),
+        (finance.router, 149),
         (finance_intelligence.router, 26),
         (bi.router, 4),
     ]:
@@ -638,7 +638,7 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
         for route in api_routes:
             dep_calls = {d.call for d in route.dependant.dependencies}
             assert dep_calls & expected_deps, f"Route {route.path} missing explicit R0 finance dependency!"
-    assert total_routes == 150
+    assert total_routes == 179
 
     # Verify exact RBAC dependencies on the 4 WP-15 invoice lifecycle routes
     wp15_expected = {
@@ -711,7 +711,8 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
     assert r_cn.status_code == 201
     cn_id = r_cn.json()["id"]
     assert client.post(f"/api/v1/finance/{b}/credit-notes/{cn_id}/issue", headers=member_hdr).status_code == 403
-    assert client.post(f"/api/v1/finance/{b}/credit-notes/{cn_id}/issue", headers=admin_hdr).status_code == 200
+    assert client.post(f"/api/v1/finance/{b}/credit-notes/{cn_id}/issue", headers=admin_hdr).status_code == 403
+    assert client.post(f"/api/v1/finance/{b}/credit-notes/{cn_id}/issue", headers=owner_hdr).status_code == 200
     assert client.get(f"/api/v1/finance/{b}/customers/{r0_env['cust_id']}/statement", headers=viewer_hdr).status_code == 200
     assert client.get(f"/api/v1/finance/{b}/statements/account-activity/1010?start_date=2026-11-01&end_date=2026-11-30", headers=viewer_hdr).status_code == 200
 

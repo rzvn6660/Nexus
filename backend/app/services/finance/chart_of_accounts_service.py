@@ -254,6 +254,7 @@ class ChartOfAccountsService:
             ("1030", "Petty Cash", AccountType.ASSET.value, AccountSubtype.CASH_AND_EQUIVALENTS.value, NormalBalance.DEBIT.value, True, False, "1000"),
             ("1100", "Trade Accounts Receivable (Debtors)", AccountType.ASSET.value, AccountSubtype.ACCOUNTS_RECEIVABLE.value, NormalBalance.DEBIT.value, True, True, "1000"),
             ("1210", "Merchandise Inventory Asset", AccountType.ASSET.value, AccountSubtype.INVENTORY.value, NormalBalance.DEBIT.value, False, True, "1000"),
+            ("1310", "Vendor Prepayments / Advances", AccountType.ASSET.value, AccountSubtype.PREPAID_EXPENSES.value, NormalBalance.DEBIT.value, True, True, "1000"),
             ("1399", "Suspense - Uncosted Inventory Holds", AccountType.ASSET.value, AccountSubtype.SUSPENSE.value, NormalBalance.DEBIT.value, False, True, "1000"),
             ("1500", "Store Fixtures and Equipment", AccountType.ASSET.value, AccountSubtype.FIXED_ASSETS.value, NormalBalance.DEBIT.value, False, False, "1000"),
             ("1700", "Accumulated Depreciation - Equipment", AccountType.ASSET.value, AccountSubtype.ACCUMULATED_DEPRECIATION.value, NormalBalance.CREDIT.value, False, False, "1000"),
@@ -261,6 +262,7 @@ class ChartOfAccountsService:
             # 2000 - LIABILITIES
             ("2000", "Liabilities", AccountType.LIABILITY.value, AccountSubtype.OTHER_LIABILITIES.value, NormalBalance.CREDIT.value, False, True, None),
             ("2010", "Trade Accounts Payable (Creditors)", AccountType.LIABILITY.value, AccountSubtype.ACCOUNTS_PAYABLE.value, NormalBalance.CREDIT.value, True, True, "2000"),
+            ("2150", "Customer Advances / Deposits", AccountType.LIABILITY.value, AccountSubtype.OTHER_LIABILITIES.value, NormalBalance.CREDIT.value, True, True, "2000"),
             ("2210", "Sales Tax / VAT Output Payable", AccountType.LIABILITY.value, AccountSubtype.SALES_TAX_PAYABLE.value, NormalBalance.CREDIT.value, True, True, "2000"),
             ("2220", "Sales Tax / VAT Input Recoverable", AccountType.ASSET.value, AccountSubtype.OTHER_ASSETS.value, NormalBalance.DEBIT.value, True, True, "1000"),
             ("2500", "Bank Borrowings and Credit Facility", AccountType.LIABILITY.value, AccountSubtype.SHORT_TERM_DEBT.value, NormalBalance.CREDIT.value, True, False, "2000"),

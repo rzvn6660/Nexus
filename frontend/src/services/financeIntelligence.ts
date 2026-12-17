@@ -1338,4 +1338,313 @@ export const FinanceIntelligenceService = {
       `/api/v1/finance/${businessId}/customers/${customerId}/statement`
     );
   },
+
+  // --- WP-16: Credit Notes ---
+  async listCreditNotes(
+    businessId: string,
+    params?: { search?: string; status?: string; customer_id?: number; skip?: number; limit?: number }
+  ): Promise<{ total: number; credit_notes: Array<Record<string, any>> }> {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.status) q.set('status', params.status);
+    if (params?.customer_id !== undefined) q.set('customer_id', String(params.customer_id));
+    if (params?.skip !== undefined) q.set('skip', String(params.skip));
+    if (params?.limit !== undefined) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes${qs ? `?${qs}` : ''}`);
+  },
+
+  async getCreditNoteDetail(businessId: string, creditNoteId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes/${creditNoteId}`);
+  },
+
+  async createCreditNote(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCreditNote(
+    businessId: string,
+    creditNoteId: string,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes/${creditNoteId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async issueCreditNote(businessId: string, creditNoteId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes/${creditNoteId}/issue`, {
+      method: 'POST',
+    });
+  },
+
+  async cancelCreditNote(
+    businessId: string,
+    creditNoteId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes/${creditNoteId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async applyCreditNote(
+    businessId: string,
+    creditNoteId: string,
+    payload: {
+      allocation_date: string;
+      notes?: string;
+      allocations: Array<{ invoice_id: string; amount: string | number }>;
+    }
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes/${creditNoteId}/apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async reverseCreditNote(
+    businessId: string,
+    creditNoteId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/credit-notes/${creditNoteId}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  // --- WP-16: Customer Advances ---
+  async listCustomerAdvances(
+    businessId: string,
+    params?: { search?: string; status?: string; customer_id?: number; skip?: number; limit?: number }
+  ): Promise<{ total: number; customer_advances: Array<Record<string, any>> }> {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.status) q.set('status', params.status);
+    if (params?.customer_id !== undefined) q.set('customer_id', String(params.customer_id));
+    if (params?.skip !== undefined) q.set('skip', String(params.skip));
+    if (params?.limit !== undefined) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances${qs ? `?${qs}` : ''}`);
+  },
+
+  async getCustomerAdvanceDetail(businessId: string, advanceId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances/${advanceId}`);
+  },
+
+  async createCustomerAdvance(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveCustomerAdvance(businessId: string, advanceId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances/${advanceId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  async applyCustomerAdvance(
+    businessId: string,
+    advanceId: string,
+    payload: {
+      allocation_date: string;
+      notes?: string;
+      allocations: Array<{ invoice_id: string; amount: string | number }>;
+    }
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances/${advanceId}/apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async refundCustomerAdvance(
+    businessId: string,
+    advanceId: string,
+    payload: { refund_amount: string | number; refund_date: string; reason: string }
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances/${advanceId}/refund`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelCustomerAdvance(
+    businessId: string,
+    advanceId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/customer-advances/${advanceId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  // --- WP-16: Vendor Prepayments & Supplier Statement ---
+  async listVendorPrepayments(
+    businessId: string,
+    params?: { search?: string; status?: string; supplier_id?: string; skip?: number; limit?: number }
+  ): Promise<{ total: number; vendor_prepayments: Array<Record<string, any>> }> {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.status) q.set('status', params.status);
+    if (params?.supplier_id) q.set('supplier_id', params.supplier_id);
+    if (params?.skip !== undefined) q.set('skip', String(params.skip));
+    if (params?.limit !== undefined) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments${qs ? `?${qs}` : ''}`);
+  },
+
+  async getVendorPrepaymentDetail(businessId: string, prepaymentId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments/${prepaymentId}`);
+  },
+
+  async createVendorPrepayment(businessId: string, payload: Record<string, any>): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async approveVendorPrepayment(businessId: string, prepaymentId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments/${prepaymentId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  async applyVendorPrepayment(
+    businessId: string,
+    prepaymentId: string,
+    payload: {
+      allocation_date: string;
+      notes?: string;
+      allocations: Array<{ bill_id: string; amount: string | number }>;
+    }
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments/${prepaymentId}/apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async refundVendorPrepayment(
+    businessId: string,
+    prepaymentId: string,
+    payload: { refund_amount: string | number; refund_date: string; reason: string }
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments/${prepaymentId}/refund`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelVendorPrepayment(
+    businessId: string,
+    prepaymentId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/vendor-prepayments/${prepaymentId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async getSupplierStatement(businessId: string, supplierId: string): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/suppliers/${supplierId}/statement`);
+  },
+
+  // --- WP-16: Bank Reconciliation Enhancements ---
+  async matchBankTransactionMulti(
+    businessId: string,
+    txnId: string,
+    journalLineIds: string[]
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/bank-transactions/${txnId}/match-multi`, {
+      method: 'POST',
+      body: JSON.stringify({ journal_line_ids: journalLineIds }),
+    });
+  },
+
+  async excludeBankTransaction(
+    businessId: string,
+    txnId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(`/api/v1/finance/${businessId}/bank-transactions/${txnId}/exclude`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async listBankReconciliationSessions(
+    businessId: string,
+    bankAccountId: string
+  ): Promise<Array<Record<string, any>>> {
+    return apiRequest(
+      `/api/v1/finance/${businessId}/bank-accounts/${bankAccountId}/reconciliation-sessions`
+    );
+  },
+
+  async createBankReconciliationSession(
+    businessId: string,
+    bankAccountId: string,
+    payload: {
+      statement_start_date: string;
+      statement_end_date: string;
+      opening_balance: number | string;
+      closing_balance: number | string;
+      notes?: string;
+    }
+  ): Promise<Record<string, any>> {
+    return apiRequest(
+      `/api/v1/finance/${businessId}/bank-accounts/${bankAccountId}/reconciliation-sessions`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  async submitBankReconciliationSession(
+    businessId: string,
+    sessionId: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(
+      `/api/v1/finance/${businessId}/bank-reconciliation-sessions/${sessionId}/submit`,
+      { method: 'POST' }
+    );
+  },
+
+  async approveBankReconciliationSession(
+    businessId: string,
+    sessionId: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(
+      `/api/v1/finance/${businessId}/bank-reconciliation-sessions/${sessionId}/approve`,
+      { method: 'POST' }
+    );
+  },
+
+  async rejectBankReconciliationSession(
+    businessId: string,
+    sessionId: string,
+    reason: string
+  ): Promise<Record<string, any>> {
+    return apiRequest(
+      `/api/v1/finance/${businessId}/bank-reconciliation-sessions/${sessionId}/reject`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    );
+  },
+
+  async listBankAuditEvents(
+    businessId: string,
+    bankAccountId: string
+  ): Promise<Array<Record<string, any>>> {
+    return apiRequest(`/api/v1/finance/${businessId}/bank-accounts/${bankAccountId}/audit`);
+  },
 };

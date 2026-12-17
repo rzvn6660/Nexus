@@ -12,6 +12,12 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models.customer import Customer
+from app.models.finance.advances_prepayments import (
+    AdvancePrepaymentStatus,
+    CreditNoteAllocation,
+    CustomerAdvance,
+)
+from app.models.finance.audit import FinancialAuditEvent
 from app.models.finance.journal import JournalSourceType
 from app.models.finance.receivables import (
     CreditNote,
@@ -889,6 +895,79 @@ class ReceivablesService:
         return payment
 
     @classmethod
+    def _validate_credit_note_invoice_link(
+        cls,
+        db: Session,
+        business_id: str,
+        customer_id: int,
+        invoice_id: str,
+        currency: str,
+        total_amount: Decimal,
+    ) -> Invoice:
+        inv = db.get(Invoice, invoice_id)
+        if not inv or inv.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Linked invoice '{invoice_id}' not found.")
+        if inv.customer_id != customer_id:
+            raise ReceivablesError("Linked invoice belongs to a different customer.")
+        if inv.status not in (
+            InvoiceStatus.ISSUED.value,
+            InvoiceStatus.OVERDUE.value,
+            InvoiceStatus.PARTIALLY_PAID.value,
+        ):
+            raise ReceivablesError(
+                f"Cannot link credit note to invoice in '{inv.status}' status."
+            )
+        if inv.currency.upper() != currency.upper():
+            raise ReceivablesError(
+                f"Credit note currency ({currency}) must match invoice currency ({inv.currency})."
+            )
+        if total_amount > inv.balance_due:
+            raise ReceivablesError(
+                f"Credit note total ({total_amount}) exceeds invoice balance due ({inv.balance_due})."
+            )
+        return inv
+
+    @classmethod
+    def _build_credit_note_lines(
+        cls,
+        db: Session,
+        credit_note_id: str,
+        returns_acc_id: str,
+        lines_data: list[dict[str, Any]],
+    ) -> list[CreditNoteLine]:
+        line_objs: list[CreditNoteLine] = []
+        for idx, l in enumerate(lines_data, start=1):
+            qty = Decimal(str(l.get("quantity", 1))).quantize(Decimal("0.0001"))
+            price = Decimal(str(l.get("unit_price", 0))).quantize(Decimal("0.0001"))
+            if qty <= Decimal("0.0000"):
+                raise ReceivablesError(f"Line {idx}: quantity must be greater than zero.")
+            if price < Decimal("0.0000"):
+                raise ReceivablesError(f"Line {idx}: unit_price cannot be negative.")
+            if "tax_rate" not in l or l["tax_rate"] is None:
+                raise ReceivablesError(
+                    f"Line {idx}: tax_rate is mandatory and cannot be omitted or assumed. "
+                    f"Provide an explicit tax_rate (e.g. Decimal('0.05') or Decimal('0.00')). Silently assuming tax rates is prohibited."
+                )
+            tax_rate = Decimal(str(l["tax_rate"])).quantize(Decimal("0.0001"))
+            if tax_rate < Decimal("0.0000"):
+                raise ReceivablesError(f"Line {idx}: tax_rate cannot be negative.")
+            acc_id = l.get("account_id") or returns_acc_id
+
+            line = CreditNoteLine(
+                credit_note_id=credit_note_id,
+                line_number=idx,
+                description=l.get("description", "Credit Allowance"),
+                quantity=qty,
+                unit_price=price,
+                tax_rate=tax_rate,
+                account_id=acc_id,
+            )
+            line.calculate_amounts()
+            db.add(line)
+            line_objs.append(line)
+        return line_objs
+
+    @classmethod
     def create_credit_note(
         cls,
         db: Session,
@@ -900,11 +979,13 @@ class ReceivablesService:
         invoice_id: str | None = None,
         currency: str = "AED",
         credit_note_number: str | None = None,
+        created_by: str | None = None,
+        actor_role: str = "SYSTEM",
     ) -> CreditNote:
         """Create a customer credit note in DRAFT status."""
         customer = db.get(Customer, customer_id)
-        if not customer:
-            raise ReceivablesError(f"Customer {customer_id} does not exist.")
+        if not customer or customer.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Customer {customer_id} does not exist in this business.")
         if not lines_data:
             raise ReceivablesError("Credit note must contain at least one line item.")
 
@@ -924,38 +1005,210 @@ class ReceivablesService:
             credit_note_date=credit_note_date,
             reason=reason,
             status=CreditNoteStatus.DRAFT.value,
-            currency=currency,
+            currency=currency.upper(),
+            created_by=created_by,
         )
         db.add(cn)
         db.flush()
 
-        line_objs = []
-        for idx, l in enumerate(lines_data, start=1):
-            qty = Decimal(str(l.get("quantity", 1))).quantize(Decimal("0.0001"))
-            price = Decimal(str(l.get("unit_price", 0))).quantize(Decimal("0.0001"))
-            if "tax_rate" not in l or l["tax_rate"] is None:
-                raise ReceivablesError(
-                    f"Line {idx}: tax_rate is mandatory and cannot be omitted or assumed. "
-                    f"Provide an explicit tax_rate (e.g. Decimal('0.05') or Decimal('0.00')). Silently assuming tax rates is prohibited."
-                )
-            tax_rate = Decimal(str(l["tax_rate"])).quantize(Decimal("0.0001"))
-            acc_id = l.get("account_id") or returns_acc.id
-
-            line = CreditNoteLine(
-                credit_note_id=cn.id,
-                line_number=idx,
-                description=l.get("description", "Credit Allowance"),
-                quantity=qty,
-                unit_price=price,
-                tax_rate=tax_rate,
-                account_id=acc_id,
-            )
-            line.calculate_amounts()
-            db.add(line)
-            line_objs.append(line)
-
+        line_objs = cls._build_credit_note_lines(db, cn.id, returns_acc.id, lines_data)
         cn.lines = line_objs
         cn.recompute_totals()
+        if cn.total_amount <= Decimal("0.0000"):
+            raise ReceivablesError("Credit note total amount must be greater than zero.")
+
+        if invoice_id is not None:
+            cls._validate_credit_note_invoice_link(
+                db, business_id, customer_id, invoice_id, cn.currency, cn.total_amount
+            )
+
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=created_by or "SYSTEM",
+            actor_role=actor_role,
+            event_category="CREDIT_NOTE_CREATE",
+            target_entity="CreditNote",
+            target_id=cn.id,
+            change_summary={
+                "credit_note_number": cn.credit_note_number,
+                "customer_id": customer_id,
+                "invoice_id": invoice_id,
+                "total_amount": str(cn.total_amount),
+                "currency": cn.currency,
+            },
+            rationale=reason,
+        )
+        db.flush()
+        return cn
+
+    @classmethod
+    def list_credit_notes(
+        cls,
+        db: Session,
+        business_id: str,
+        *,
+        search: str | None = None,
+        status: str | None = None,
+        customer_id: int | None = None,
+        skip: int = 0,
+        limit: int = 50,
+    ) -> tuple[list[CreditNote], int]:
+        """List customer credit notes with search, status filtering, and pagination."""
+        query = select(CreditNote).where(CreditNote.business_id == business_id)
+        if status:
+            query = query.where(CreditNote.status == status)
+        if customer_id is not None:
+            query = query.where(CreditNote.customer_id == customer_id)
+        if search:
+            term = f"%{search.strip()}%"
+            query = query.where(
+                CreditNote.credit_note_number.ilike(term) | CreditNote.reason.ilike(term)
+            )
+        total = db.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+        rows = db.execute(
+            query.order_by(CreditNote.credit_note_date.desc(), CreditNote.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        ).scalars().all()
+        return list(rows), int(total)
+
+    @classmethod
+    def get_credit_note_detail(
+        cls, db: Session, business_id: str, credit_note_id: str
+    ) -> dict[str, Any]:
+        """Return credit note, allocations, and audit history."""
+        cn = db.get(CreditNote, credit_note_id)
+        if not cn or cn.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Credit note '{credit_note_id}' not found.")
+        allocs = db.execute(
+            select(CreditNoteAllocation)
+            .where(
+                CreditNoteAllocation.business_id == business_id,
+                CreditNoteAllocation.credit_note_id == cn.id,
+            )
+            .order_by(CreditNoteAllocation.allocation_date.asc(), CreditNoteAllocation.created_at.asc())
+        ).scalars().all()
+        audits = db.execute(
+            select(FinancialAuditEvent)
+            .where(
+                FinancialAuditEvent.business_id == business_id,
+                FinancialAuditEvent.target_entity == "CreditNote",
+                FinancialAuditEvent.target_id == cn.id,
+            )
+            .order_by(FinancialAuditEvent.created_at.asc())
+        ).scalars().all()
+        return {
+            "credit_note": cn,
+            "allocations": list(allocs),
+            "audit_events": list(audits),
+        }
+
+    @classmethod
+    def update_draft_credit_note(
+        cls,
+        db: Session,
+        business_id: str,
+        credit_note_id: str,
+        *,
+        customer_id: int | None = None,
+        credit_note_date: date | None = None,
+        reason: str | None = None,
+        currency: str | None = None,
+        invoice_id: str | None = None,
+        lines_data: list[dict[str, Any]] | None = None,
+        updated_by: str,
+        actor_role: str,
+    ) -> CreditNote:
+        """Edit a DRAFT credit note while preserving validated totals and linkage."""
+        cn = db.get(CreditNote, credit_note_id)
+        if not cn or cn.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Credit note '{credit_note_id}' not found.")
+        if cn.status != CreditNoteStatus.DRAFT.value:
+            raise ReceivablesError(
+                f"Only DRAFT credit notes can be edited; current status is '{cn.status}'."
+            )
+
+        if customer_id is not None:
+            customer = db.get(Customer, customer_id)
+            if not customer or customer.business_id != business_id:
+                raise ReceivablesNotFoundError(f"Customer {customer_id} does not exist in this business.")
+            cn.customer_id = customer_id
+        if credit_note_date is not None:
+            cn.credit_note_date = credit_note_date
+        if reason is not None:
+            cn.reason = reason
+        if currency is not None:
+            cn.currency = currency.upper()
+        if invoice_id is not None:
+            cn.invoice_id = invoice_id or None
+
+        if lines_data is not None:
+            if not lines_data:
+                raise ReceivablesError("Credit note must contain at least one line item.")
+            returns_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_RETURNS)
+            if not returns_acc:
+                raise ReceivablesError("Sales Returns account (4120) missing.")
+            cn.lines.clear()
+            db.flush()
+            new_lines = cls._build_credit_note_lines(db, cn.id, returns_acc.id, lines_data)
+            cn.lines.extend(new_lines)
+            cn.recompute_totals()
+            if cn.total_amount <= Decimal("0.0000"):
+                raise ReceivablesError("Credit note total amount must be greater than zero.")
+
+        if cn.invoice_id:
+            cls._validate_credit_note_invoice_link(
+                db, business_id, cn.customer_id, cn.invoice_id, cn.currency, cn.total_amount
+            )
+
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=updated_by,
+            actor_role=actor_role,
+            event_category="CREDIT_NOTE_UPDATE",
+            target_entity="CreditNote",
+            target_id=cn.id,
+            change_summary={
+                "credit_note_number": cn.credit_note_number,
+                "total_amount": str(cn.total_amount),
+                "currency": cn.currency,
+            },
+            rationale="Updated DRAFT credit note",
+        )
+        db.flush()
+        return cn
+
+    @classmethod
+    def cancel_draft_credit_note(
+        cls,
+        db: Session,
+        business_id: str,
+        credit_note_id: str,
+        *,
+        reason: str,
+        cancelled_by: str,
+        actor_role: str,
+    ) -> CreditNote:
+        """Cancel a DRAFT credit note without touching the GL."""
+        cn = db.get(CreditNote, credit_note_id)
+        if not cn or cn.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Credit note '{credit_note_id}' not found.")
+        if cn.status != CreditNoteStatus.DRAFT.value:
+            raise ReceivablesError(f"Only DRAFT credit notes can be cancelled; status is '{cn.status}'.")
+        cn.status = CreditNoteStatus.VOIDED.value
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=cancelled_by,
+            actor_role=actor_role,
+            event_category="CREDIT_NOTE_CANCEL",
+            target_entity="CreditNote",
+            target_id=cn.id,
+            change_summary={"credit_note_number": cn.credit_note_number, "reason": reason},
+            rationale=reason,
+        )
         db.flush()
         return cn
 
@@ -982,9 +1235,20 @@ class ReceivablesService:
         )
         cn = db.get(CreditNote, credit_note_id)
         if not cn or cn.business_id != business_id:
-            raise ReceivablesError(f"Credit note '{credit_note_id}' not found.")
+            raise ReceivablesNotFoundError(f"Credit note '{credit_note_id}' not found.")
         if cn.status != CreditNoteStatus.DRAFT.value:
             raise ReceivablesError(f"Credit note is in '{cn.status}' status, cannot be issued.")
+
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            record_created_by=cn.created_by,
+            record_description=f"Issue Credit Note {cn.credit_note_number}",
+            target_entity="CreditNote",
+            target_id=cn.id,
+        )
 
         returns_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_RETURNS)
         tax_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_TAX_PAYABLE)
@@ -1042,18 +1306,222 @@ class ReceivablesService:
 
         cn.status = CreditNoteStatus.ISSUED.value
         cn.journal_entry_id = posted_journal.id
+        cn.approved_by = resolved_actor
+        cn.approved_at = datetime.now(UTC)
 
-        # If linked to an invoice, reduce balance_due
+        # If linked to an invoice, reduce balance_due and record allocation
         if cn.invoice_id:
-            inv = db.get(Invoice, cn.invoice_id)
-            if inv:
-                reduction = min(cn.total_amount, inv.balance_due)
-                inv.balance_due = max(Decimal("0.0000"), inv.balance_due - reduction)
-                cn.allocated_amount = reduction
-                if inv.balance_due == Decimal("0.0000"):
-                    inv.status = InvoiceStatus.PAID.value
-                cn.status = CreditNoteStatus.APPLIED.value
+            inv = cls._validate_credit_note_invoice_link(
+                db, business_id, cn.customer_id, cn.invoice_id, cn.currency, cn.total_amount
+            )
+            reduction = cn.total_amount
+            inv.amount_paid = (inv.amount_paid + reduction).quantize(Decimal("0.0001"))
+            inv.balance_due = max(Decimal("0.0000"), inv.balance_due - reduction)
+            inv.status = (
+                InvoiceStatus.PAID.value
+                if inv.balance_due == Decimal("0.0000")
+                else InvoiceStatus.PARTIALLY_PAID.value
+            )
+            cn.allocated_amount = reduction
+            cn.status = CreditNoteStatus.APPLIED.value
+            db.add(
+                CreditNoteAllocation(
+                    business_id=business_id,
+                    credit_note_id=cn.id,
+                    invoice_id=inv.id,
+                    allocated_amount=reduction,
+                    allocation_date=cn.credit_note_date,
+                    allocated_by=resolved_actor,
+                    notes=f"Auto-applied to linked invoice {inv.invoice_number} on issuance",
+                )
+            )
 
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="CREDIT_NOTE_ISSUE",
+            target_entity="CreditNote",
+            target_id=cn.id,
+            change_summary={
+                "credit_note_number": cn.credit_note_number,
+                "journal_entry_id": posted_journal.id,
+                "total_amount": str(cn.total_amount),
+                "status": cn.status,
+            },
+            rationale=f"Issued credit note {cn.credit_note_number}",
+        )
+        db.flush()
+        return cn
+
+    @classmethod
+    def apply_credit_note(
+        cls,
+        db: Session,
+        business_id: str,
+        credit_note_id: str,
+        *,
+        allocations: list[dict[str, Any]],
+        allocation_date: date,
+        applied_by: str,
+        actor_role: str,
+        notes: str | None = None,
+    ) -> CreditNote:
+        """Apply an issued credit note against one or more customer invoices."""
+        cn = db.get(CreditNote, credit_note_id)
+        if not cn or cn.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Credit note '{credit_note_id}' not found.")
+        if cn.status != CreditNoteStatus.ISSUED.value:
+            raise ReceivablesError(
+                f"Only ISSUED credit notes with remaining balance can be applied; status is '{cn.status}'."
+            )
+        if not allocations:
+            raise ReceivablesError("At least one invoice allocation must be provided.")
+
+        remaining_credit = (cn.total_amount - cn.allocated_amount).quantize(Decimal("0.0001"))
+        if remaining_credit <= Decimal("0.0000"):
+            raise ReceivablesError("Credit note has no remaining unapplied balance.")
+
+        total_to_apply = Decimal("0.0000")
+        seen_invoices: set[str] = set()
+        for item in allocations:
+            inv_id = item["invoice_id"]
+            if inv_id in seen_invoices:
+                raise ReceivablesError(f"Duplicate invoice '{inv_id}' in allocation payload.")
+            seen_invoices.add(inv_id)
+            amt = Decimal(str(item["amount"])).quantize(Decimal("0.0001"))
+            if amt <= Decimal("0.0000"):
+                raise ReceivablesError("Allocation amount must be greater than zero.")
+            inv = db.get(Invoice, inv_id)
+            if not inv or inv.business_id != business_id:
+                raise ReceivablesNotFoundError(f"Invoice '{inv_id}' not found.")
+            if inv.customer_id != cn.customer_id:
+                raise ReceivablesError(f"Invoice '{inv.invoice_number}' belongs to a different customer.")
+            if inv.currency.upper() != cn.currency.upper():
+                raise ReceivablesError(
+                    f"Invoice currency ({inv.currency}) does not match credit note currency ({cn.currency})."
+                )
+            if inv.status not in (
+                InvoiceStatus.ISSUED.value,
+                InvoiceStatus.OVERDUE.value,
+                InvoiceStatus.PARTIALLY_PAID.value,
+            ):
+                raise ReceivablesError(f"Invoice '{inv.invoice_number}' in '{inv.status}' status cannot be allocated.")
+            if amt > inv.balance_due:
+                raise ReceivablesError(
+                    f"Allocation ({amt}) exceeds invoice '{inv.invoice_number}' balance due ({inv.balance_due})."
+                )
+            total_to_apply += amt
+
+        if total_to_apply > remaining_credit:
+            raise ReceivablesError(
+                f"Total allocation ({total_to_apply}) exceeds remaining credit note balance ({remaining_credit})."
+            )
+
+        applied_details = []
+        for item in allocations:
+            inv = db.get(Invoice, item["invoice_id"])
+            amt = Decimal(str(item["amount"])).quantize(Decimal("0.0001"))
+            inv.amount_paid = (inv.amount_paid + amt).quantize(Decimal("0.0001"))
+            inv.balance_due = max(Decimal("0.0000"), inv.balance_due - amt)
+            inv.status = (
+                InvoiceStatus.PAID.value
+                if inv.balance_due == Decimal("0.0000")
+                else InvoiceStatus.PARTIALLY_PAID.value
+            )
+            db.add(
+                CreditNoteAllocation(
+                    business_id=business_id,
+                    credit_note_id=cn.id,
+                    invoice_id=inv.id,
+                    allocated_amount=amt,
+                    allocation_date=allocation_date,
+                    allocated_by=applied_by,
+                    notes=notes,
+                )
+            )
+            applied_details.append({"invoice_id": inv.id, "invoice_number": inv.invoice_number, "amount": str(amt)})
+
+        cn.allocated_amount = (cn.allocated_amount + total_to_apply).quantize(Decimal("0.0001"))
+        if cn.allocated_amount >= cn.total_amount:
+            cn.status = CreditNoteStatus.APPLIED.value
+
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=applied_by,
+            actor_role=actor_role,
+            event_category="CREDIT_NOTE_APPLY",
+            target_entity="CreditNote",
+            target_id=cn.id,
+            change_summary={"allocations": applied_details, "total_applied": str(total_to_apply)},
+            rationale=notes or f"Applied credit note {cn.credit_note_number} to invoices",
+        )
+        db.flush()
+        return cn
+
+    @classmethod
+    def reverse_issued_credit_note(
+        cls,
+        db: Session,
+        business_id: str,
+        credit_note_id: str,
+        *,
+        reason: str,
+        reversed_by: str,
+        actor_role: str,
+    ) -> CreditNote:
+        """Reverse an unapplied ISSUED credit note via balanced GL reversal journal."""
+        cn = db.get(CreditNote, credit_note_id)
+        if not cn or cn.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Credit note '{credit_note_id}' not found.")
+        if cn.status != CreditNoteStatus.ISSUED.value:
+            raise ReceivablesError(
+                f"Only unapplied ISSUED credit notes can be reversed; status is '{cn.status}'."
+            )
+        if cn.allocated_amount > Decimal("0.0000"):
+            raise ReceivablesError("Cannot reverse a credit note that has already been applied to invoices.")
+        if not cn.journal_entry_id:
+            raise ReceivablesError("Issued credit note has no linked journal entry to reverse.")
+
+        MakerCheckerService.assert_can_approve(
+            db,
+            business_id=business_id,
+            actor_id=reversed_by,
+            actor_role=actor_role,
+            record_created_by=cn.approved_by or cn.created_by,
+            record_description=f"Reverse Credit Note {cn.credit_note_number}",
+            target_entity="CreditNote",
+            target_id=cn.id,
+        )
+
+        _, reversal_entry = LedgerService.reverse_entry(
+            db,
+            business_id=business_id,
+            entry_id=cn.journal_entry_id,
+            reversal_date=cn.credit_note_date,
+            reason=f"Credit Note {cn.credit_note_number} reversed: {reason}",
+            reversed_by=reversed_by,
+            actor_role=actor_role,
+        )
+        cn.status = CreditNoteStatus.VOIDED.value
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=reversed_by,
+            actor_role=actor_role,
+            event_category="CREDIT_NOTE_REVERSE",
+            target_entity="CreditNote",
+            target_id=cn.id,
+            change_summary={
+                "credit_note_number": cn.credit_note_number,
+                "original_journal_entry_id": cn.journal_entry_id,
+                "reversal_journal_entry_id": reversal_entry.id,
+                "reason": reason,
+            },
+            rationale=reason,
+        )
         db.flush()
         return cn
 
@@ -1065,11 +1533,11 @@ class ReceivablesService:
         customer_id: int,
         as_of_date: date | None = None,
     ) -> dict[str, Any]:
-        """Compile customer accounting statement of account and balance."""
+        """Compile customer accounting statement including invoices, credit notes, and advances."""
         ref_date = as_of_date or date.today()
         customer = db.get(Customer, customer_id)
-        if not customer:
-            raise ReceivablesError(f"Customer {customer_id} not found.")
+        if not customer or customer.business_id != business_id:
+            raise ReceivablesNotFoundError(f"Customer {customer_id} not found in this business.")
 
         invoices = db.execute(
             select(Invoice).where(
@@ -1080,6 +1548,32 @@ class ReceivablesService:
                     Invoice.status != InvoiceStatus.VOIDED.value,
                 )
             ).order_by(Invoice.invoice_date)
+        ).scalars().all()
+
+        credit_notes = db.execute(
+            select(CreditNote).where(
+                and_(
+                    CreditNote.business_id == business_id,
+                    CreditNote.customer_id == customer_id,
+                    CreditNote.credit_note_date <= ref_date,
+                    CreditNote.status.in_([CreditNoteStatus.ISSUED.value, CreditNoteStatus.APPLIED.value]),
+                )
+            ).order_by(CreditNote.credit_note_date)
+        ).scalars().all()
+
+        advances = db.execute(
+            select(CustomerAdvance).where(
+                and_(
+                    CustomerAdvance.business_id == business_id,
+                    CustomerAdvance.customer_id == customer_id,
+                    CustomerAdvance.receipt_date <= ref_date,
+                    CustomerAdvance.status.in_([
+                        AdvancePrepaymentStatus.POSTED.value,
+                        AdvancePrepaymentStatus.PARTIALLY_APPLIED.value,
+                        AdvancePrepaymentStatus.APPLIED.value,
+                    ]),
+                )
+            ).order_by(CustomerAdvance.receipt_date)
         ).scalars().all()
 
         total_invoiced = Decimal("0.0000")
@@ -1102,16 +1596,60 @@ class ReceivablesService:
                 "status": inv.status,
             })
 
+        total_credit_notes = Decimal("0.0000")
+        unapplied_credits = Decimal("0.0000")
+        cn_items = []
+        for cn in credit_notes:
+            rem = max(Decimal("0.0000"), cn.total_amount - cn.allocated_amount)
+            total_credit_notes += cn.total_amount
+            unapplied_credits += rem
+            cn_items.append({
+                "credit_note_id": cn.id,
+                "credit_note_number": cn.credit_note_number,
+                "credit_note_date": cn.credit_note_date.isoformat(),
+                "total_amount": str(cn.total_amount),
+                "allocated_amount": str(cn.allocated_amount),
+                "remaining_credit": str(rem),
+                "status": cn.status,
+            })
+
+        total_advances = Decimal("0.0000")
+        unapplied_advances = Decimal("0.0000")
+        adv_items = []
+        for adv in advances:
+            rem = max(Decimal("0.0000"), adv.amount - adv.applied_amount - adv.refunded_amount)
+            total_advances += adv.amount
+            unapplied_advances += rem
+            adv_items.append({
+                "advance_id": adv.id,
+                "advance_number": adv.advance_number,
+                "receipt_date": adv.receipt_date.isoformat(),
+                "amount": str(adv.amount),
+                "applied_amount": str(adv.applied_amount),
+                "refunded_amount": str(adv.refunded_amount),
+                "unapplied_balance": str(rem),
+                "status": adv.status,
+            })
+
+        net_receivable = (total_outstanding - unapplied_credits - unapplied_advances).quantize(Decimal("0.0001"))
+
         return {
             "customer_id": customer_id,
             "customer_name": customer.name,
             "customer_code": customer.customer_code,
             "as_of_date": ref_date.isoformat(),
-            "currency": "AED",
+            "currency": invoices[0].currency if invoices else "AED",
             "total_invoiced": str(total_invoiced),
             "total_paid": str(total_paid),
             "total_outstanding": str(total_outstanding),
+            "total_credit_notes": str(total_credit_notes),
+            "unapplied_credits": str(unapplied_credits),
+            "total_advances": str(total_advances),
+            "unapplied_advances": str(unapplied_advances),
+            "net_receivable_balance": str(net_receivable),
             "invoices": items,
+            "credit_notes": cn_items,
+            "customer_advances": adv_items,
         }
 
     @classmethod

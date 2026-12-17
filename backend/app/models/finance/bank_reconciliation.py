@@ -188,3 +188,94 @@ class BankReconciliationAudit(Base, TimestampMixin):
     actor_id: Mapped[str] = mapped_column(String(64), nullable=False)
     actor_role: Mapped[str] = mapped_column(String(32), nullable=False)
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class BankReconciliationSessionStatus(str, Enum):
+    """Lifecycle states for bank statement reconciliation close sessions."""
+
+    DRAFT = "DRAFT"
+    SUBMITTED = "SUBMITTED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class BankStatementMatch(Base, TimestampMixin):
+    """Supports multi-line / split matching between a bank statement line and GL lines."""
+
+    __tablename__ = "finance_bank_statement_matches"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    business_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    bank_transaction_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("finance_bank_statement_transactions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    journal_entry_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("finance_journal_entries.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=False,
+    )
+    journal_line_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("finance_journal_lines.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=False,
+    )
+    matched_amount: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    matched_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "business_id",
+            "journal_line_id",
+            name="uq_bank_stmt_match_biz_jline",
+        ),
+    )
+
+
+class BankReconciliationSession(Base, TimestampMixin):
+    """Period-end bank reconciliation close & Maker/Checker sign-off record."""
+
+    __tablename__ = "finance_bank_reconciliation_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    business_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    bank_account_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("finance_bank_accounts.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    statement_start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    statement_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    opening_balance: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    closing_balance: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    gl_book_balance: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    unreconciled_difference: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    matched_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    unmatched_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default=BankReconciliationSessionStatus.DRAFT.value,
+        index=True,
+        nullable=False,
+    )
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    submitted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index(
+            "ix_fin_bank_recon_sess_biz_acct_dates",
+            "business_id",
+            "bank_account_id",
+            "statement_start_date",
+            "statement_end_date",
+        ),
+    )
