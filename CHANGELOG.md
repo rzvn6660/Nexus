@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-17
+- `infra/staging/docker-compose.staging.yml`, `backend/app/core/cache.py`, `backend/tests/test_wp12b_reliability.py`: Set staging backend to `--workers 1` (`WEB_CONCURRENCY=1`) within the existing `1536M` limit to prevent multi-worker memory kills, configured bounded single-retry and `health_check_interval=30` on `_RedisCacheBackend` while preserving `REDIS_FAIL_CLOSED=True`, and added WP-12B reliability regression tests.
 - `frontend/src/utils/financialTruthfulness.ts`, `frontend/src/utils/financialTruthfulness.test.ts`, `frontend/src/pages/FinanceBrainPage.tsx`, `frontend/src/components/finance/R5AccountingWorkspace.tsx`: Removed hardcoded fallback figures (`105,600.00`, `82.50`, `HEALTHY`, `68,400.00`) from Finance Overview, preserved genuine zeroes, and separated COA `loading`, `loaded_empty`, `loaded`, and `error` states (WP-12A).
 
 ## 2026-12-16

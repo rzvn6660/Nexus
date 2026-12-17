@@ -208,6 +208,8 @@ class _RedisCacheBackend(CacheBackend):
         socket_timeout: float = 2.0,
     ) -> None:
         import redis  # imported lazily so missing package doesn't break startup
+        from redis.backoff import ExponentialBackoff
+        from redis.retry import Retry
 
         self._url = url
         self._socket_connect_timeout = socket_connect_timeout
@@ -217,7 +219,10 @@ class _RedisCacheBackend(CacheBackend):
             decode_responses=True,
             socket_connect_timeout=socket_connect_timeout,
             socket_timeout=socket_timeout,
-            retry_on_timeout=False,
+            retry_on_timeout=True,
+            retry=Retry(ExponentialBackoff(cap=0.1, base=0.05), 1),
+            retry_on_error=[redis.exceptions.TimeoutError, redis.exceptions.ConnectionError],
+            health_check_interval=30,
         )
 
     def ping(self) -> bool:
