@@ -17,8 +17,6 @@ import time
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import ValidationError
-
 from app.core.cache import (
     CacheClient,
     CacheUnavailableError,
@@ -30,7 +28,7 @@ from app.core.cache import (
     redact_redis_url,
 )
 from app.core.config import Settings
-
+from pydantic import ValidationError
 
 # ==============================================================================
 # 1. Startup Delay Followed by Recovery (Elimination of Permanent Local Latch)
@@ -193,9 +191,13 @@ def test_exponential_backoff_cooldown_progression():
 
 
 def test_bounded_socket_timeouts_configured():
-    """Verify that _RedisCacheBackend configures bounded socket timeouts (2.0s)
-    and disables retry_on_timeout to avoid thread pool exhaustion.
+    """Verify that _RedisCacheBackend configures bounded socket timeouts (2.0s),
+    health_check_interval (30s), and a single bounded retry (WP-12B).
     """
+    import redis
+    from redis.backoff import ExponentialBackoff
+    from redis.retry import Retry
+
     mock_from_url = MagicMock()
 
     with patch("redis.Redis.from_url", mock_from_url):
@@ -205,13 +207,24 @@ def test_bounded_socket_timeouts_configured():
             socket_timeout=2.0,
         )
 
-        mock_from_url.assert_called_once_with(
-            "redis://localhost:6379/0",
-            decode_responses=True,
-            socket_connect_timeout=2.0,
-            socket_timeout=2.0,
-            retry_on_timeout=False,
-        )
+        mock_from_url.assert_called_once()
+        args, kwargs = mock_from_url.call_args
+        assert args == ("redis://localhost:6379/0",)
+        assert kwargs["decode_responses"] is True
+        assert kwargs["socket_connect_timeout"] == 2.0
+        assert kwargs["socket_timeout"] == 2.0
+        assert kwargs["retry_on_timeout"] is True
+        assert kwargs["health_check_interval"] == 30
+        assert kwargs["retry_on_error"] == [
+            redis.exceptions.TimeoutError,
+            redis.exceptions.ConnectionError,
+        ]
+        retry_cfg = kwargs["retry"]
+        assert isinstance(retry_cfg, Retry)
+        assert retry_cfg._retries == 1
+        assert isinstance(retry_cfg._backoff, ExponentialBackoff)
+        assert retry_cfg._backoff._base == 0.05
+        assert retry_cfg._backoff._cap == 0.1
 
 
 # ==============================================================================

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-17
+- `backend/tests/test_redis_lifecycle_phase31b.py`, `docs/operations/WP-13.2A_IMPLEMENTATION_REPORT.md`: Updated `test_bounded_socket_timeouts_configured` to assert the WP-12B bounded Redis retry and health-check configuration (WP-13.2A.2).
 - `backend/app/api/v1/endpoints/commercial.py`, `backend/app/services/finance/commercial_service.py`, `frontend/src/services/financeIntelligence.ts`, `frontend/src/components/finance/CommercialPurchasingWorkspace.tsx`, `backend/tests/test_wp13_2a_quotation_editing.py`, `frontend/src/components/finance/CommercialPurchasingWorkspace.test.ts`, `docs/operations/WP-13.2A_IMPLEMENTATION_REPORT.md`: Implemented and hardened DRAFT customer quotation editing (`PATCH /{business_id}/quotations/{quotation_id}`, 3-char currency validation, RBAC/status gating, total recalculation, audit logging, and regression tests) plus frontend edit UI (WP-13.2A / WP-13.2A.1).
 - `docs/operations/WP-13_INTERNAL_PILOT_ACCEPTANCE.md`: Added WP-13 internal pilot functional acceptance report on staging commit `76f5a05`.
 - `infra/staging/docker-compose.staging.yml`, `backend/app/core/cache.py`, `backend/tests/test_wp12b_reliability.py`: Set staging backend to `--workers 1` (`WEB_CONCURRENCY=1`) within the existing `1536M` limit to prevent multi-worker memory kills, configured bounded single-retry and `health_check_interval=30` on `_RedisCacheBackend` while preserving `REDIS_FAIL_CLOSED=True`, and added WP-12B reliability regression tests.
