@@ -38,6 +38,10 @@ class CommercialError(Exception):
     """Domain error for commercial and purchasing workflows."""
 
 
+class CommercialNotFoundError(CommercialError):
+    """Raised when a commercial record does not exist in the target business."""
+
+
 def _compute_line_amounts(lines_data: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], Decimal, Decimal, Decimal]:
     if not lines_data:
         raise CommercialError("At least one line item is required.")
@@ -174,6 +178,92 @@ class CommercialService:
             target_entity="CustomerQuotation",
             target_id=q.id,
             summary={"quotation_number": qnum, "total_amount": str(tot)},
+        )
+        db.flush()
+        db.refresh(q)
+        return q
+
+    @classmethod
+    def update_quotation(
+        cls,
+        db: Session,
+        business_id: str,
+        quotation_id: str,
+        *,
+        customer_id: int | None = None,
+        quotation_date: date | None = None,
+        valid_until: date | None = None,
+        currency: str | None = None,
+        notes: str | None = None,
+        update_notes: bool = False,
+        lines_data: list[dict[str, Any]] | None = None,
+        updated_by: str,
+        actor_role: str = "operator",
+    ) -> CustomerQuotation:
+        """Update a DRAFT customer quotation and recalculate totals if lines change."""
+        q = db.get(CustomerQuotation, quotation_id)
+        if not q or q.business_id != business_id:
+            raise CommercialNotFoundError("Quotation not found in this business.")
+        if q.status != "DRAFT":
+            raise CommercialError(f"Quotation in status '{q.status}' cannot be edited.")
+
+        updated_fields: list[str] = []
+        if customer_id is not None:
+            cust = db.execute(
+                select(Customer).where(Customer.business_id == business_id, Customer.id == customer_id)
+            ).scalar_one_or_none()
+            if not cust:
+                raise CommercialError(f"Customer '{customer_id}' not found in this business.")
+            q.customer_id = customer_id
+            updated_fields.append("customer_id")
+
+        new_q_date = quotation_date if quotation_date is not None else q.quotation_date
+        new_valid_until = valid_until if valid_until is not None else q.valid_until
+        if new_valid_until < new_q_date:
+            raise CommercialError("valid_until cannot precede quotation_date.")
+        if quotation_date is not None:
+            q.quotation_date = quotation_date
+            updated_fields.append("quotation_date")
+        if valid_until is not None:
+            q.valid_until = valid_until
+            updated_fields.append("valid_until")
+
+        if currency is not None:
+            curr = currency.strip().upper()
+            if len(curr) < 3:
+                raise CommercialError("currency must be a valid ISO code.")
+            q.currency = curr
+            updated_fields.append("currency")
+
+        if update_notes:
+            q.notes = notes
+            updated_fields.append("notes")
+
+        if lines_data is not None:
+            computed, sub, tax, tot = _compute_line_amounts(lines_data)
+            for old_line in list(q.lines):
+                db.delete(old_line)
+            db.flush()
+            for cl in computed:
+                db.add(CustomerQuotationLine(quotation_id=q.id, **cl))
+            q.subtotal = sub
+            q.tax_amount = tax
+            q.total_amount = tot
+            updated_fields.append("lines")
+
+        _record_audit(
+            db,
+            business_id=business_id,
+            actor_id=updated_by,
+            actor_role=actor_role,
+            category="QUOTATION_UPDATE",
+            target_entity="CustomerQuotation",
+            target_id=q.id,
+            summary={
+                "quotation_number": q.quotation_number,
+                "updated_fields": sorted(updated_fields),
+                "total_amount": str(q.total_amount),
+            },
         )
         db.flush()
         db.refresh(q)

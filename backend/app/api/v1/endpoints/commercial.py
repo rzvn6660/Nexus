@@ -24,7 +24,11 @@ from app.models.finance.commercial import (
     PurchaseOrder,
     SalesOrder,
 )
-from app.services.finance.commercial_service import CommercialError, CommercialService
+from app.services.finance.commercial_service import (
+    CommercialError,
+    CommercialNotFoundError,
+    CommercialService,
+)
 from app.services.finance.maker_checker_service import MakerCheckerViolationError
 
 router = APIRouter(dependencies=[Depends(require_finance_read)])
@@ -46,6 +50,15 @@ class QuotationCreateIn(BaseModel):
     currency: str = "AED"
     notes: str | None = None
     lines: list[CommercialLineIn] = Field(..., min_length=1)
+
+
+class QuotationUpdateIn(BaseModel):
+    customer_id: int | None = None
+    quotation_date: date | None = None
+    valid_until: date | None = None
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    notes: str | None = None
+    lines: list[CommercialLineIn] | None = Field(default=None, min_length=1)
 
 
 class ConvertQuotationToSOIn(BaseModel):
@@ -113,6 +126,7 @@ def _serialize_quotation(q: CustomerQuotation) -> dict[str, Any]:
         "subtotal": str(q.subtotal),
         "tax_amount": str(q.tax_amount),
         "total_amount": str(q.total_amount),
+        "notes": q.notes,
         "converted_sales_order_id": q.converted_sales_order_id,
         "lines": [
             {
@@ -247,6 +261,40 @@ def create_quotation(
         )
         db.commit()
         return _serialize_quotation(q)
+    except CommercialError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.patch("/{business_id}/quotations/{quotation_id}")
+def update_quotation(
+    business_id: str,
+    quotation_id: str,
+    payload: QuotationUpdateIn,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    try:
+        fields_set = payload.model_fields_set
+        q = CommercialService.update_quotation(
+            db,
+            business_id,
+            quotation_id,
+            customer_id=payload.customer_id if "customer_id" in fields_set else None,
+            quotation_date=payload.quotation_date if "quotation_date" in fields_set else None,
+            valid_until=payload.valid_until if "valid_until" in fields_set else None,
+            currency=payload.currency if "currency" in fields_set else None,
+            notes=payload.notes if "notes" in fields_set else None,
+            update_notes="notes" in fields_set,
+            lines_data=[ln.model_dump() for ln in payload.lines] if payload.lines is not None else None,
+            updated_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return _serialize_quotation(q)
+    except CommercialNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(e))
     except CommercialError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))

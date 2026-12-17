@@ -1013,6 +1013,16 @@ export const FinanceIntelligenceService = {
       body: JSON.stringify(payload),
     });
   },
+  async updateQuotation(
+    businessId: string,
+    id: string,
+    payload: Record<string, any>
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/quotations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
   async approveQuotation(businessId: string, id: string): Promise<Record<string, any>> {
     return apiRequest<Record<string, any>>(`/api/v1/commercial/${businessId}/quotations/${id}/approve`, { method: 'POST' });
   },

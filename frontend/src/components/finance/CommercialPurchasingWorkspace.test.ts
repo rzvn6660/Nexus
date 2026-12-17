@@ -18,6 +18,7 @@ test('FinanceIntelligenceService calls WP-4E commercial, purchasing, and 3-way m
 
   try {
     await FinanceIntelligenceService.listQuotations('biz_4e');
+    await FinanceIntelligenceService.updateQuotation('biz_4e', 'qt_1', { notes: 'Updated draft' });
     await FinanceIntelligenceService.convertQuotationToSO('biz_4e', 'qt_1', { order_number: 'SO-1', order_date: '2026-12-01' });
     await FinanceIntelligenceService.convertSOToInvoice('biz_4e', 'so_1', { invoice_number: 'INV-1', invoice_date: '2026-12-01', due_date: '2026-12-31' });
     await FinanceIntelligenceService.createGoodsReceipt('biz_4e', 'po_1', { grn_number: 'GRN-1', receipt_date: '2026-12-02', lines: [] });
@@ -29,6 +30,7 @@ test('FinanceIntelligenceService calls WP-4E commercial, purchasing, and 3-way m
 
   assert.deepEqual(calls, [
     'GET /api/v1/commercial/biz_4e/quotations',
+    'PATCH /api/v1/commercial/biz_4e/quotations/qt_1',
     'POST /api/v1/commercial/biz_4e/quotations/qt_1/convert-to-sales-order',
     'POST /api/v1/commercial/biz_4e/sales-orders/so_1/convert-to-invoice',
     'POST /api/v1/commercial/biz_4e/purchase-orders/po_1/goods-receipts',
@@ -50,4 +52,5 @@ test('CommercialPurchasingWorkspace requires explicit businessId and renders all
   assert.match(activeHtml, /data-testid="commercial-tab-sales"/);
   assert.match(activeHtml, /data-testid="commercial-tab-purchasing"/);
   assert.match(activeHtml, /data-testid="commercial-tab-three_way_match"/);
+  assert.doesNotMatch(activeHtml, /data-testid="edit-quotation-form"/);
 });

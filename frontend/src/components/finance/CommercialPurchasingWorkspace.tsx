@@ -43,6 +43,18 @@ export const CommercialPurchasingWorkspace: React.FC<CommercialPurchasingWorkspa
   const [qPrice, setQPrice] = useState('100.00');
   const [qTaxRate, setQTaxRate] = useState('0.00');
 
+  // Quotation edit form (DRAFT only)
+  const [editingQuotationId, setEditingQuotationId] = useState<string | null>(null);
+  const [editQCustomerId, setEditQCustomerId] = useState('');
+  const [editQDate, setEditQDate] = useState('');
+  const [editQValidUntil, setEditQValidUntil] = useState('');
+  const [editQCurrency, setEditQCurrency] = useState('AED');
+  const [editQNotes, setEditQNotes] = useState('');
+  const [editQDesc, setEditQDesc] = useState('');
+  const [editQQty, setEditQQty] = useState('');
+  const [editQPrice, setEditQPrice] = useState('');
+  const [editQTaxRate, setEditQTaxRate] = useState('0.00');
+
   // PO form
   const [poSupplierId, setPoSupplierId] = useState('');
   const [poNumber, setPoNumber] = useState('PO-001');
@@ -136,6 +148,60 @@ export const CommercialPurchasingWorkspace: React.FC<CommercialPurchasingWorkspa
     } finally {
       setBusy(false);
     }
+  };
+
+  const startEditQuotation = (q: Record<string, any>) => {
+    if (q.status !== 'DRAFT') return;
+    const firstLine = Array.isArray(q.lines) && q.lines.length > 0 ? q.lines[0] : {};
+    setEditingQuotationId(q.id);
+    setEditQCustomerId(String(q.customer_id ?? ''));
+    setEditQDate(String(q.quotation_date ?? ''));
+    setEditQValidUntil(String(q.valid_until ?? ''));
+    setEditQCurrency(String(q.currency ?? 'AED'));
+    setEditQNotes(String(q.notes ?? ''));
+    setEditQDesc(String(firstLine.description ?? ''));
+    setEditQQty(String(firstLine.quantity ?? '1'));
+    setEditQPrice(String(firstLine.unit_price ?? '0.00'));
+    setEditQTaxRate(String(firstLine.tax_rate ?? '0.00'));
+    setError(null);
+    setNotice(null);
+  };
+
+  const handleSaveEditQuotation = async () => {
+    if (!editingQuotationId) return;
+    const qtyNum = Number(editQQty);
+    const priceNum = Number(editQPrice);
+    const taxNum = Number(editQTaxRate || '0');
+    if (!editQCustomerId) {
+      setError('Customer is required.');
+      return;
+    }
+    if (!editQDate || !editQValidUntil || editQValidUntil < editQDate) {
+      setError('Valid until date cannot precede quotation date.');
+      return;
+    }
+    if (!editQDesc.trim() || !Number.isFinite(qtyNum) || qtyNum <= 0 || !Number.isFinite(priceNum) || priceNum < 0 || !Number.isFinite(taxNum) || taxNum < 0) {
+      setError('Line description, positive quantity, and non-negative price/tax are required.');
+      return;
+    }
+    await runAction('Update Quotation', async () => {
+      await FinanceIntelligenceService.updateQuotation(businessId, editingQuotationId, {
+        customer_id: Number(editQCustomerId),
+        quotation_date: editQDate,
+        valid_until: editQValidUntil,
+        currency: editQCurrency.trim().toUpperCase(),
+        notes: editQNotes,
+        lines: [
+          {
+            description: editQDesc.trim(),
+            quantity: editQQty,
+            unit_price: editQPrice,
+            tax_rate: editQTaxRate || '0',
+          },
+        ],
+      });
+      setEditingQuotationId(null);
+    });
   };
 
   return (
@@ -257,7 +323,18 @@ export const CommercialPurchasingWorkspace: React.FC<CommercialPurchasingWorkspa
                     <td>{q.total_amount} {q.currency}</td>
                     <td className="space-x-1">
                       {q.status === 'DRAFT' && (
-                        <button type="button" disabled={busy} onClick={() => runAction('Approve Quotation', async () => { await FinanceIntelligenceService.approveQuotation(businessId, q.id); })} className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">Approve</button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            data-testid={`edit-quotation-${q.id}`}
+                            onClick={() => startEditQuotation(q)}
+                            className="px-2 py-1 rounded bg-slate-700 text-white text-[11px]"
+                          >
+                            Edit
+                          </button>
+                          <button type="button" disabled={busy} onClick={() => runAction('Approve Quotation', async () => { await FinanceIntelligenceService.approveQuotation(businessId, q.id); })} className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">Approve</button>
+                        </>
                       )}
                       {q.status === 'APPROVED' && (
                         <button type="button" disabled={busy} onClick={() => runAction('Accept Quotation', async () => { await FinanceIntelligenceService.acceptQuotation(businessId, q.id); })} className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px]">Accept</button>
@@ -271,6 +348,53 @@ export const CommercialPurchasingWorkspace: React.FC<CommercialPurchasingWorkspa
               </tbody>
             </table>
           </div>
+
+          {editingQuotationId && (
+            <div data-testid="edit-quotation-form" className="p-4 rounded-xl bg-surface border border-cyan-500/40 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-semibold text-white">Edit Draft Quotation</h4>
+                <button
+                  type="button"
+                  data-testid="cancel-quotation-edit"
+                  onClick={() => setEditingQuotationId(null)}
+                  className="px-2.5 py-1 rounded bg-surface-elevated text-xs text-slate-300"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                <SearchableSelect
+                  options={customerOptions}
+                  value={editQCustomerId}
+                  onChange={setEditQCustomerId}
+                  placeholder="Select Customer"
+                  ariaLabel="Edit quotation customer selector"
+                  testId="edit-qt-customer-select"
+                />
+                <input type="date" aria-label="Edit quotation date" value={editQDate} onChange={(e) => setEditQDate(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+                <input type="date" aria-label="Edit valid until date" value={editQValidUntil} onChange={(e) => setEditQValidUntil(e.target.value)} className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+                <input aria-label="Edit quotation currency" value={editQCurrency} onChange={(e) => setEditQCurrency(e.target.value)} placeholder="Currency" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                <input aria-label="Edit line description" value={editQDesc} onChange={(e) => setEditQDesc(e.target.value)} placeholder="Line Description" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+                <input aria-label="Edit quantity" value={editQQty} onChange={(e) => setEditQQty(e.target.value)} placeholder="Qty" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+                <input aria-label="Edit unit price" value={editQPrice} onChange={(e) => setEditQPrice(e.target.value)} placeholder="Unit Price" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+                <input aria-label="Edit tax rate" value={editQTaxRate} onChange={(e) => setEditQTaxRate(e.target.value)} placeholder="Tax Rate" className="px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+              </div>
+              <input aria-label="Edit quotation notes" value={editQNotes} onChange={(e) => setEditQNotes(e.target.value)} placeholder="Notes" className="w-full px-3 py-1.5 bg-surface-primary border border-surface-elevated rounded text-xs text-white" />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="save-quotation-edit"
+                  onClick={handleSaveEditQuotation}
+                  className="px-3.5 py-1.5 rounded bg-cyan-600 text-xs text-white disabled:opacity-50"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="p-4 rounded-xl bg-surface border border-surface-elevated overflow-x-auto">
             <h4 className="text-xs font-semibold text-slate-200 uppercase mb-2">Sales Orders ({salesOrders.length})</h4>
