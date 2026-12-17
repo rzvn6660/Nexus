@@ -1,4 +1,4 @@
-﻿"""FastAPI REST API endpoints for NEXUS Finance Brain (Phase 4B Operational Accounting)."""
+"""FastAPI REST API endpoints for NEXUS Finance Brain (Phase 4B Operational Accounting)."""
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
