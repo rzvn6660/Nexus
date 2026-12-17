@@ -628,7 +628,7 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
     }
     total_routes = 0
     for router_obj, expected_count in [
-        (finance.router, 116),
+        (finance.router, 120),
         (finance_intelligence.router, 26),
         (bi.router, 4),
     ]:
@@ -638,7 +638,23 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
         for route in api_routes:
             dep_calls = {d.call for d in route.dependant.dependencies}
             assert dep_calls & expected_deps, f"Route {route.path} missing explicit R0 finance dependency!"
-    assert total_routes == 146
+    assert total_routes == 150
+
+    # Verify exact RBAC dependencies on the 4 WP-15 invoice lifecycle routes
+    wp15_expected = {
+        ("GET", "/{business_id}/invoices/{invoice_id}"): require_finance_read,
+        ("PATCH", "/{business_id}/invoices/{invoice_id}"): require_finance_operator,
+        ("POST", "/{business_id}/invoices/{invoice_id}/cancel"): require_finance_operator,
+        ("POST", "/{business_id}/invoices/{invoice_id}/reverse"): require_finance_approver,
+    }
+    for route in finance.router.routes:
+        if not hasattr(route, "dependant"):
+            continue
+        for method in getattr(route, "methods", set()):
+            req_dep = wp15_expected.get((method, route.path))
+            if req_dep is not None:
+                dep_calls = {d.call for d in route.dependant.dependencies}
+                assert req_dep in dep_calls, f"{method} {route.path} missing {req_dep.__name__}"
 
     b = r0_env["biz_a1"]
     admin_hdr = r0_env["h_admin"]
