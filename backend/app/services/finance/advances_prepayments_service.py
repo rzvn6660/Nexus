@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
@@ -435,7 +436,7 @@ class AdvancesPrepaymentsService:
                 },
             ],
             source_type=JournalSourceType.MANUAL.value,
-            source_id=f"cust_advance_apply_{adv.id}_{allocation_date.isoformat()}",
+            source_id=f"cust_advance_apply_{adv.id}_{uuid4().hex[:8]}",
             currency=adv.currency,
             created_by=applied_by,
         )
@@ -570,7 +571,7 @@ class AdvancesPrepaymentsService:
                 },
             ],
             source_type=JournalSourceType.MANUAL.value,
-            source_id=f"cust_advance_refund_{adv.id}_{refund_date.isoformat()}",
+            source_id=f"cust_advance_refund_{adv.id}_{uuid4().hex[:8]}",
             currency=adv.currency,
             created_by=refunded_by,
         )
@@ -951,7 +952,7 @@ class AdvancesPrepaymentsService:
                 },
             ],
             source_type=JournalSourceType.MANUAL.value,
-            source_id=f"vendor_prepay_apply_{pp.id}_{allocation_date.isoformat()}",
+            source_id=f"vendor_prepay_apply_{pp.id}_{uuid4().hex[:8]}",
             currency=pp.currency,
             created_by=applied_by,
         )
@@ -1086,7 +1087,7 @@ class AdvancesPrepaymentsService:
                 },
             ],
             source_type=JournalSourceType.MANUAL.value,
-            source_id=f"vendor_prepay_refund_{pp.id}_{refund_date.isoformat()}",
+            source_id=f"vendor_prepay_refund_{pp.id}_{uuid4().hex[:8]}",
             currency=pp.currency,
             created_by=refunded_by,
         )
@@ -1178,7 +1179,7 @@ class AdvancesPrepaymentsService:
                     VendorBill.business_id == business_id,
                     VendorBill.supplier_id == supplier_id,
                     VendorBill.bill_date <= ref_date,
-                    VendorBill.status != BillStatus.VOIDED.value,
+                    VendorBill.status.notin_([BillStatus.DRAFT.value, BillStatus.VOIDED.value]),
                 )
             ).order_by(VendorBill.bill_date)
         ).scalars().all()

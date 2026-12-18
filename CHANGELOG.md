@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-18
+- `backend/app/services/finance/advances_prepayments_service.py`, `backend/app/services/finance/receivables_service.py`, `backend/tests/test_wp17_e2e_finance_acceptance.py`, `docs/operations/WP-17_INTERNAL_PILOT_OPERATIONAL_READINESS.md`, `docs/operations/WP-17_MODULE_ACCEPTANCE_MATRIX.md`, `docs/operations/WP-17_FINANCIAL_INTEGRITY_REPORT.md`, `docs/operations/WP-17_SECURITY_AND_RBAC_REPORT.md`, `docs/operations/WP-17_ISSUE_REGISTER.md`: Completed WP-17 operational readiness assessment (CONDITIONAL GO), fixed same-day partial allocation `source_id` collision and `DRAFT` exclusion in customer/supplier statements, and added full E2E finance & RBAC acceptance test.
 - `docs/operations/WP-16_STAGING_DEPLOYMENT_REPORT.md`: Recorded WP-16 controlled staging deployment (`e2992e3`, CI #114 `50121055405`), fresh encrypted pre-WP16 backup, migration `043_wp16_finance_operations` as `nexus_migrator`, non-posting API/RBAC acceptance, and unchanged financial safety invariants.
 
 ## 2026-12-17

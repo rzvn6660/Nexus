@@ -1545,7 +1545,7 @@ class ReceivablesService:
                     Invoice.business_id == business_id,
                     Invoice.customer_id == customer_id,
                     Invoice.invoice_date <= ref_date,
-                    Invoice.status != InvoiceStatus.VOIDED.value,
+                    Invoice.status.notin_([InvoiceStatus.DRAFT.value, InvoiceStatus.VOIDED.value]),
                 )
             ).order_by(Invoice.invoice_date)
         ).scalars().all()

@@ -1,0 +1,8 @@
+# WP-17 — Issue Register
+
+| ID | Severity | Area | Description | Status | Fix / Reference |
+| --- | --- | --- | --- | --- | --- |
+| `WP17-P1-01` | **P1** | Customer Advances / Vendor Prepayments | Same-day partial allocation or refund collided on `finance_journal_entries` unique `(business_id, source_type, source_id)` because `source_id` used `date.isoformat()`. | **FIXED** | Updated [advances_prepayments_service.py](file:///c:/Users/rizvi/nexus/backend/app/services/finance/advances_prepayments_service.py) to append `uuid4().hex[:8]`; verified by `test_wp17_e2e_finance_acceptance.py`. |
+| `WP17-P1-02` | **P1** | Customer & Supplier Statements | `get_customer_statement` and `get_supplier_statement` included `DRAFT` invoices/bills, causing statement net balances to disagree with `1100 AR` and `2010 AP` GL control accounts. | **FIXED** | Excluded `DRAFT` status in [receivables_service.py](file:///c:/Users/rizvi/nexus/backend/app/services/finance/receivables_service.py) and [advances_prepayments_service.py](file:///c:/Users/rizvi/nexus/backend/app/services/finance/advances_prepayments_service.py); verified by `test_wp17_e2e_finance_acceptance.py`. |
+| `WP17-P2-01` | **P2** | Staging Deployment Currency | Two P1 fixes above are committed locally and must be pushed/deployed to staging before live pilot use of same-day partial allocations or statements. | **OPEN (Operational)** | Covered by recommended WP-17.1 deployment. |
+| `WP17-P3-01` | **P3** | Pilot Readiness State | `NEXUS Internal Pilot` remains in `COA_INITIALIZED_AWAITING_OPENING_BALANCE` (`0` opening balance batches, `INV-SO-QT-MC-003` in `DRAFT`). | **OPEN (Expected)** | Preserved intentionally per WP-17 safety invariants. |
