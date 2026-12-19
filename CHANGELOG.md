@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-19
+- `docs/operations/WP-18_STAGING_DEPLOYMENT_REPORT.md`: Recorded WP-18 staging deployment (`9b90393`, CI #118 `50460569082`), fresh encrypted pre-WP-18 backup, independent SQL/GL & RBAC validation, Playwright multi-role/mobile acceptance, and unchanged financial safety invariants.
 - `backend/app/services/finance/management_intelligence_service.py`, `backend/app/api/v1/endpoints/finance_intelligence.py`, `backend/tests/test_wp18_management_intelligence.py`, `backend/tests/test_r0_finance_authorization_and_identity.py`, `frontend/src/services/financeIntelligence.ts`, `frontend/src/components/finance/ManagementIntelligenceWorkspace.tsx`, `frontend/src/pages/FinanceBrainPage.tsx`, `docs/operations/WP-18_BI_IMPLEMENTATION_REPORT.md`, `docs/operations/WP-18_KPI_CATALOGUE.md`, `docs/operations/WP-18_REPORTING_DATA_DICTIONARY.md`, `docs/operations/WP-18_DATA_QUALITY_REPORT.md`, `docs/operations/WP-18_ACCEPTANCE_MATRIX.md`: Implemented WP-18 GL-grounded Management Intelligence & Business Performance layer (summary, budgets, data quality/subledger-to-GL reconciliation, 10-KPI catalogue, deterministic 30-day cash forecast, Management BI workspace, and acceptance tests).
 
 ## 2026-12-18
