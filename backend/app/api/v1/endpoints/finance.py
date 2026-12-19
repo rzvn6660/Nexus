@@ -24,6 +24,7 @@ from app.models.finance.inventory_movement import InventoryMovement
 from app.models.finance.payables import BillPayment, Supplier, VendorBill
 from app.models.finance.receivables import Invoice, InvoicePayment
 from app.models.product import Product
+from app.models.tenant import Business
 from app.schemas.finance import (
     AdvanceRefundRequest,
     AssetDisposalRequest,
@@ -2072,6 +2073,43 @@ def get_chart_of_accounts(
         }
         for a in accounts
     ]
+
+
+@router.post("/{business_id}/coa/ensure-control-accounts")
+def ensure_coa_control_accounts(
+    business_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Idempotently ensure control accounts (1310 Vendor Prepayments, 2150 Customer Advances) exist."""
+    biz = db.get(Business, business_id)
+    currency = biz.currency if biz and biz.currency else "AED"
+    try:
+        result = ChartOfAccountsService.ensure_control_accounts(
+            db, business_id, currency=currency
+        )
+        if result["created_codes"]:
+            db.add(
+                FinancialAuditEvent(
+                    business_id=business_id,
+                    actor_id=auth_ctx.user.id,
+                    actor_role=auth_ctx.role,
+                    event_category="ACCOUNT_CHANGE",
+                    target_entity="Account",
+                    target_id=business_id,
+                    change_summary={
+                        "action": "ENSURE_CONTROL_ACCOUNTS",
+                        "created_codes": result["created_codes"],
+                        "currency": currency,
+                    },
+                    rationale="WP-19 idempotent control-account mapping",
+                )
+            )
+        db.commit()
+        return result
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/{business_id}/trial-balance")

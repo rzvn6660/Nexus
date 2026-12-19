@@ -35,7 +35,7 @@ export interface OrganizationTenant {
   organization_id: string;
   organization_name: string;
   organization_slug: string;
-  role: 'owner' | 'admin' | 'member';
+  role: 'owner' | 'admin' | 'member' | 'viewer' | 'compliance_officer';
   businesses: BusinessWorkspace[];
 }
 

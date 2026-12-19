@@ -628,7 +628,7 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
     }
     total_routes = 0
     for router_obj, expected_count in [
-        (finance.router, 149),
+        (finance.router, 150),
         (finance_intelligence.router, 30),
         (bi.router, 4),
     ]:
@@ -638,7 +638,7 @@ def test_07_all_60_routes_rbac_dependencies_and_remaining_workflows(
         for route in api_routes:
             dep_calls = {d.call for d in route.dependant.dependencies}
             assert dep_calls & expected_deps, f"Route {route.path} missing explicit R0 finance dependency!"
-    assert total_routes == 183
+    assert total_routes == 184
 
     # Verify exact RBAC dependencies on the 4 WP-15 invoice lifecycle routes
     wp15_expected = {

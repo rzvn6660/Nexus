@@ -9,7 +9,7 @@ export interface TenantOrganizationSummary<
 > {
   organization_id: string;
   organization_name: string;
-  role: 'owner' | 'admin' | 'member';
+  role: 'owner' | 'admin' | 'member' | 'viewer' | 'compliance_officer';
   businesses: TBiz[];
 }
 

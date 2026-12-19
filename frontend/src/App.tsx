@@ -300,7 +300,13 @@ export const App: React.FC = () => {
           />
         );
       case '/finance':
-        return <FinanceBrainPage onNavigate={handleNavigate} businessId={activeBiz?.id} />;
+        return (
+          <FinanceBrainPage
+            onNavigate={handleNavigate}
+            businessId={activeBiz?.id}
+            activeRole={currentOrg?.role}
+          />
+        );
       case '/settings':
         return <SettingsPage onNavigate={handleNavigate} />;
       case '/analyst-studio':

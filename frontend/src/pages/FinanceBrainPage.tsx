@@ -25,6 +25,11 @@ import {
 } from 'lucide-react';
 import { R5AccountingWorkspace } from '../components/finance/R5AccountingWorkspace';
 import { getActiveBusinessId } from '../utils/activeBusiness';
+import { AuthService } from '../services/auth';
+import {
+  getFinanceOverviewCapabilities,
+  resolveActiveTenantRole,
+} from '../utils/financePermissions';
 import { formatOverviewMetrics } from '../utils/financialTruthfulness';
 import {
   GLFinancialStatementsWorkspace,
@@ -63,6 +68,7 @@ import {
 interface FinanceBrainPageProps {
   onNavigate?: (route: string) => void;
   businessId?: string;
+  activeRole?: string | null;
 }
 
 type FinanceTab =
@@ -102,8 +108,10 @@ type FinanceTab =
 
 export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
   businessId: businessIdProp,
+  activeRole,
 }) => {
   const businessId = getActiveBusinessId(businessIdProp);
+  const [resolvedRole, setResolvedRole] = useState<string | null>(activeRole ?? null);
   const resolveTabFromUrl = (): FinanceTab => {
     if (typeof window === 'undefined') return 'overview';
     const raw = new URLSearchParams(window.location.search).get('tab');
@@ -160,7 +168,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
   const [lineageList, setLineageList] = useState<LineageRecord[]>([]);
   const [activeQuestion, setActiveQuestion] = useState<number | null>(null);
 
-  // Load Primary Health Radar & Decision Centre on Mount
+  // Load Primary Health Radar & Decision Centre on Mount (role-aware)
   const loadInitialData = useCallback(async () => {
     if (!businessId) {
       setLoading(false);
@@ -170,41 +178,72 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
     setLoading(true);
     setOverviewError(null);
     try {
-      // 1. Radar
-      const r = await FinanceIntelligenceService.getHealthRadar(businessId, {
-        period_start: startDate,
-        period_end: endDate,
-      });
-      setRadarData(r);
+      let roleToUse = activeRole ?? null;
+      if (!roleToUse) {
+        const profile = await AuthService.getMe().catch(() => null);
+        roleToUse = resolveActiveTenantRole(
+          profile,
+          businessId,
+          AuthService.getActiveOrgId()
+        );
+      }
+      setResolvedRole(roleToUse);
+      const caps = getFinanceOverviewCapabilities(roleToUse);
+      if (!caps.canReadFinance) {
+        setRadarData(null);
+        setWcData(null);
+        setCashForecast(null);
+        setDecisions([]);
+        setQualityGate(null);
+        return;
+      }
 
-      // 2. Working Capital
-      const w = await FinanceIntelligenceService.getWorkingCapital(businessId, {
-        start_date: startDate,
-        end_date: endDate,
-      });
-      setWcData(w);
+      if (caps.canOperateFinance) {
+        const r = await FinanceIntelligenceService.getHealthRadar(businessId, {
+          period_start: startDate,
+          period_end: endDate,
+        });
+        setRadarData(r);
 
-      // 3. Cash Forecast
-      const cf = await FinanceIntelligenceService.getCashForecast(businessId, {
-        as_of_date: endDate,
-        scenario_name: 'BASE',
-      });
-      setCashForecast(cf);
+        const w = await FinanceIntelligenceService.getWorkingCapital(businessId, {
+          start_date: startDate,
+          end_date: endDate,
+        });
+        setWcData(w);
 
-      // 4. Decisions
-      const d = await FinanceIntelligenceService.listDecisions(businessId);
-      setDecisions(d);
+        const cf = await FinanceIntelligenceService.getCashForecast(businessId, {
+          as_of_date: endDate,
+          scenario_name: 'BASE',
+        });
+        setCashForecast(cf);
 
-      // 5. Quality Gate
-      const qg = await FinanceIntelligenceService.evaluateQualityGate(businessId);
-      setQualityGate(qg);
+        const d = await FinanceIntelligenceService.listDecisions(businessId);
+        setDecisions(d);
+
+        const qg = await FinanceIntelligenceService.evaluateQualityGate(businessId);
+        setQualityGate(qg);
+      } else {
+        setRadarData(null);
+        setCashForecast(null);
+        const [w, d, qg] = await Promise.all([
+          FinanceIntelligenceService.getWorkingCapital(businessId, {
+            start_date: startDate,
+            end_date: endDate,
+          }),
+          FinanceIntelligenceService.listDecisions(businessId),
+          FinanceIntelligenceService.getLatestQualityGate(businessId).catch(() => null),
+        ]);
+        setWcData(w);
+        setDecisions(d);
+        setQualityGate(qg);
+      }
     } catch (err: any) {
       console.warn('Finance Brain data notice:', err);
       setOverviewError(err?.data?.detail || err?.message || 'Unable to load financial overview data.');
     } finally {
       setLoading(false);
     }
-  }, [businessId, startDate, endDate]);
+  }, [businessId, startDate, endDate, activeRole]);
 
   useEffect(() => {
     loadInitialData();
@@ -507,6 +546,17 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
             >
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>Financial overview unavailable: {overviewError}</span>
+            </div>
+          )}
+          {!loading && resolvedRole && !getFinanceOverviewCapabilities(resolvedRole).canOperateFinance && (
+            <div
+              data-testid="finance-viewer-notice"
+              className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs text-cyan-200 flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>
+                Read-only access: health radar and forecast generation require Owner or Admin permissions. Use Management BI and Financial Statements for live GL reporting.
+              </span>
             </div>
           )}
           {/* Health Score Banner */}

@@ -4,7 +4,7 @@ Provides account hierarchy management, classification validation, cycle detectio
 and jurisdiction/standard default chart seeders.
 """
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from sqlalchemy import select, and_
 from sqlalchemy.orm import Session
 
@@ -358,3 +358,81 @@ class ChartOfAccountsService:
 
         db.flush()
         return list(created_accounts.values())
+
+    @classmethod
+    def ensure_control_accounts(
+        cls,
+        db: Session,
+        business_id: str,
+        currency: str = "AED",
+    ) -> dict[str, Any]:
+        """Idempotently ensure WP-16/WP-18 control accounts (1310, 2150) exist with valid types."""
+        control_specs = [
+            (
+                "1310",
+                "Vendor Prepayments / Advances",
+                AccountType.ASSET.value,
+                AccountSubtype.PREPAID_EXPENSES.value,
+                NormalBalance.DEBIT.value,
+                "1000",
+            ),
+            (
+                "2150",
+                "Customer Advances / Deposits",
+                AccountType.LIABILITY.value,
+                AccountSubtype.OTHER_LIABILITIES.value,
+                NormalBalance.CREDIT.value,
+                "2000",
+            ),
+        ]
+        created_codes: list[str] = []
+        existing_codes: list[str] = []
+        accounts_out: list[dict[str, Any]] = []
+
+        for code, name, atype, subtype, norm, parent_code in control_specs:
+            acc = cls.get_account_by_code(db, business_id, code)
+            if acc is not None:
+                if acc.account_type != atype:
+                    raise AccountValidationError(
+                        f"Control account {code} has unexpected type '{acc.account_type}'; expected '{atype}'."
+                    )
+                existing_codes.append(code)
+            else:
+                parent = cls.get_account_by_code(db, business_id, parent_code)
+                acc = cls.create_account(
+                    db=db,
+                    business_id=business_id,
+                    account_code=code,
+                    account_name=name,
+                    account_type=atype,
+                    account_subtype=subtype,
+                    normal_balance=norm,
+                    parent_account_id=parent.id if parent else None,
+                    is_active=True,
+                    is_system=True,
+                    is_monetary=True,
+                    currency=currency,
+                )
+                created_codes.append(code)
+            accounts_out.append(
+                {
+                    "id": acc.id,
+                    "account_code": acc.account_code,
+                    "account_name": acc.account_name,
+                    "account_type": acc.account_type,
+                    "account_subtype": acc.account_subtype,
+                    "normal_balance": acc.normal_balance,
+                    "currency": acc.currency,
+                    "is_system": acc.is_system,
+                    "is_active": acc.is_active,
+                }
+            )
+
+        db.flush()
+        return {
+            "business_id": business_id,
+            "currency": currency,
+            "created_codes": created_codes,
+            "existing_codes": existing_codes,
+            "accounts": accounts_out,
+        }
