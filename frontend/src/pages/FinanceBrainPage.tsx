@@ -37,6 +37,7 @@ import {
   FinanceOperationsWorkspace,
   FinanceOpsTab,
 } from '../components/finance/FinanceOperationsWorkspace';
+import { ManagementIntelligenceWorkspace } from '../components/finance/ManagementIntelligenceWorkspace';
 import {
   OperationalAccountingWorkspace,
   OperationalTab,
@@ -66,6 +67,7 @@ interface FinanceBrainPageProps {
 
 type FinanceTab =
   | 'overview'
+  | 'management_intelligence'
   | 'financial_statements'
   | 'master_data'
   | 'commercial'
@@ -115,7 +117,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       return 'financial_statements';
     }
     const validTabs: FinanceTab[] = [
-      'overview', 'financial_statements', 'master_data', 'commercial', 'invoices', 'credit_notes', 'customer_advances', 'vendor_prepayments', 'opening_balances', 'bank_reconciliation', 'tax_fx',
+      'overview', 'management_intelligence', 'financial_statements', 'master_data', 'commercial', 'invoices', 'credit_notes', 'customer_advances', 'vendor_prepayments', 'opening_balances', 'bank_reconciliation', 'tax_fx',
       'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
@@ -413,6 +415,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         <nav className="flex space-x-1 min-w-max pb-1">
           {[
             { id: 'overview', label: 'CFO Overview', icon: Compass },
+            { id: 'management_intelligence', label: 'Management BI', icon: BarChart3 },
             { id: 'financial_statements', label: 'Financial Statements (GL)', icon: FileText },
             { id: 'master_data', label: 'Customers & Products', icon: Layers },
             { id: 'commercial', label: 'Commercial & Purchasing', icon: FileCheck },
@@ -1766,6 +1769,13 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
 
       {activeTab === 'commercial' && (
         <CommercialPurchasingWorkspace businessId={businessId} />
+      )}
+
+      {activeTab === 'management_intelligence' && (
+        <ManagementIntelligenceWorkspace
+          businessId={businessId}
+          onDrillDown={(tab) => setActiveTab(tab as FinanceTab)}
+        />
       )}
 
       {activeTab === 'invoices' && (

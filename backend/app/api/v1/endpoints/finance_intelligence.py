@@ -1,14 +1,22 @@
 """FastAPI REST API endpoints for NEXUS Finance Brain Intelligence & CFO Engine (Phase 4C)."""
 
-from datetime import date
+import io
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
-import io
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.auth import (
+    FinanceAuthContext,
+    require_finance_approver,
+    require_finance_operator,
+    require_finance_owner,
+    require_finance_read,
+)
 from app.core.database import get_db
 from app.models.finance.governance import FinanceQualityGateEvaluation
 from app.schemas.finance_intelligence import (
@@ -57,22 +65,19 @@ from app.services.finance.cfo_decision_engine import CFODecisionEngine, CFODecis
 from app.services.finance.cfo_radar_service import CFORadarService
 from app.services.finance.financial_anomaly_service import FinancialAnomalyService
 from app.services.finance.forecast_accuracy_service import ForecastAccuracyService
-from app.services.finance.forecast_tracking_service import ForecastTrackingError, ForecastTrackingService
+from app.services.finance.forecast_tracking_service import (
+    ForecastTrackingError,
+    ForecastTrackingService,
+)
 from app.services.finance.fpa_budgeting_service import FPABudgetError, FPABudgetingService
 from app.services.finance.lineage_provenance_service import LineageProvenanceService
+from app.services.finance.management_intelligence_service import ManagementIntelligenceService
 from app.services.finance.management_reporting_service import ManagementReportingService
 from app.services.finance.quality_gate_service import QualityGateBlockedError, QualityGateService
 from app.services.finance.scenario_simulator_service import ScenarioSimulatorService
 from app.services.finance.three_statement_model_service import ThreeStatementModelService
 from app.services.finance.unit_economics_service import UnitEconomicsService
 from app.services.finance.valuation_service import ValuationService
-from app.core.auth import (
-    FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
-    require_finance_owner,
-    require_finance_read,
-)
 from app.services.finance.working_capital_service import WorkingCapitalService
 
 router = APIRouter(dependencies=[Depends(require_finance_read)])
@@ -751,3 +756,67 @@ def export_cfo_brief_pdf(
         )
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{business_id}/budgets")
+def list_fpa_budgets(
+    business_id: str,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """List all FP&A budgets for the active business."""
+    return {
+        "business_id": business_id,
+        "budgets": ManagementIntelligenceService.list_budgets(db, business_id),
+    }
+
+
+@router.get("/{business_id}/management-summary")
+def get_management_summary_endpoint(
+    business_id: str,
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Return GL-grounded executive management summary, profitability, working capital, attention alerts, and forecast."""
+    today = datetime.now(UTC).date()
+    eff_end = end_date or today
+    eff_start = start_date or date(eff_end.year, 1, 1)
+    if eff_end < eff_start:
+        raise HTTPException(status_code=400, detail="end_date cannot be before start_date.")
+    return ManagementIntelligenceService.get_management_summary(
+        db, business_id, start_date=eff_start, end_date=eff_end
+    )
+
+
+@router.get("/{business_id}/data-quality")
+def get_reporting_data_quality_endpoint(
+    business_id: str,
+    as_of_date: date | None = Query(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Run reporting data-quality and subledger-to-GL reconciliation checks."""
+    return ManagementIntelligenceService.evaluate_data_quality(
+        db, business_id, as_of_date=as_of_date
+    )
+
+
+@router.get("/{business_id}/kpi-catalogue")
+def get_kpi_catalogue_endpoint(
+    business_id: str,
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    auth_ctx: FinanceAuthContext = Depends(require_finance_read),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Return documented KPI catalogue with live GL-backed values and formulas."""
+    today = datetime.now(UTC).date()
+    eff_end = end_date or today
+    eff_start = start_date or date(eff_end.year, 1, 1)
+    if eff_end < eff_start:
+        raise HTTPException(status_code=400, detail="end_date cannot be before start_date.")
+    return ManagementIntelligenceService.get_kpi_catalogue(
+        db, business_id, start_date=eff_start, end_date=eff_end
+    )

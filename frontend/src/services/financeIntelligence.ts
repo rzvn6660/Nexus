@@ -1647,4 +1647,43 @@ export const FinanceIntelligenceService = {
   ): Promise<Array<Record<string, any>>> {
     return apiRequest(`/api/v1/finance/${businessId}/bank-accounts/${bankAccountId}/audit`);
   },
+
+  // --- WP-18: Management Intelligence & Business Performance ---
+  async listBudgets(businessId: string): Promise<{ budgets: Array<Record<string, any>> }> {
+    return apiRequest(`/api/v1/finance/intelligence/${businessId}/budgets`);
+  },
+
+  async getManagementSummary(
+    businessId: string,
+    params?: { start_date?: string; end_date?: string }
+  ): Promise<Record<string, any>> {
+    const q = new URLSearchParams();
+    if (params?.start_date) q.set('start_date', params.start_date);
+    if (params?.end_date) q.set('end_date', params.end_date);
+    const qs = q.toString();
+    return apiRequest(
+      `/api/v1/finance/intelligence/${businessId}/management-summary${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  async getReportingDataQuality(
+    businessId: string,
+    asOfDate?: string
+  ): Promise<Record<string, any>> {
+    const qs = asOfDate ? `?as_of_date=${asOfDate}` : '';
+    return apiRequest(`/api/v1/finance/intelligence/${businessId}/data-quality${qs}`);
+  },
+
+  async getKpiCatalogue(
+    businessId: string,
+    params?: { start_date?: string; end_date?: string }
+  ): Promise<Record<string, any>> {
+    const q = new URLSearchParams();
+    if (params?.start_date) q.set('start_date', params.start_date);
+    if (params?.end_date) q.set('end_date', params.end_date);
+    const qs = q.toString();
+    return apiRequest(
+      `/api/v1/finance/intelligence/${businessId}/kpi-catalogue${qs ? `?${qs}` : ''}`
+    );
+  },
 };
