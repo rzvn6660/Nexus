@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-20
+- `docs/operations/WP-21_OPENING_BALANCE_READINESS_REPORT.md`, `docs/operations/WP-21_OPENING_BALANCE_SCHEDULE.md`, `docs/operations/WP-21_SOURCE_DOCUMENT_REGISTER.md`, `docs/operations/WP-21_RECONCILIATION_REPORT.md`, `docs/operations/WP-21_MAKER_CHECKER_REVIEW.md`, `docs/operations/WP-21_ISSUE_REGISTER.md`: Completed WP-21 opening-balance and accounting go-live preparation (technical config & isolated Maker/Checker OB workflow 6/6 verified; opening-balance posting blocked pending real source documents, bank account registration, and tax policy configuration; 0 staging postings).
 - `docs/operations/WP-20_OPERATIONAL_ACCEPTANCE_REPORT.md`, `docs/operations/WP-20_WORKFLOW_ACCEPTANCE_MATRIX.md`, `docs/operations/WP-20_FINANCIAL_RECONCILIATION_REPORT.md`, `docs/operations/WP-20_SECURITY_AND_RBAC_REPORT.md`, `docs/operations/WP-20_USABILITY_AND_ISSUE_REGISTER.md`: Completed WP-20 internal pilot operational validation across master data, sales/purchasing/3-way-match draft workflows, isolated allocation/reconciliation tests, SQL-reconciled BI, RBAC, and multi-role/mobile Playwright acceptance (GO — Controlled Internal Pilot Only; 0 GL postings, 0 P0/P1/P2 issues).
 
 ## 2026-12-19
