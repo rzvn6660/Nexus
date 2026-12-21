@@ -160,8 +160,11 @@ class AdvancesPrepaymentsService:
         amt = Decimal(str(amount)).quantize(Decimal("0.0001"))
         if amt <= Decimal("0.0000"):
             raise AdvancesPrepaymentsError("Customer advance amount must be greater than zero.")
+        resolved_bank_gl_id: str | None = None
         if bank_account_id:
-            cls._resolve_bank_gl_account(db, business_id, bank_account_id, currency)
+            resolved_bank_gl_id = cls._resolve_bank_gl_account(
+                db, business_id, bank_account_id, currency
+            ).id
 
         num = advance_number or cls._next_number(
             db, CustomerAdvance, CustomerAdvance.advance_number, business_id, "ADV", receipt_date.year
@@ -172,7 +175,7 @@ class AdvancesPrepaymentsService:
             advance_number=num,
             receipt_date=receipt_date,
             payment_method=payment_method,
-            bank_account_id=bank_account_id,
+            bank_account_id=resolved_bank_gl_id,
             currency=currency.upper(),
             amount=amt,
             status=AdvancePrepaymentStatus.DRAFT.value,
@@ -681,8 +684,11 @@ class AdvancesPrepaymentsService:
         amt = Decimal(str(amount)).quantize(Decimal("0.0001"))
         if amt <= Decimal("0.0000"):
             raise AdvancesPrepaymentsError("Vendor prepayment amount must be greater than zero.")
+        resolved_bank_gl_id: str | None = None
         if bank_account_id:
-            cls._resolve_bank_gl_account(db, business_id, bank_account_id, currency)
+            resolved_bank_gl_id = cls._resolve_bank_gl_account(
+                db, business_id, bank_account_id, currency
+            ).id
 
         num = prepayment_number or cls._next_number(
             db, VendorPrepayment, VendorPrepayment.prepayment_number, business_id, "VPP", payment_date.year
@@ -693,7 +699,7 @@ class AdvancesPrepaymentsService:
             prepayment_number=num,
             payment_date=payment_date,
             payment_method=payment_method,
-            bank_account_id=bank_account_id,
+            bank_account_id=resolved_bank_gl_id,
             currency=currency.upper(),
             amount=amt,
             status=AdvancePrepaymentStatus.DRAFT.value,

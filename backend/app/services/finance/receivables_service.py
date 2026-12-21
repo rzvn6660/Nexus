@@ -754,13 +754,29 @@ class ReceivablesService:
             default_system_actor="",
             error_cls=ReceivablesError,
         )
-        payment = db.get(InvoicePayment, payment_id)
+        pmt_stmt = select(InvoicePayment).where(
+            InvoicePayment.id == payment_id,
+            InvoicePayment.business_id == business_id,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            pmt_stmt = pmt_stmt.with_for_update()
+        payment = db.execute(pmt_stmt).scalar_one_or_none()
         if not payment or payment.business_id != business_id:
             raise ReceivablesError(f"Receipt '{payment_id}' not found.")
         if payment.status not in ("DRAFT", "PENDING_APPROVAL"):
             raise ReceivablesError(f"Receipt in status '{payment.status}' cannot be verified.")
 
-        invoice = payment.invoice
+        # Lock parent invoice row on PostgreSQL to prevent concurrent over-allocation
+        inv_stmt = (
+            select(Invoice)
+            .where(Invoice.id == payment.invoice_id, Invoice.business_id == business_id)
+            .execution_options(populate_existing=True)
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            inv_stmt = inv_stmt.with_for_update()
+        invoice = db.execute(inv_stmt).scalar_one_or_none()
+        if not invoice:
+            raise ReceivablesError(f"Invoice '{payment.invoice_id}' not found.")
         if payment.amount > invoice.balance_due:
             raise ReceivablesError(f"Receipt {payment.amount} exceeds invoice balance {invoice.balance_due}.")
 

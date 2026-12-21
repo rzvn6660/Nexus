@@ -342,8 +342,12 @@ class PeriodClosingService:
                 "end_date": period.end_date.isoformat(),
                 "manifest_hash": manifest_hash,
                 "posted_entry_count": len(entries),
+                "forced": bool(force),
             },
-            rationale=f"Closed and locked fiscal accounting period {period.period_code}",
+            rationale=(
+                f"Closed and locked fiscal accounting period {period.period_code}"
+                + (" (forced override)" if force else "")
+            ),
         )
         db.add(audit)
         db.flush()

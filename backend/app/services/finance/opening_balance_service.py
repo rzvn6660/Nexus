@@ -163,7 +163,13 @@ class OpeningBalanceService:
         actor_role: str,
     ) -> OpeningBalanceBatch:
         """Validate double-entry balance and submit DRAFT batch for approval."""
-        batch = db.get(OpeningBalanceBatch, batch_id)
+        stmt = select(OpeningBalanceBatch).where(
+            OpeningBalanceBatch.id == batch_id,
+            OpeningBalanceBatch.business_id == business_id,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        batch = db.execute(stmt).scalar_one_or_none()
         if not batch or batch.business_id != business_id:
             raise OpeningBalanceError("Opening balance batch not found.")
         if batch.status != OpeningBalanceStatus.DRAFT.value:
@@ -206,7 +212,13 @@ class OpeningBalanceService:
         emergency_reason: str | None = None,
     ) -> OpeningBalanceBatch:
         """Approve and atomically post an OPENING_BALANCE journal entry (no duplicate posting)."""
-        batch = db.get(OpeningBalanceBatch, batch_id)
+        stmt = select(OpeningBalanceBatch).where(
+            OpeningBalanceBatch.id == batch_id,
+            OpeningBalanceBatch.business_id == business_id,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        batch = db.execute(stmt).scalar_one_or_none()
         if not batch or batch.business_id != business_id:
             raise OpeningBalanceError("Opening balance batch not found.")
         if batch.journal_entry_id or batch.status == OpeningBalanceStatus.POSTED.value:
@@ -298,7 +310,13 @@ class OpeningBalanceService:
         actor_role: str,
         reason: str,
     ) -> OpeningBalanceBatch:
-        batch = db.get(OpeningBalanceBatch, batch_id)
+        stmt = select(OpeningBalanceBatch).where(
+            OpeningBalanceBatch.id == batch_id,
+            OpeningBalanceBatch.business_id == business_id,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        batch = db.execute(stmt).scalar_one_or_none()
         if not batch or batch.business_id != business_id:
             raise OpeningBalanceError("Opening balance batch not found.")
         if batch.status == OpeningBalanceStatus.POSTED.value:

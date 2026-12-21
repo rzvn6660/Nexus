@@ -92,6 +92,10 @@ class LedgerService:
     @classmethod
     def generate_next_entry_number(cls, db: Session, business_id: str, year: int, offset: int = 0) -> str:
         """Generate a gapless, monotonic entry voucher number e.g. JV-2026-00001."""
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(
+                select(Business.id).where(Business.id == business_id).with_for_update()
+            ).scalar_one_or_none()
         prefix = f"JV-{year:04d}-"
         count = db.execute(
             select(func.count(JournalEntry.id)).where(

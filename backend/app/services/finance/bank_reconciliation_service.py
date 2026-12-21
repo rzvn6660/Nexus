@@ -987,7 +987,13 @@ class BankReconciliationService:
     def approve_reconciliation_session(
         cls, db: Session, business_id: str, session_id: str, actor_id: str, actor_role: str
     ) -> BankReconciliationSession:
-        sess = db.get(BankReconciliationSession, session_id)
+        stmt = select(BankReconciliationSession).where(
+            BankReconciliationSession.id == session_id,
+            BankReconciliationSession.business_id == business_id,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        sess = db.execute(stmt).scalar_one_or_none()
         if not sess or sess.business_id != business_id:
             raise BankReconciliationError("Reconciliation session not found.")
         if sess.status not in (

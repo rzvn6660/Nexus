@@ -52,6 +52,10 @@ def record_financial_audit_event(
     rationale: str | None = None,
 ) -> FinancialAuditEvent:
     """Append a chained FinancialAuditEvent inside the active transaction."""
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.execute(
+            select(Business.id).where(Business.id == business_id).with_for_update()
+        ).scalar_one_or_none()
     prev_event = (
         db.execute(
             select(FinancialAuditEvent)
@@ -101,6 +105,7 @@ def record_financial_audit_event(
         canonical_payload=canonical_payload,
     )
     db.add(audit)
+    db.flush()
     return audit
 
 

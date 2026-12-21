@@ -16,7 +16,7 @@ Source: WP-25 Synthetic Accounting Simulation ([test_wp25_synthetic_accounting_s
 | ID | Area | Status |
 |---|---|---|
 | WP25-UNS-01 | Resubmitting a `REJECTED` Opening Balance batch | Not supported by design (`submit_batch` accepts `DRAFT` only; caller must prepare a fresh batch). |
-| WP25-UNS-02 | Editing a PO-converted `VendorBill` before approval | No `PATCH /vendor-bills/{bill_id}` route exists. |
+| WP25-UNS-02 | Editing a PO-converted `VendorBill` before approval | **Resolved in WP-26:** `PATCH /api/v1/finance/{business_id}/vendor-bills/{bill_id}` added (`DRAFT` only, operator RBAC, audited). |
 
 ## 3. Untested in WP-25 Simulation (Follow-Up Candidates)
 
@@ -26,6 +26,6 @@ Source: WP-25 Synthetic Accounting Simulation ([test_wp25_synthetic_accounting_s
 | WP25-UNT-02 | Credit-note reversal & draft cancel/edit | Covered in WP-16/WP-17 regression suite; omitted from WP-25 script. |
 | WP25-UNT-03 | Bank multi-match, transaction exclude, and manual bank adjustment draft/approve | Covered in WP-16 regression suite; WP-25 tested 1:1 CSV import/match/close. |
 | WP25-UNT-04 | Fixed-asset disposal & gain/loss posting | Only capitalization and period-1 depreciation exercised. |
-| WP25-UNT-05 | Closed-period posting rejection & owner reopen justification | Period-close outcome depends on `pre-close-checks`; `force=False` verified. |
+| WP25-UNT-05 | Closed-period posting rejection & owner reopen justification | **Resolved in WP-28 (live PG16):** Verified `force=False` block (`400`), `force=True` close (`200`), late-bill rejection (`400`), checker reopen (`403`), and owner reopen (`200`). |
 | WP25-UNT-06 | Live UI (Playwright) & frontend TypeScript build | No frontend files changed in WP-25. |
-| WP25-UNT-07 | PostgreSQL-specific constraints & concurrency | WP-25 ran in disposable in-memory SQLite (`sqlite:///:memory:`). |
+| WP25-UNT-07 | PostgreSQL-specific constraints & concurrency | **Resolved in WP-28 / WP-28.1 (live PG16):** Verified migrations (`043`), `record_isolated_security_audit` persistence, `PERIOD_CLOSE`/`PERIOD_REOPEN` audit rows, and all 4 concurrency races returning clean `[200, 400]` (zero `500`s, zero duplicates, zero over-allocation). |

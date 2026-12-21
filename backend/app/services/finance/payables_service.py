@@ -740,13 +740,28 @@ class PayablesService:
             default_system_actor="",
             error_cls=PayablesError,
         )
-        payment = db.get(BillPayment, payment_id)
+        pmt_stmt = select(BillPayment).where(
+            BillPayment.id == payment_id,
+            BillPayment.business_id == business_id,
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            pmt_stmt = pmt_stmt.with_for_update()
+        payment = db.execute(pmt_stmt).scalar_one_or_none()
         if not payment or payment.business_id != business_id:
             raise PayablesError(f"Bill payment '{payment_id}' not found.")
         if payment.status not in ("DRAFT", "PENDING_APPROVAL"):
             raise PayablesError(f"Bill payment in status '{payment.status}' cannot be authorized.")
 
-        bill = payment.bill
+        bill_stmt = (
+            select(VendorBill)
+            .where(VendorBill.id == payment.bill_id, VendorBill.business_id == business_id)
+            .execution_options(populate_existing=True)
+        )
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            bill_stmt = bill_stmt.with_for_update()
+        bill = db.execute(bill_stmt).scalar_one_or_none()
+        if not bill:
+            raise PayablesError(f"Vendor bill '{payment.bill_id}' not found.")
         if bill.status not in (BillStatus.APPROVED.value, BillStatus.PARTIALLY_PAID.value):
             raise PayablesError(f"Vendor bill in status '{bill.status}' cannot receive payments.")
         if payment.amount > bill.balance_due:
