@@ -18,6 +18,7 @@ from app.models.finance.advances_prepayments import (
     VendorPrepaymentAllocation,
 )
 from app.models.finance.audit import FinancialAuditEvent
+from app.models.finance.bank_reconciliation import FinanceBankAccount
 from app.models.finance.journal import JournalSourceType
 from app.models.finance.payables import (
     BillPayment,
@@ -94,9 +95,21 @@ class AdvancesPrepaymentsService:
         cls, db: Session, business_id: str, bank_account_id: str | None, currency: str
     ) -> Account:
         if bank_account_id:
+            bank_acct = db.get(FinanceBankAccount, bank_account_id)
+            if bank_acct is not None:
+                if bank_acct.business_id != business_id:
+                    raise AdvancesPrepaymentsError("Specified bank account not found for business.")
+                if not bank_acct.is_active:
+                    raise AdvancesPrepaymentsError("Specified bank account is inactive.")
+                acc = db.get(Account, bank_acct.gl_account_id)
+                if not acc or acc.business_id != business_id:
+                    raise AdvancesPrepaymentsError("Linked bank/cash GL account not found for business.")
+                if acc.account_type != AccountType.ASSET.value:
+                    raise AdvancesPrepaymentsError("Linked bank/cash account must be an ASSET GL account.")
+                return acc
             acc = db.get(Account, bank_account_id)
             if not acc or acc.business_id != business_id:
-                raise AdvancesPrepaymentsError("Specified bank/cash GL account not found for business.")
+                raise AdvancesPrepaymentsError("Specified bank account not found for business.")
             if acc.account_type != AccountType.ASSET.value:
                 raise AdvancesPrepaymentsError("Bank/cash account must be an ASSET GL account.")
             return acc

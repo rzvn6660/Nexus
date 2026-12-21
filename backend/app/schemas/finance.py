@@ -163,6 +163,14 @@ class VendorBillCreate(BaseModel):
     document_reference: Optional[str] = None
 
 
+class VendorBillUpdate(BaseModel):
+    due_date: Optional[date] = None
+    tax_jurisdiction: Optional[str] = None
+    tax_policy_reference: Optional[str] = None
+    is_tax_recoverable: Optional[bool] = None
+    document_reference: Optional[str] = None
+
+
 class VendorBillResponse(BaseModel):
     id: str
     business_id: str
@@ -177,6 +185,7 @@ class VendorBillResponse(BaseModel):
     total_amount: Decimal
     amount_paid: Decimal
     balance_due: Decimal
+    tax_policy_reference: Optional[str] = None
     journal_entry_id: Optional[str] = None
 
 
@@ -475,7 +484,10 @@ class CustomerAdvanceCreate(BaseModel):
     receipt_date: date
     amount: Decimal = Field(..., gt=0)
     payment_method: str = Field(default="BANK_TRANSFER", min_length=1, max_length=32)
-    bank_account_id: str | None = None
+    bank_account_id: str | None = Field(
+        default=None,
+        description="Active FinanceBankAccount.id (resolved to its linked GL account) or a legacy ASSET GL Account.id in the same business.",
+    )
     currency: str = Field(default="AED", min_length=3, max_length=3)
     reference: str | None = Field(default=None, max_length=128)
     notes: str | None = Field(default=None, max_length=500)
@@ -499,7 +511,10 @@ class VendorPrepaymentCreate(BaseModel):
     payment_date: date
     amount: Decimal = Field(..., gt=0)
     payment_method: str = Field(default="BANK_TRANSFER", min_length=1, max_length=32)
-    bank_account_id: str | None = None
+    bank_account_id: str | None = Field(
+        default=None,
+        description="Active FinanceBankAccount.id (resolved to its linked GL account) or a legacy ASSET GL Account.id in the same business.",
+    )
     currency: str = Field(default="AED", min_length=3, max_length=3)
     reference: str | None = Field(default=None, max_length=128)
     notes: str | None = Field(default=None, max_length=500)

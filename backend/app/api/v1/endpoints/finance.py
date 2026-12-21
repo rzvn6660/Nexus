@@ -71,6 +71,7 @@ from app.schemas.finance import (
     SupplierUpdate,
     VendorBillCreate,
     VendorBillResponse,
+    VendorBillUpdate,
     VendorPrepaymentApplyRequest,
     VendorPrepaymentCreate,
 )
@@ -959,6 +960,35 @@ def create_vendor_bill(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.patch("/{business_id}/vendor-bills/{bill_id}", response_model=VendorBillResponse)
+def update_draft_vendor_bill(
+    business_id: str,
+    bill_id: str,
+    payload: VendorBillUpdate,
+    auth_ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Update allowed fields (including VAT policy evidence) on a DRAFT vendor bill prior to approval."""
+    try:
+        bill = PayablesService.update_draft_vendor_bill(
+            db,
+            business_id,
+            bill_id,
+            due_date=payload.due_date,
+            tax_jurisdiction=payload.tax_jurisdiction,
+            tax_policy_reference=payload.tax_policy_reference,
+            is_tax_recoverable=payload.is_tax_recoverable,
+            document_reference=payload.document_reference,
+            updated_by=auth_ctx.actor_id,
+            actor_role=auth_ctx.role,
+        )
+        db.commit()
+        return bill
+    except PayablesError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/{business_id}/vendor-bills/{bill_id}/approve", response_model=VendorBillResponse)
 def approve_vendor_bill(
     business_id: str,
@@ -1031,9 +1061,13 @@ def record_bill_payment(
             actor_id=auth_ctx.actor_id,
             actor_role=auth_ctx.role,
             event_category="SOD_VIOLATION_BLOCKED",
-            target_entity="SupplierCreditNote",
-            target_id=payload.credit_note_number,
-            change_summary={"error": str(e)},
+            target_entity="BillPayment",
+            target_id=payload.payment_number or bill_id,
+            change_summary={
+                "error": str(e),
+                "bill_id": bill_id,
+                "payment_number": payload.payment_number,
+            },
             rationale="Maker/Checker separation of duties violation",
             bind=db.get_bind(),
         )

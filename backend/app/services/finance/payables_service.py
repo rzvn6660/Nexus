@@ -20,6 +20,7 @@ from app.models.finance.payables import (
     VendorBill,
     VendorBillLine,
 )
+from app.models.finance.tax_and_fx import TaxPolicy
 from app.services.finance.chart_of_accounts_service import ChartOfAccountsService
 from app.services.finance.ledger_service import LedgerService
 from app.services.finance.maker_checker_service import (
@@ -115,6 +116,114 @@ class PayablesService:
         db.add(supplier)
         db.flush()
         return supplier
+
+    @classmethod
+    def validate_tax_policy_reference(
+        cls,
+        db: Session,
+        business_id: str,
+        tax_policy_reference: str | None,
+    ) -> str | None:
+        """Validate tax policy evidence against tenant TaxPolicy records when configured."""
+        if tax_policy_reference is None:
+            return None
+        ref = tax_policy_reference.strip()
+        if not ref:
+            return None
+        tenant_policy = db.execute(
+            select(TaxPolicy).where(
+                and_(
+                    TaxPolicy.business_id == business_id,
+                    TaxPolicy.policy_code == ref,
+                )
+            ).order_by(TaxPolicy.version.desc())
+        ).scalars().first()
+        if tenant_policy is not None:
+            if not tenant_policy.is_active:
+                raise PayablesError(f"Tax policy '{ref}' is inactive for this business.")
+            return ref
+        # Reject policy codes owned by a different tenant
+        foreign_policy = db.execute(
+            select(TaxPolicy.id).where(
+                and_(
+                    TaxPolicy.business_id != business_id,
+                    TaxPolicy.policy_code == ref,
+                )
+            ).limit(1)
+        ).scalar_one_or_none()
+        if foreign_policy is not None:
+            raise PayablesError(f"Tax policy '{ref}' does not belong to this business.")
+        # If the tenant has configured TaxPolicy records, require an active match
+        has_tenant_policies = db.execute(
+            select(TaxPolicy.id).where(TaxPolicy.business_id == business_id).limit(1)
+        ).scalar_one_or_none()
+        if has_tenant_policies is not None:
+            raise PayablesError(f"Invalid or unknown tax policy reference '{ref}' for this business.")
+        return ref
+
+    @classmethod
+    def update_draft_vendor_bill(
+        cls,
+        db: Session,
+        business_id: str,
+        bill_id: str,
+        *,
+        due_date: date | None = None,
+        tax_jurisdiction: str | None = None,
+        tax_policy_reference: str | None = None,
+        is_tax_recoverable: bool | None = None,
+        document_reference: str | None = None,
+        updated_by: str,
+        actor_role: str = "operator",
+    ) -> VendorBill:
+        """Explicitly update allowed metadata/tax evidence on a DRAFT vendor bill before approval."""
+        resolved_actor, resolved_role = LedgerService.resolve_actor_identity(
+            actor_id=updated_by,
+            actor_role=actor_role,
+            default_system_actor="system_payables_service",
+            error_cls=PayablesError,
+        )
+        bill = db.get(VendorBill, bill_id)
+        if not bill or bill.business_id != business_id:
+            raise PayablesError(f"Vendor bill '{bill_id}' not found.")
+        if bill.status != BillStatus.DRAFT.value:
+            raise PayablesError(
+                f"Only DRAFT vendor bills can be updated; bill is in '{bill.status}' status."
+            )
+
+        changes: dict[str, Any] = {}
+        if due_date is not None:
+            if due_date < bill.bill_date:
+                raise PayablesError("Due date cannot be earlier than bill date.")
+            bill.due_date = due_date
+            changes["due_date"] = due_date.isoformat()
+        if tax_jurisdiction is not None:
+            bill.tax_jurisdiction = tax_jurisdiction
+            changes["tax_jurisdiction"] = tax_jurisdiction
+        if tax_policy_reference is not None:
+            validated_ref = cls.validate_tax_policy_reference(db, business_id, tax_policy_reference)
+            bill.tax_policy_reference = validated_ref
+            changes["tax_policy_reference"] = validated_ref
+        if is_tax_recoverable is not None:
+            bill.is_tax_recoverable = is_tax_recoverable
+            changes["is_tax_recoverable"] = is_tax_recoverable
+        if document_reference is not None:
+            bill.document_reference = document_reference
+            changes["document_reference"] = document_reference
+
+        db.flush()
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=resolved_actor,
+            actor_role=resolved_role,
+            event_category="VENDOR_BILL_UPDATED",
+            target_entity="VendorBill",
+            target_id=bill.id,
+            change_summary={"bill_number": bill.bill_number, "changes": changes},
+            rationale="Updated draft vendor bill prior to approval",
+        )
+        return bill
 
     @classmethod
     def create_vendor_bill(

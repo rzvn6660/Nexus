@@ -801,6 +801,9 @@ class CommercialService:
                 }
             )
         try:
+            validated_tax_ref = PayablesService.validate_tax_policy_reference(
+                db, business_id, tax_policy_reference
+            )
             bill = PayablesService.create_vendor_bill(
                 db=db,
                 business_id=business_id,
@@ -810,7 +813,7 @@ class CommercialService:
                 due_date=due_date,
                 currency=po.currency,
                 lines_data=bill_lines,
-                tax_policy_reference=tax_policy_reference,
+                tax_policy_reference=validated_tax_ref,
                 document_reference=po.po_number,
                 created_by=created_by,
             )
@@ -829,10 +832,21 @@ class CommercialService:
             category="PO_TO_VENDOR_BILL",
             target_entity="PurchaseOrder",
             target_id=po.id,
-            summary={"po_number": po.po_number, "bill_id": bill.id, "bill_number": bill.bill_number},
+            summary={
+                "po_number": po.po_number,
+                "bill_id": bill.id,
+                "bill_number": bill.bill_number,
+                "tax_policy_reference": bill.tax_policy_reference,
+            },
         )
         db.flush()
-        return {"purchase_order_id": po.id, "bill_id": bill.id, "bill_number": bill.bill_number, "status": bill.status}
+        return {
+            "purchase_order_id": po.id,
+            "bill_id": bill.id,
+            "bill_number": bill.bill_number,
+            "status": bill.status,
+            "tax_policy_reference": bill.tax_policy_reference,
+        }
 
     @classmethod
     def evaluate_three_way_match(
