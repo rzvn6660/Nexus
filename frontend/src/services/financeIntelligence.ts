@@ -772,6 +772,23 @@ export const FinanceIntelligenceService = {
     });
   },
 
+  async updateDraftVendorBill(
+    businessId: string,
+    billId: string,
+    payload: {
+      due_date?: string;
+      tax_jurisdiction?: string;
+      tax_policy_reference?: string;
+      is_tax_recoverable?: boolean;
+      document_reference?: string;
+    }
+  ): Promise<Record<string, any>> {
+    return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/vendor-bills/${billId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getApAging(businessId: string): Promise<Record<string, any>> {
     return apiRequest<Record<string, any>>(`/api/v1/finance/${businessId}/ap-aging`);
   },

@@ -42,6 +42,13 @@ import {
   FinanceOperationsWorkspace,
   FinanceOpsTab,
 } from '../components/finance/FinanceOperationsWorkspace';
+import { AccountingReadinessBanner } from '../components/finance/AccountingReadinessBanner';
+import { formatSanitizedTabError } from '../utils/accountingReadiness';
+import {
+  FINANCE_TAB_CATEGORIES,
+  FinanceTabCategoryId,
+  findCategoryForTab,
+} from '../utils/financeNavigation';
 import { ManagementIntelligenceWorkspace } from '../components/finance/ManagementIntelligenceWorkspace';
 import {
   OperationalAccountingWorkspace,
@@ -146,6 +153,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
   const [initialGLReport] = useState<GLReportTab>(resolveGLReportFromUrl);
   const [loading, setLoading] = useState<boolean>(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [tabError, setTabError] = useState<{ tab: FinanceTab; message: string } | null>(null);
 
   // Date range filters
   const [startDate, setStartDate] = useState<string>('2026-01-01');
@@ -256,6 +264,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
       return;
     }
     setLoading(true);
+    setTabError(null);
     try {
       if (tab === 'three_statement' && !threeStatement) {
         const res = await FinanceIntelligenceService.runThreeStatementModel(businessId, {
@@ -307,8 +316,12 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         try {
           const v = await FinanceIntelligenceService.getForecastVariances(businessId, 'fc-13w-base');
           setVariances(v);
-        } catch {
-          // Keep synthetic default variances
+        } catch (varianceErr: any) {
+          setVariances([]);
+          setTabError({
+            tab,
+            message: formatSanitizedTabError('Forecast Variance Breakdown', varianceErr?.data?.detail || varianceErr?.message),
+          });
         }
       } else if (tab === 'lineage_inspector' && lineageList.length === 0) {
         const l = await FinanceIntelligenceService.getEntityLineage(businessId, 'EXECUTIVE_REPORT', `brief_${businessId}_${endDate}`);
@@ -321,7 +334,10 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         setBriefReport(res);
       }
     } catch (err: any) {
-      console.warn(`Tab ${tab} load error:`, err);
+      setTabError({
+        tab,
+        message: formatSanitizedTabError(tab.replace(/_/g, ' '), err?.data?.detail || err?.message),
+      });
     } finally {
       setLoading(false);
     }
@@ -449,63 +465,144 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         </div>
       </div>
 
-      {/* 12-Module Sub-navigation Tabs */}
-      <div className="border-b border-surface-elevated/60 overflow-x-auto scrollbar-none">
-        <nav className="flex space-x-1 min-w-max pb-1">
-          {[
-            { id: 'overview', label: 'CFO Overview', icon: Compass },
-            { id: 'management_intelligence', label: 'Management BI', icon: BarChart3 },
-            { id: 'financial_statements', label: 'Financial Statements (GL)', icon: FileText },
-            { id: 'master_data', label: 'Customers & Products', icon: Layers },
-            { id: 'commercial', label: 'Commercial & Purchasing', icon: FileCheck },
-            { id: 'invoices', label: 'Invoices & AR', icon: FileText },
-            { id: 'credit_notes', label: 'Credit Notes', icon: FileText },
-            { id: 'customer_advances', label: 'Customer Advances', icon: DollarSign },
-            { id: 'vendor_prepayments', label: 'Vendor Prepayments', icon: DollarSign },
-            { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
-            { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
-            { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
-            { id: 'receivables', label: 'Receivables (AR)', icon: FileText },
-            { id: 'payables', label: 'Payables (AP)', icon: FileText },
-            { id: 'fixed_assets', label: 'Fixed Assets', icon: Layers },
-            { id: 'inventory', label: 'Inventory', icon: Layers },
-            { id: 'journals', label: 'Manual Journals', icon: Scale },
-            { id: 'periods', label: 'Period Close', icon: ShieldCheck },
-            { id: 'accruals', label: 'Accruals & Prepayments', icon: Clock },
-            { id: 'health_radar', label: 'Financial Health Radar', icon: Activity },
-            { id: 'quality_gates', label: 'Quality Gates & Controls', icon: ShieldCheck },
-            { id: 'forecast_actual', label: 'Forecast vs Actual & Accuracy', icon: BarChart3 },
-            { id: 'lineage_inspector', label: 'Evidence Lineage', icon: FileText },
-            { id: 'fpa_budgets', label: 'FP&A & Budgets', icon: Sliders },
-            { id: 'three_statement', label: '3-Statement Model', icon: Layers },
-            { id: 'cash_forecast', label: '13-Week Cash Forecast', icon: Clock },
-            { id: 'working_capital', label: 'Working Capital', icon: RefreshCw },
-            { id: 'scenarios', label: 'Scenario Simulator', icon: BarChart3 },
-            { id: 'unit_economics', label: 'Unit Economics & Break-Even', icon: PieChart },
-            { id: 'anomalies', label: 'Risk & Anomaly Radar', icon: ShieldAlert },
-            { id: 'valuation', label: 'Valuation Studio', icon: DollarSign },
-            { id: 'decisions', label: 'Decision Centre', icon: FileCheck },
-            { id: 'reports', label: 'Executive Brief', icon: FileText },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => handleTabSwitch(tab.id as FinanceTab)}
-                className={`flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-all ${
-                  isActive
-                    ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/30'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-surface-elevated/30 border border-transparent'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Accounting Activation Readiness Banner (read-only, WP-30B USAB-01) */}
+      <AccountingReadinessBanner businessId={businessId} />
+
+      {/* Visible Tab Load Error Banner with Retry (WP-30B USAB-03) */}
+      {tabError && tabError.tab === activeTab && (
+        <div
+          data-testid="finance-tab-error-banner"
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200"
+        >
+          <span>{tabError.message}</span>
+          <button
+            type="button"
+            onClick={() => loadTabSpecificData(tabError.tab)}
+            className="inline-flex items-center gap-1 rounded bg-rose-600/80 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
+        </div>
+      )}
+
+      {/* Categorized Sub-navigation Tabs (4 Categories, 33 Modules) */}
+      {(() => {
+        const allTabs = [
+          { id: 'overview', label: 'CFO Overview', icon: Compass },
+          { id: 'management_intelligence', label: 'Management BI', icon: BarChart3 },
+          { id: 'financial_statements', label: 'Financial Statements (GL)', icon: FileText },
+          { id: 'master_data', label: 'Customers & Products', icon: Layers },
+          { id: 'commercial', label: 'Commercial & Purchasing', icon: FileCheck },
+          { id: 'invoices', label: 'Invoices', icon: FileText },
+          { id: 'credit_notes', label: 'Credit Notes', icon: FileText },
+          { id: 'customer_advances', label: 'Customer Advances', icon: DollarSign },
+          { id: 'vendor_prepayments', label: 'Vendor Prepayments', icon: DollarSign },
+          { id: 'opening_balances', label: 'Opening Balances', icon: Scale },
+          { id: 'bank_reconciliation', label: 'Bank Reconciliation', icon: FileCheck },
+          { id: 'tax_fx', label: 'Tax & FX', icon: DollarSign },
+          { id: 'receivables', label: 'AR Aging & Statements', icon: FileText },
+          { id: 'payables', label: 'Payables (AP)', icon: FileText },
+          { id: 'fixed_assets', label: 'Fixed Assets', icon: Layers },
+          { id: 'inventory', label: 'Inventory', icon: Layers },
+          { id: 'journals', label: 'Manual Journals', icon: Scale },
+          { id: 'periods', label: 'Period Close', icon: ShieldCheck },
+          { id: 'accruals', label: 'Expense Accruals', icon: Clock },
+          { id: 'health_radar', label: 'Financial Health Radar', icon: Activity },
+          { id: 'quality_gates', label: 'Quality Gates & Controls', icon: ShieldCheck },
+          { id: 'forecast_actual', label: 'Forecast vs Actual & Accuracy', icon: BarChart3 },
+          { id: 'lineage_inspector', label: 'Evidence Lineage', icon: FileText },
+          { id: 'fpa_budgets', label: 'FP&A & Budgets', icon: Sliders },
+          { id: 'three_statement', label: '3-Statement Model', icon: Layers },
+          { id: 'cash_forecast', label: '13-Week Cash Forecast', icon: Clock },
+          { id: 'working_capital', label: 'Working Capital', icon: RefreshCw },
+          { id: 'scenarios', label: 'Scenario Simulator', icon: BarChart3 },
+          { id: 'unit_economics', label: 'Unit Economics & Break-Even', icon: PieChart },
+          { id: 'anomalies', label: 'Risk & Anomaly Radar', icon: ShieldAlert },
+          { id: 'valuation', label: 'Valuation Studio', icon: DollarSign },
+          { id: 'decisions', label: 'Decision Centre', icon: FileCheck },
+          { id: 'reports', label: 'Executive Brief', icon: FileText },
+        ];
+        const tabById = new Map(allTabs.map((t) => [t.id, t]));
+        const activeCategoryId: FinanceTabCategoryId = findCategoryForTab(activeTab);
+        const activeCategory =
+          FINANCE_TAB_CATEGORIES.find((cat) => cat.id === activeCategoryId) ||
+          FINANCE_TAB_CATEGORIES[0];
+        const visibleTabs = activeCategory.tabIds
+          .map((id) => tabById.get(id))
+          .filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+        return (
+          <div
+            data-testid="finance-categorized-nav"
+            className="space-y-2 border-b border-surface-elevated/60 pb-2.5"
+          >
+            <nav
+              aria-label="Finance Categories"
+              className="flex flex-wrap gap-1.5"
+            >
+              {FINANCE_TAB_CATEGORIES.map((category) => {
+                const isCatActive = category.id === activeCategoryId;
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    data-testid={`finance-category-${category.id}`}
+                    aria-pressed={isCatActive}
+                    onClick={() => {
+                      if (!isCatActive && category.tabIds.length > 0) {
+                        handleTabSwitch(category.tabIds[0] as FinanceTab);
+                      }
+                    }}
+                    title={category.description}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all border ${
+                      isCatActive
+                        ? 'bg-cyan-500/15 text-cyan-200 border-cyan-500/40'
+                        : 'text-slate-300 border-surface-elevated/60 hover:bg-surface-elevated/40 hover:text-white'
+                    }`}
+                  >
+                    <span>{category.label}</span>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-900/60 text-slate-400">
+                      {category.tabIds.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <nav
+              aria-label={`${activeCategory.label} Modules`}
+              className="flex flex-wrap gap-1"
+            >
+              {visibleTabs.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    data-testid={`finance-tab-${tab.id}`}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => handleTabSwitch(tab.id as FinanceTab)}
+                    className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${
+                      isActive
+                        ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/30'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-surface-elevated/30 border border-transparent'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-3.5 h-3.5 ${
+                        isActive ? 'text-cyan-400' : 'text-slate-400'
+                      }`}
+                    />
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        );
+      })()}
 
       {!businessId && (
         <div

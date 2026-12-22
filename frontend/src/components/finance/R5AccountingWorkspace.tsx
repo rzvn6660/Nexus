@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { FinanceIntelligenceService } from '../../services/financeIntelligence';
+import { validateBankReconAmount } from '../../utils/financeNavigation';
 import { AuthService } from '../../services/auth';
 import { type CoaLoadState, formatCoaStatusLabel } from '../../utils/financialTruthfulness';
 
@@ -101,7 +102,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
   const [bankAudits, setBankAudits] = useState<Array<Record<string, any>>>([]);
   const [sessStart, setSessStart] = useState<string>(new Date().toISOString().slice(0, 8) + '01');
   const [sessEnd, setSessEnd] = useState<string>(new Date().toISOString().slice(0, 10));
-  const [sessOpenBal, setSessOpenBal] = useState<string>('0');
+  const [sessOpenBal, setSessOpenBal] = useState<string>('');
   const [sessCloseBal, setSessCloseBal] = useState<string>('');
   const [sessNotes, setSessNotes] = useState<string>('');
 
@@ -367,8 +368,8 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
                   Business: <span className="text-slate-200 font-medium">{businessMeta?.name || businessId}</span>
-                  {' Â· '}Currency: <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
-                  {' Â· '}
+                  {' · '}Currency: <span className="font-mono text-cyan-300">{businessMeta?.currency || 'AED'}</span>
+                  {' · '}
                   <span data-testid="coa-status-label" className="font-mono text-slate-200">
                     {formatCoaStatusLabel(coaLoadState, coaAccounts.length, coaError)}
                   </span>
@@ -476,7 +477,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
                 <Scale className="w-4 h-4 text-cyan-400" />
-                Create Opening Balance Batch (Draft â†’ Submit â†’ Independent Approve & Post)
+                Create Opening Balance Batch (Draft → Submit → Independent Approve & Post)
               </h3>
               <button
                 type="button"
@@ -530,7 +531,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 >
                   {coaAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.account_code} â€” {a.account_name}
+                      {a.account_code} — {a.account_name}
                     </option>
                   ))}
                 </select>
@@ -544,7 +545,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 >
                   {coaAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.account_code} â€” {a.account_name}
+                      {a.account_code} — {a.account_name}
                     </option>
                   ))}
                 </select>
@@ -601,7 +602,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                       <td className="py-2 text-right">{b.currency} {b.total_debits}</td>
                       <td className="py-2 text-right">{b.currency} {b.total_credits}</td>
                       <td className="py-2 text-slate-400">{b.created_by || 'Unknown (Historical)'}</td>
-                      <td className="py-2 font-sans text-slate-400">{b.source_reference || 'â€”'}</td>
+                      <td className="py-2 font-sans text-slate-400">{b.source_reference || '—'}</td>
                       <td className="py-2 text-right space-x-2">
                         {b.status === 'DRAFT' && (
                           <button
@@ -713,7 +714,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                 >
                   {coaAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.account_code} â€” {a.account_name}
+                      {a.account_code} — {a.account_name}
                     </option>
                   ))}
                 </select>
@@ -808,7 +809,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
             <div className="p-5 rounded-xl bg-surface border border-cyan-500/30 space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
                 <Link2 className="w-4 h-4" />
-                Evidence-Backed Match Suggestions (Human Confirmation Required â€” Never Auto-Posted)
+                Evidence-Backed Match Suggestions (Human Confirmation Required — Never Auto-Posted)
               </h4>
               {bankSuggestions.map((s) => (
                 <div
@@ -819,11 +820,11 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                     <span className="font-mono text-slate-200">
                       {s.transaction_date} | {s.amount}
                     </span>{' '}
-                    â€” <span className="text-slate-400">{s.description}</span>
+                    — <span className="text-slate-400">{s.description}</span>
                     {s.candidates[0] && (
                       <p className="text-[11px] text-cyan-300 mt-0.5">
-                        Suggested: {s.candidates[0].entry_number} ({s.candidates[0].accounting_date}) â€¢{' '}
-                        {s.candidates[0].reasons.join(' Â· ')}
+                        Suggested: {s.candidates[0].entry_number} ({s.candidates[0].accounting_date}) •{' '}
+                        {s.candidates[0].reasons.join(' · ')}
                       </p>
                     )}
                   </div>
@@ -981,8 +982,22 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                     e.preventDefault();
                     setError(null);
                     setNotice(null);
-                    if (!sessCloseBal) {
-                      setError('Explicit statement closing balance is required.');
+                    const openingCheck = validateBankReconAmount(
+                      sessOpenBal,
+                      'Opening balance'
+                    );
+                    if (!openingCheck.valid || openingCheck.value === undefined) {
+                      setError(openingCheck.error || 'Explicit opening balance is required.');
+                      return;
+                    }
+                    const closingCheck = validateBankReconAmount(
+                      sessCloseBal,
+                      'Statement closing balance'
+                    );
+                    if (!closingCheck.valid || closingCheck.value === undefined) {
+                      setError(
+                        closingCheck.error || 'Explicit statement closing balance is required.'
+                      );
                       return;
                     }
                     try {
@@ -992,8 +1007,8 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                         {
                           statement_start_date: sessStart,
                           statement_end_date: sessEnd,
-                          opening_balance: Number(sessOpenBal || 0),
-                          closing_balance: Number(sessCloseBal),
+                          opening_balance: openingCheck.value,
+                          closing_balance: closingCheck.value,
                           notes: sessNotes || undefined,
                         }
                       );
@@ -1057,7 +1072,7 @@ export const R5AccountingWorkspace: React.FC<R5AccountingWorkspaceProps> = ({
                     >
                       <div className="flex justify-between font-medium text-white">
                         <span>
-                          {s.statement_start_date} â†’ {s.statement_end_date}
+                          {s.statement_start_date} → {s.statement_end_date}
                         </span>
                         <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px]">{s.status}</span>
                       </div>

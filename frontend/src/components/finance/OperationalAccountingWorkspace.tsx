@@ -72,6 +72,11 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
   const [billDate, setBillDate] = useState<string>('2026-12-01');
   const [billDesc, setBillDesc] = useState<string>('Supplier Expense');
   const [billAmount, setBillAmount] = useState<string>('500.00');
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
+  const [editBillTaxRef, setEditBillTaxRef] = useState<string>('');
+  const [editBillDueDate, setEditBillDueDate] = useState<string>('');
+  const [editBillDocRef, setEditBillDocRef] = useState<string>('');
+  const [editBillTaxRecoverable, setEditBillTaxRecoverable] = useState<boolean>(true);
 
   const [assetCode, setAssetCode] = useState<string>('FA-001');
   const [assetName, setAssetName] = useState<string>('');
@@ -422,9 +427,25 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
                     <td>{b.balance_due}</td>
                     <td className="space-x-1">
                       {b.status === 'DRAFT' && (
-                        <button disabled={busy} onClick={() => runAction('Approve Vendor Bill', async () => { await FinanceIntelligenceService.approveVendorBill(businessId, b.id); })} className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">
-                          Approve & Post GL
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditingBillId(b.id);
+                              setEditBillTaxRef(b.tax_policy_reference || '');
+                              setEditBillDueDate(b.due_date || b.bill_date || '');
+                              setEditBillDocRef(b.document_reference || '');
+                              setEditBillTaxRecoverable(b.is_tax_recoverable !== false);
+                            }}
+                            className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[11px]"
+                          >
+                            Edit Tax / Evidence
+                          </button>
+                          <button disabled={busy} onClick={() => runAction('Approve Vendor Bill', async () => { await FinanceIntelligenceService.approveVendorBill(businessId, b.id); })} className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">
+                            Approve & Post GL
+                          </button>
+                        </>
                       )}
                       {(b.status === 'APPROVED' || b.status === 'PARTIALLY_PAID') && (
                         <button disabled={busy} onClick={() => { setApPayBillId(b.id); }} className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]">
@@ -436,6 +457,72 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
                 ))}
               </tbody>
             </table>
+            {editingBillId && (
+              <div
+                data-testid="draft-bill-edit-panel"
+                className="mt-3 p-3 rounded-lg bg-surface-primary/80 border border-cyan-500/40 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-cyan-300">
+                    Update Draft Vendor Bill Metadata &amp; VAT Policy Evidence
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingBillId(null)}
+                    className="text-[11px] text-slate-400 hover:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                  <input
+                    value={editBillTaxRef}
+                    onChange={(e) => setEditBillTaxRef(e.target.value)}
+                    placeholder="Tax Policy Reference (e.g. UAE-VAT-5)"
+                    className="px-2.5 py-1.5 bg-surface-card border border-surface-elevated rounded text-xs text-white"
+                  />
+                  <input
+                    type="date"
+                    value={editBillDueDate}
+                    onChange={(e) => setEditBillDueDate(e.target.value)}
+                    aria-label="Draft bill due date"
+                    className="px-2.5 py-1.5 bg-surface-card border border-surface-elevated rounded text-xs text-white"
+                  />
+                  <input
+                    value={editBillDocRef}
+                    onChange={(e) => setEditBillDocRef(e.target.value)}
+                    placeholder="Document Reference"
+                    className="px-2.5 py-1.5 bg-surface-card border border-surface-elevated rounded text-xs text-white"
+                  />
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300 px-2">
+                    <input
+                      type="checkbox"
+                      checked={editBillTaxRecoverable}
+                      onChange={(e) => setEditBillTaxRecoverable(e.target.checked)}
+                    />
+                    Tax recoverable
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    runAction('Update Draft Vendor Bill', async () => {
+                      await FinanceIntelligenceService.updateDraftVendorBill(businessId, editingBillId, {
+                        tax_policy_reference: editBillTaxRef.trim(),
+                        due_date: editBillDueDate || undefined,
+                        document_reference: editBillDocRef.trim() || undefined,
+                        is_tax_recoverable: editBillTaxRecoverable,
+                      });
+                      setEditingBillId(null);
+                    })
+                  }
+                  className="px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-xs text-white disabled:opacity-50"
+                >
+                  Save Draft Metadata
+                </button>
+              </div>
+            )}
           </div>
 
           <PaymentQueueAndAllocationPanel

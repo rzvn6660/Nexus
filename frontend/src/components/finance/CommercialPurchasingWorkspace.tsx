@@ -9,6 +9,11 @@ import {
   ShoppingCart,
 } from 'lucide-react';
 import { FinanceIntelligenceService } from '../../services/financeIntelligence';
+import {
+  buildConvertPoToBillPayload,
+  clearRowTaxPolicyRef,
+  setRowTaxPolicyRef,
+} from '../../utils/financeNavigation';
 import { SearchableSelect, SearchableSelectOption } from '../common/SearchableSelect';
 
 type CommercialTab = 'sales' | 'purchasing' | 'three_way_match';
@@ -58,6 +63,7 @@ export const CommercialPurchasingWorkspace: React.FC<CommercialPurchasingWorkspa
   // PO form
   const [poSupplierId, setPoSupplierId] = useState('');
   const [poNumber, setPoNumber] = useState('PO-001');
+  const [poTaxPolicyRefs, setPoTaxPolicyRefs] = useState<Record<string, string>>({});
   const [poDate, setPoDate] = useState('2026-12-01');
   const [poDesc, setPoDesc] = useState('Inventory Purchase');
   const [poQty, setPoQty] = useState('10');
@@ -507,22 +513,40 @@ export const CommercialPurchasingWorkspace: React.FC<CommercialPurchasingWorkspa
                         </button>
                       )}
                       {(po.status === 'RECEIVED' || po.status === 'PARTIALLY_RECEIVED') && !po.converted_bill_id && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            runAction('Convert PO to Vendor Bill', async () => {
-                              await FinanceIntelligenceService.convertPOToBill(businessId, po.id, {
-                                bill_number: `BILL-${po.po_number}`,
-                                bill_date: po.order_date,
-                                due_date: po.order_date,
-                              });
-                            })
-                          }
-                          className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]"
-                        >
-                          Convert to Bill
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            value={poTaxPolicyRefs[po.id] || ''}
+                            onChange={(e) =>
+                              setPoTaxPolicyRefs((prev) =>
+                                setRowTaxPolicyRef(prev, po.id, e.target.value)
+                              )
+                            }
+                            placeholder="VAT policy ref (e.g. UAE-VAT-5)"
+                            aria-label={`Tax policy reference for PO ${po.po_number}`}
+                            className="w-40 px-2 py-1 rounded bg-surface-primary border border-surface-elevated text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              runAction('Convert PO to Vendor Bill', async () => {
+                                const payload = buildConvertPoToBillPayload(
+                                  {
+                                    id: String(po.id),
+                                    po_number: String(po.po_number),
+                                    order_date: String(po.order_date),
+                                  },
+                                  poTaxPolicyRefs
+                                );
+                                await FinanceIntelligenceService.convertPOToBill(businessId, po.id, payload);
+                                setPoTaxPolicyRefs((prev) => clearRowTaxPolicyRef(prev, po.id));
+                              })
+                            }
+                            className="px-2 py-1 rounded bg-cyan-600 text-white text-[11px]"
+                          >
+                            Convert to Bill
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
