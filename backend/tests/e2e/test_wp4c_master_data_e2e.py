@@ -88,8 +88,12 @@ def test_wp4c_customer_product_master_and_selector_e2e() -> None:
         page.get_by_test_id("product-save-btn").click()
         page.get_by_text(f"Advisory {tag[:4]}", exact=False).first.wait_for(state="visible", timeout=10000)
 
-        # Verify newly created Customer appears in AR Receivables selector
-        page.get_by_role("button", name="Receivables (AR)").click()
+        # Verify newly created Customer appears in AR Aging & Statements selector
+        page.get_by_test_id("finance-category-daily_operations").click()
+        assert page.get_by_test_id("finance-tab-invoices").inner_text().strip() == "Invoices"
+        receivables_tab = page.get_by_test_id("finance-tab-receivables")
+        assert receivables_tab.inner_text().strip() == "AR Aging & Statements"
+        receivables_tab.click()
         page.get_by_test_id("selector-customer").click()
         page.get_by_text(f"C4C-{tag[:4]}", exact=False).first.wait_for(state="visible", timeout=10000)
 

@@ -106,7 +106,11 @@ def test_wp1_full_browser_e2e_workflows() -> None:
 
         # 2. Finance -> AR (Searchable Customer & Invoice selectors)
         page.goto(f"{FRONTEND_URL}/finance", wait_until="networkidle")
-        page.get_by_role("button", name="Receivables (AR)").click()
+        page.get_by_test_id("finance-category-daily_operations").click()
+        assert page.get_by_test_id("finance-tab-invoices").inner_text().strip() == "Invoices"
+        receivables_tab = page.get_by_test_id("finance-tab-receivables")
+        assert receivables_tab.inner_text().strip() == "AR Aging & Statements"
+        receivables_tab.click()
         cust_sel = page.get_by_test_id("selector-customer")
         cust_sel.wait_for(state="visible", timeout=10000)
         cust_sel.click()
@@ -117,7 +121,7 @@ def test_wp1_full_browser_e2e_workflows() -> None:
         page.get_by_text(f"INV-E2E-{tag[:4]}", exact=False).first.wait_for(state="visible", timeout=10000)
 
         # 3. AP (Searchable Supplier & Vendor Bill selectors)
-        page.get_by_role("button", name="Payables (AP)").click()
+        page.get_by_test_id("finance-tab-payables").click()
         sup_sel = page.get_by_test_id("selector-supplier")
         sup_sel.wait_for(state="visible", timeout=10000)
         page.get_by_placeholder("Supplier Name").fill(f"Sup E2E {tag[:4]}")
@@ -125,15 +129,19 @@ def test_wp1_full_browser_e2e_workflows() -> None:
         page.get_by_text("Create Supplier completed", exact=False).first.wait_for(state="visible", timeout=10000)
 
         # 4. Accruals (Searchable P&L & BS Account selectors)
-        page.get_by_role("button", name="Accruals & Prepayments").click()
+        accruals_tab = page.get_by_test_id("finance-tab-accruals")
+        assert accruals_tab.inner_text().strip() == "Expense Accruals"
+        accruals_tab.click()
         page.get_by_test_id("selector-accrual-pl-account").wait_for(state="visible", timeout=10000)
         page.get_by_test_id("selector-accrual-bs-account").wait_for(state="visible", timeout=10000)
 
         # 5. Tax & FX (verify controls visible, zero activation)
-        page.get_by_role("button", name="Tax & FX").click()
+        page.get_by_test_id("finance-category-setup_foundation").click()
+        page.get_by_test_id("finance-tab-tax_fx").click()
 
         # 6. Period Close
-        page.get_by_role("button", name="Period Close").click()
+        page.get_by_test_id("finance-category-close_reporting").click()
+        page.get_by_test_id("finance-tab-periods").click()
         page.get_by_text("2026-12", exact=False).first.wait_for(state="visible", timeout=10000)
 
         # 7. Retention & 8. Pulse
