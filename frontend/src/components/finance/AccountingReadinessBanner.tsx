@@ -46,13 +46,16 @@ export const AccountingReadinessBanner: React.FC<AccountingReadinessBannerProps>
 }) => {
   const [loading, setLoading] = useState<boolean>(false);
   const [readiness, setReadiness] = useState<AccountingReadinessResult | null>(null);
+  const [authExpired, setAuthExpired] = useState<boolean>(false);
 
   const loadReadiness = useCallback(async () => {
     if (!businessId) {
       setReadiness(null);
+      setAuthExpired(false);
       return;
     }
     setLoading(true);
+    setAuthExpired(false);
     try {
       const [coaRes, bankRes, taxRes, obRes] = await Promise.all([
         FinanceIntelligenceService.listChartOfAccounts(businessId),
@@ -69,13 +72,17 @@ export const AccountingReadinessBanner: React.FC<AccountingReadinessBannerProps>
         })
       );
     } catch (err: any) {
+      const isUnauthorized = err?.status === 401;
+      setAuthExpired(isUnauthorized);
       setReadiness(
         evaluateAccountingReadiness({
           coaAccounts: [],
           bankAccounts: [],
           taxPolicies: [],
           openingBalanceBatches: [],
-          fetchError: err?.message || 'Unable to fetch accounting readiness status.',
+          fetchError: isUnauthorized
+            ? 'Session expired. Please sign in again.'
+            : err?.message || 'Unable to fetch accounting readiness status.',
         })
       );
     } finally {
@@ -87,8 +94,21 @@ export const AccountingReadinessBanner: React.FC<AccountingReadinessBannerProps>
     loadReadiness();
   }, [loadReadiness]);
 
-  if (!businessId || !readiness) {
+  if (!businessId) {
     return null;
+  }
+
+  if (!readiness) {
+    return (
+      <section
+        data-testid="accounting-readiness-loading"
+        aria-label="Loading Accounting Activation Readiness"
+        className="rounded-xl border border-slate-500/30 bg-slate-900/50 p-4 flex items-center gap-2 text-xs text-slate-300"
+      >
+        <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400 shrink-0" />
+        <span>Verifying persisted accounting setup status (no activation state assumed)...</span>
+      </section>
+    );
   }
 
   const tenantMode = classifyTenantAccountingMode({ overallStatus: readiness.overallStatus });
@@ -138,8 +158,19 @@ export const AccountingReadinessBanner: React.FC<AccountingReadinessBannerProps>
                 {tenantMode.label}
               </span>
               <span className="text-[11px] text-slate-400">
-                Read-only status from persisted setup data. Missing evidence is never treated as zero; no posting is triggered here.
+                {authExpired
+                  ? 'Your session has expired. Sign in again to verify persisted accounting setup status.'
+                  : 'Read-only status from persisted setup data. Missing evidence is never treated as zero; no posting is triggered here.'}
               </span>
+              {authExpired && (
+                <a
+                  href="/login"
+                  data-testid="readiness-signin-link"
+                  className="inline-flex items-center px-2 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-[10px] font-semibold text-white"
+                >
+                  Sign In
+                </a>
+              )}
             </div>
           </div>
         </div>

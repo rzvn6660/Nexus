@@ -378,6 +378,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                                 <div className="text-[10px] text-slate-400 font-mono">
                                   {org.role}
                                   {primaryCurrency ? ` · ${primaryCurrency}` : ''}
+                                  {` · ${org.organization_id.slice(0, 8)}`}
                                 </div>
                               </div>
                               {isOrgSelected && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
