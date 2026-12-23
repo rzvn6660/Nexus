@@ -82,6 +82,23 @@ class TenantContext:
         return self.user.id
 
 
+def _verify_token_version(payload: dict, user: UserIdentity) -> None:
+    """Enforce global session invalidation via JWT `tv` claim vs `users.token_version`."""
+    token_tv = payload.get("tv", 0)
+    user_tv = getattr(user, "token_version", 0) or 0
+    try:
+        token_tv_int = int(token_tv)
+    except (TypeError, ValueError):
+        token_tv_int = -1
+    if isinstance(token_tv, bool) or token_tv_int != int(user_tv):
+        logger.warning("SECURITY: Revoked or malformed token_version rejected user_id=%s", user.id)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session invalidated due to password change. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 def get_current_user(
     bearer_creds: HTTPAuthorizationCredentials | None = Security(bearer_security),
     x_api_key: str | None = Security(api_key_header),
@@ -170,6 +187,7 @@ def get_current_user(
             detail="User account is deactivated.",
         )
 
+    _verify_token_version(payload, user)
     return user
 
 
@@ -320,6 +338,7 @@ def get_optional_current_user(
             detail="User account is deactivated.",
         )
 
+    _verify_token_version(payload, user)
     return user
 
 

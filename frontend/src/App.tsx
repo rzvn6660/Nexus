@@ -9,6 +9,8 @@ import { DataPage } from './pages/DataPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SignupPage } from './pages/SignupPage';
 import { LandingPage } from './pages/LandingPage';
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -191,6 +193,12 @@ export const App: React.FC = () => {
         />
       );
     }
+    if (currentRoute === '/forgot-password') {
+      return <ForgotPasswordPage onNavigate={handleNavigate} />;
+    }
+    if (currentRoute === '/reset-password') {
+      return <ResetPasswordPage onNavigate={handleNavigate} />;
+    }
     return (
       <LandingPage
         onNavigate={handleNavigate}
@@ -226,6 +234,12 @@ export const App: React.FC = () => {
         onLoginSuccess={handleAuthSuccess}
       />
     );
+  }
+  if (currentRoute === '/forgot-password') {
+    return <ForgotPasswordPage onNavigate={handleNavigate} />;
+  }
+  if (currentRoute === '/reset-password') {
+    return <ResetPasswordPage onNavigate={handleNavigate} />;
   }
 
   // Full-screen focused onboarding flow

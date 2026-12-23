@@ -255,6 +255,34 @@ export const AuthService = {
     this.clearSessionAndRedirect();
   },
 
+  async forgotPassword(email: string): Promise<{ message: string }> {
+    const apiBase = import.meta.env.VITE_API_URL || '';
+    const response = await fetch(`${apiBase}/api/v1/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim() }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.detail || 'Unable to process request right now. Please try again later.');
+    }
+    return data as { message: string };
+  },
+
+  async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+    const apiBase = import.meta.env.VITE_API_URL || '';
+    const response = await fetch(`${apiBase}/api/v1/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, new_password: newPassword }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.detail || 'Invalid or expired password reset link.');
+    }
+    return data as { message: string };
+  },
+
   logout(): void {
     const token = this.getToken();
     this.removeToken();

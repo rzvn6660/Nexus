@@ -229,8 +229,8 @@ def test_pg_01_migration_and_pgvector_compatibility(pg_engine):
         # Verify Alembic head migration revision (current application head)
         alembic_rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
         assert alembic_rev is not None
-        assert alembic_rev == "043_wp16_finance_operations", (
-            f"Expected current application head to be '043_wp16_finance_operations', got '{alembic_rev}'"
+        assert alembic_rev == "044_account_recovery", (
+            f"Expected current application head to be '044_account_recovery', got '{alembic_rev}'"
         )
 
 

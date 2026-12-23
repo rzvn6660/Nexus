@@ -12,21 +12,24 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 import jwt
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.tenant import (
+    AuthRecoveryAuditEvent,
     Business,
     Organization,
     OrganizationMembership,
+    PasswordResetToken,
     UserIdentity,
 )
 
@@ -217,6 +220,7 @@ class AuthService:
         organization_id: str | None = None,
         business_id: str | None = None,
         expires_delta: timedelta | None = None,
+        token_version: int = 0,
     ) -> str:
         """Issue a signed JWT access token for an authenticated user."""
         now = datetime.now(timezone.utc)
@@ -227,6 +231,7 @@ class AuthService:
             "full_name": full_name or "",
             "org_id": organization_id,
             "biz_id": business_id,
+            "tv": int(token_version),
             "iat": now,
             "exp": now + delta,
             "iss": "nexus-saas",
@@ -448,8 +453,285 @@ class AuthService:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        token = cls.create_access_token(user_id=user.id, email=user.email, full_name=user.full_name)
+        token = cls.create_access_token(
+            user_id=user.id,
+            email=user.email,
+            full_name=user.full_name,
+            token_version=getattr(user, "token_version", 0) or 0,
+        )
         return user, token
+
+    RESET_TOKEN_TTL_MINUTES = 30
+    # Injectable in-memory sink used only in automated tests (never logs raw tokens)
+    _recovery_email_sink: list[dict[str, str]] | None = None
+
+    @staticmethod
+    def hash_reset_token(raw_token: str) -> str:
+        """Return hex SHA-256 digest of a raw password reset token."""
+        return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _record_recovery_audit(
+        cls,
+        db: Session,
+        event_type: str,
+        user_id: str | None = None,
+        ip_address: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        db.add(
+            AuthRecoveryAuditEvent(
+                user_id=user_id,
+                event_type=event_type,
+                ip_address=(ip_address or "")[:64] or None,
+                reason=(reason or "")[:255] or None,
+            )
+        )
+
+    @classmethod
+    def _send_recovery_email(cls, recipient_email: str, reset_url: str) -> None:
+        """Dispatch password reset email via existing provider-independent EmailNotificationAdapter."""
+        if cls._recovery_email_sink is not None:
+            cls._recovery_email_sink.append(
+                {
+                    "to": recipient_email,
+                    "subject": "Reset your NEXUS password",
+                    "reset_url": reset_url,
+                }
+            )
+            return
+
+        from app.analytics.pulse.notifications.base import NotificationPayload
+        from app.analytics.pulse.notifications.email import EmailNotificationAdapter
+
+        from_email = os.environ.get("RECOVERY_FROM_EMAIL", "no-reply@nexus.internal")
+        try:
+            adapter = EmailNotificationAdapter(from_email=from_email)
+            result = adapter.send_notification(
+                NotificationPayload(
+                    report_id=f"pwd_reset_{uuid4().hex[:12]}",
+                    business_id="account_recovery",
+                    business_name="NEXUS",
+                    report_title="Password Reset Request",
+                    period_label=f"Expires in {cls.RESET_TOKEN_TTL_MINUTES} minutes",
+                    messaging_summary=(
+                        "We received a request to reset your NEXUS password. "
+                        f"This link expires in {cls.RESET_TOKEN_TTL_MINUTES} minutes."
+                    ),
+                    executive_summary=(
+                        "We received a request to reset your NEXUS password.\n\n"
+                        f"Use the button below within {cls.RESET_TOKEN_TTL_MINUTES} minutes to set a new password. "
+                        "If you did not request this, you can safely ignore this email."
+                    ),
+                    report_url=reset_url,
+                    recipient_name="NEXUS User",
+                    recipient_destination=recipient_email,
+                    is_test=False,
+                    metadata={"purpose": "password_reset"},
+                )
+            )
+            if getattr(result, "status", None) and str(result.status).endswith("FAILED"):
+                logger.warning("SECURITY: Password reset email dispatch reported FAILED status.")
+        except Exception as exc:  # noqa: BLE001
+            # Never disclose account existence or leak token/URL on delivery failure
+            logger.warning(
+                "SECURITY: Password reset email dispatch error (%s).",
+                type(exc).__name__,
+            )
+
+    @classmethod
+    def request_password_reset(
+        cls,
+        db: Session,
+        email: str,
+        ip_address: str | None = None,
+        app_public_url: str | None = None,
+    ) -> None:
+        """Create a single-use hashed password reset token if account exists and is active.
+
+        Always performs constant dummy hashing when the account is unknown/inactive
+        to prevent timing-based account enumeration. Raw tokens are never stored or logged.
+        """
+        normalized = email.strip().lower()
+        now = datetime.now(timezone.utc)
+        user = db.execute(
+            select(UserIdentity).where(UserIdentity.email == normalized)
+        ).scalar_one_or_none()
+
+        if not user or not user.is_active:
+            # Dummy work to equalize response timing
+            cls.hash_reset_token(secrets.token_urlsafe(32))
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REQUESTED",
+                user_id=user.id if user else None,
+                ip_address=ip_address,
+                reason="ignored_unknown_or_inactive",
+            )
+            db.commit()
+            return
+
+        # Invalidate any prior unused tokens for this user
+        prior_tokens = db.execute(
+            select(PasswordResetToken).where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+        ).scalars().all()
+        for pt in prior_tokens:
+            pt.used_at = now
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = cls.hash_reset_token(raw_token)
+        expires_at = now + timedelta(minutes=cls.RESET_TOKEN_TTL_MINUTES)
+
+        db.add(
+            PasswordResetToken(
+                user_id=user.id,
+                token_hash=token_hash,
+                expires_at=expires_at,
+                requested_ip=(ip_address or "")[:64] or None,
+            )
+        )
+        cls._record_recovery_audit(
+            db,
+            event_type="PASSWORD_RESET_REQUESTED",
+            user_id=user.id,
+            ip_address=ip_address,
+            reason="token_issued",
+        )
+        db.commit()
+
+        base_url = (
+            app_public_url
+            or os.environ.get("APP_PUBLIC_URL")
+            or "http://127.0.0.1:3001"
+        ).rstrip("/")
+        cls._send_recovery_email(
+            recipient_email=user.email,
+            reset_url=f"{base_url}/reset-password?token={raw_token}",
+        )
+
+    @classmethod
+    def confirm_password_reset(
+        cls,
+        db: Session,
+        raw_token: str,
+        new_password: str,
+        ip_address: str | None = None,
+    ) -> UserIdentity:
+        """Atomically consume a valid reset token, update password, and invalidate prior sessions."""
+        if not raw_token or not raw_token.strip():
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REJECTED_INVALID",
+                ip_address=ip_address,
+                reason="blank_token",
+            )
+            db.commit()
+            raise ValueError("Invalid or expired password reset link.")
+
+        # Validate password policy before touching token state
+        new_hash = cls.hash_password(new_password)
+        token_hash = cls.hash_reset_token(raw_token.strip())
+        now = datetime.now(timezone.utc)
+
+        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+        if db.bind and db.bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        reset_row = db.execute(stmt).scalar_one_or_none()
+
+        if not reset_row:
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REJECTED_INVALID",
+                ip_address=ip_address,
+                reason="token_not_found",
+            )
+            db.commit()
+            raise ValueError("Invalid or expired password reset link.")
+
+        if reset_row.used_at is not None:
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REJECTED_REUSED",
+                user_id=reset_row.user_id,
+                ip_address=ip_address,
+                reason="token_already_used",
+            )
+            db.commit()
+            raise ValueError("Invalid or expired password reset link.")
+
+        exp = reset_row.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp < now:
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REJECTED_EXPIRED",
+                user_id=reset_row.user_id,
+                ip_address=ip_address,
+                reason="token_expired",
+            )
+            db.commit()
+            raise ValueError("Invalid or expired password reset link.")
+
+        user = db.execute(
+            select(UserIdentity).where(UserIdentity.id == reset_row.user_id)
+        ).scalar_one_or_none()
+        if not user or not user.is_active:
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REJECTED_INVALID",
+                user_id=reset_row.user_id,
+                ip_address=ip_address,
+                reason="user_missing_or_inactive",
+            )
+            db.commit()
+            raise ValueError("Invalid or expired password reset link.")
+
+        # Atomically claim the token so concurrent reuse can never succeed twice
+        claim = db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.id == reset_row.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+        if claim.rowcount != 1:
+            cls._record_recovery_audit(
+                db,
+                event_type="PASSWORD_RESET_REJECTED_REUSED",
+                user_id=reset_row.user_id,
+                ip_address=ip_address,
+                reason="token_concurrently_consumed",
+            )
+            db.commit()
+            raise ValueError("Invalid or expired password reset link.")
+
+        user.password_hash = new_hash
+        user.token_version = (getattr(user, "token_version", 0) or 0) + 1
+
+        # Mark any remaining unused tokens for this user as used
+        other_tokens = db.execute(
+            select(PasswordResetToken).where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+        ).scalars().all()
+        for ot in other_tokens:
+            ot.used_at = now
+
+        cls._record_recovery_audit(
+            db,
+            event_type="PASSWORD_RESET_COMPLETED",
+            user_id=user.id,
+            ip_address=ip_address,
+            reason="password_updated_sessions_revoked",
+        )
+        db.commit()
+        return user
 
     @classmethod
     def get_user_tenants(

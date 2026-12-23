@@ -196,8 +196,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate, onLoginSuccess
             </div>
           </form>
 
-          {/* Registration Navigation Link */}
-          <div className="pt-3.5 border-t border-white/[0.06] text-center">
+          {/* Forgot Password & Registration Navigation Links */}
+          <div className="pt-3.5 border-t border-white/[0.06] text-center space-y-2">
+            <div>
+              <button
+                type="button"
+                data-testid="login-forgot-password-link"
+                onClick={() => onNavigate('/forgot-password')}
+                className="text-xs font-medium text-slate-400 hover:text-cyan-300 transition-colors cursor-pointer hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
             <p className="text-xs text-slate-400 font-sans">
               Don&apos;t have an account?{' '}
               <button

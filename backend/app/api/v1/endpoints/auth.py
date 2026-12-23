@@ -71,6 +71,7 @@ def signup(req: SignupRequest, request: Request, db: Session = Depends(get_db_se
             email=user.email,
             organization_id=org.id,
             business_id=biz.id,
+            token_version=getattr(user, "token_version", 0) or 0,
         )
         return TokenResponse(
             access_token=token,
@@ -132,6 +133,7 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db_sess
         email=user.email,
         organization_id=primary_org["id"] if primary_org else None,
         business_id=primary_biz["id"] if primary_biz else None,
+        token_version=getattr(user, "token_version", 0) or 0,
     )
 
     return TokenResponse(
@@ -154,6 +156,51 @@ def logout(
     if bearer_creds and bearer_creds.credentials:
         AuthService.revoke_token(bearer_creds.credentials)
     return {"message": "Logged out successfully. Authentication token has been revoked."}
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., pattern=EMAIL_REGEX, description="Valid email address")
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(
+    req: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db_session),
+) -> dict[str, str]:
+    """Request a password reset link without disclosing account existence."""
+    client_ip = get_client_ip(request)
+    email_hash = AuthService.hash_reset_token(req.email.lower().strip())[:16]
+    auth_rate_limiter.record_attempt(f"pwd_reset_ip:{client_ip}", max_requests=5, window_seconds=900)
+    auth_rate_limiter.record_attempt(f"pwd_reset_email:{email_hash}", max_requests=3, window_seconds=900)
+    AuthService.request_password_reset(db=db, email=req.email, ip_address=client_ip)
+    return {"message": "If an active account matches that email, a password reset link has been sent."}
+
+
+@router.post("/reset-password", status_code=status.HTTP_200_OK)
+def reset_password(
+    req: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db_session),
+) -> dict[str, str]:
+    """Consume a single-use password reset token and invalidate all prior sessions."""
+    client_ip = get_client_ip(request)
+    auth_rate_limiter.record_attempt(f"pwd_confirm_ip:{client_ip}", max_requests=10, window_seconds=900)
+    try:
+        AuthService.confirm_password_reset(
+            db=db,
+            raw_token=req.token,
+            new_password=req.new_password,
+            ip_address=client_ip,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return {"message": "Password updated successfully. Please sign in with your new password."}
 
 
 @router.get("/me", response_model=UserProfileResponse)
