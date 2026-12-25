@@ -9,8 +9,15 @@ Provides:
 
 from typing import Any
 import base64
+import csv
+import io
+import math
+from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
+import numpy as np
+import pandas as pd
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -20,7 +27,9 @@ from app.core.auth import (
     get_current_user,
     verify_user_business_access,
 )
+from app.models.finance.audit import FinancialAuditEvent
 from app.models.tenant import Business, OrganizationMembership, UploadedDataset, UserIdentity
+from app.security import sanitize_filename
 from app.schemas.data_gateway import (
     DataPreviewResponse,
     DatasetIngestRequest,
@@ -227,6 +236,131 @@ def preview_dataset(
         db=db,
         dataset_id=dataset_id,
         business_id=dataset.business_id,
+    )
+
+
+def _sanitize_csv_cell(value: Any) -> str:
+    """Format scalar values consistently and mitigate spreadsheet formula injection."""
+    if value is None:
+        return ""
+    if isinstance(value, (datetime, date, pd.Timestamp)):
+        return value.isoformat()
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        return ""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+@router.get(
+    "/datasets/{dataset_id}/export",
+    summary="Export permitted gateway dataset as safe CSV",
+)
+def export_dataset_csv(
+    dataset_id: str,
+    columns: str | None = Query(None, description="Optional comma-separated column allowlist"),
+    max_rows: int = Query(50000, ge=1, le=50000, description="Maximum rows to export"),
+    x_business_id: str | None = Header(None, alias="X-Business-ID"),
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> StreamingResponse:
+    """Stream a tenant-isolated, formula-injection-safe CSV export of an uploaded dataset."""
+    dataset = db.execute(
+        select(UploadedDataset).where(UploadedDataset.id == dataset_id)
+    ).scalar_one_or_none()
+
+    if not dataset:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Dataset '{dataset_id}' not found.",
+        )
+
+    biz = verify_user_business_access(db, current_user, dataset.business_id, action="export dataset from")
+    if x_business_id and x_business_id != dataset.business_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Dataset belongs to another business workspace.",
+        )
+
+    storage_path = DataGatewayService.resolve_storage_path(dataset.storage_key)
+    if not storage_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Dataset file is no longer available on storage.",
+        )
+
+    try:
+        if dataset.file_type == "csv":
+            df = DataGatewayService.read_csv_dataframe(storage_path, nrows=max_rows)
+        else:
+            df = pd.read_excel(storage_path, nrows=max_rows)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to read dataset for export: {str(exc).splitlines()[0]}",
+        )
+
+    available_cols = [str(c) for c in df.columns]
+    if columns:
+        requested = [c.strip() for c in columns.split(",") if c.strip()]
+        invalid = [c for c in requested if c not in available_cols]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown export columns requested: {', '.join(invalid)}.",
+            )
+        selected_cols = requested
+    else:
+        selected_cols = available_cols
+
+    df_out = df[selected_cols].replace({np.nan: None})
+    membership = db.execute(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == biz.organization_id,
+            OrganizationMembership.user_id == current_user.id,
+        )
+    ).scalar_one_or_none()
+    db.add(
+        FinancialAuditEvent(
+            business_id=biz.id,
+            actor_id=current_user.id,
+            actor_role=membership.role if membership else "unknown",
+            event_category="DATASET_EXPORT",
+            target_entity="UploadedDataset",
+            target_id=dataset.id,
+            change_summary={
+                "filename": dataset.filename,
+                "row_count": len(df_out),
+                "column_count": len(selected_cols),
+            },
+        )
+    )
+    db.commit()
+
+    safe_name = sanitize_filename(dataset.filename or "dataset.csv")
+    if not safe_name.lower().endswith(".csv"):
+        safe_name = f"{safe_name}.csv"
+
+    def _stream():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(selected_cols)
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
+        for row in df_out.itertuples(index=False, name=None):
+            writer.writerow([_sanitize_csv_cell(v) for v in row])
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+
+    return StreamingResponse(
+        _stream(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, RefreshCw, Trash2, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, MailPlus, RefreshCw, RotateCcw, Trash2, UserPlus, Users } from 'lucide-react';
 import {
+  OrganizationInvitation,
   OrganizationMember,
   OrganizationRole,
   OrganizationService,
@@ -27,6 +28,7 @@ export const TeamMembersPanel: React.FC<TeamMembersPanelProps> = ({
   currentUserRole,
 }) => {
   const [members, setMembers] = useState<OrganizationMember[]>([]);
+  const [invitations, setInvitations] = useState<OrganizationInvitation[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +36,8 @@ export const TeamMembersPanel: React.FC<TeamMembersPanelProps> = ({
 
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<OrganizationRole>('viewer');
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<OrganizationRole>('viewer');
 
   const isOwner = currentUserRole === 'owner';
   const canManage = currentUserRole === 'owner' || currentUserRole === 'admin';
@@ -44,8 +48,12 @@ export const TeamMembersPanel: React.FC<TeamMembersPanelProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const list = await OrganizationService.listMembers(organizationId);
+      const [list, invList] = await Promise.all([
+        OrganizationService.listMembers(organizationId),
+        OrganizationService.listInvitations(organizationId).catch(() => []),
+      ]);
       setMembers(list);
+      setInvitations(invList);
     } catch (err: any) {
       setError(err?.message || 'Failed to load organization members.');
     } finally {
@@ -135,6 +143,58 @@ export const TeamMembersPanel: React.FC<TeamMembersPanelProps> = ({
     }
   };
 
+  const handleSendInvitation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = inviteEmail.trim().toLowerCase();
+    if (!trimmed || !trimmed.includes('@') || !trimmed.split('@')[1]?.includes('.')) {
+      setError('Enter a valid email address to invite.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await OrganizationService.createInvitation(organizationId, { email: trimmed, role: inviteRole });
+      setInviteEmail('');
+      setNotice(`Invitation sent to ${trimmed} for the ${inviteRole} role.`);
+      await loadMembers();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to send invitation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendInvitation = async (inv: OrganizationInvitation) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await OrganizationService.resendInvitation(organizationId, inv.id);
+      setNotice(`Resent invitation to ${inv.email} (previous link invalidated).`);
+      await loadMembers();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to resend invitation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeInvitation = async (inv: OrganizationInvitation) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await OrganizationService.revokeInvitation(organizationId, inv.id);
+      setNotice(`Revoked invitation for ${inv.email}.`);
+      await loadMembers();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to revoke invitation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div data-testid="team-members-panel" className="space-y-5">
       <div className="bg-surface rounded-xl border border-surface-border p-5 flex flex-wrap items-center justify-between gap-3">
@@ -203,6 +263,116 @@ export const TeamMembersPanel: React.FC<TeamMembersPanelProps> = ({
         <p className="text-[11px] text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
           {MAKER_CHECKER_GUIDANCE}
         </p>
+      </div>
+
+      <form
+        onSubmit={handleSendInvitation}
+        data-testid="invite-member-form"
+        className="bg-surface rounded-xl border border-surface-border p-5 space-y-3"
+      >
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <MailPlus className="w-3.5 h-3.5" /> Invite Member by Email
+        </h4>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input
+            type="email"
+            aria-label="Invitation email"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+            placeholder="colleague@company.com"
+            className="sm:col-span-2 px-3 py-2 rounded-lg bg-surface-elevated border border-surface-border text-xs text-slate-900 dark:text-white"
+          />
+          <select
+            aria-label="Invitation role"
+            value={inviteRole}
+            onChange={(e) => setInviteRole(e.target.value as OrganizationRole)}
+            className="px-3 py-2 rounded-lg bg-surface-elevated border border-surface-border text-xs text-slate-900 dark:text-white"
+          >
+            {assignableRoles.map((r) => (
+              <option key={r} value={r}>
+                {ROLE_GUIDANCE[r]?.label || r}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="submit"
+          disabled={busy}
+          data-testid="invite-member-submit"
+          className="px-4 py-2 rounded-lg bg-cyan-600 text-xs font-medium text-white disabled:opacity-50"
+        >
+          Send Invitation
+        </button>
+      </form>
+
+      <div className="bg-surface rounded-xl border border-surface-border p-5 overflow-x-auto" data-testid="invitations-table-panel">
+        <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+          Invitations ({invitations.length})
+        </h4>
+        {invitations.length === 0 ? (
+          <p className="text-xs text-slate-400">No invitations sent yet.</p>
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-surface-border text-slate-500 dark:text-slate-400">
+              <tr>
+                <th className="py-2">Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Expires</th>
+                <th className="text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {invitations.map((inv) => {
+                const blocked = busy || (!isOwner && !ADMIN_ROLES.includes(inv.role));
+                const badgeClass =
+                  inv.status === 'pending'
+                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                    : inv.status === 'accepted'
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                      : 'bg-slate-500/10 text-slate-400 border-slate-500/30';
+                return (
+                  <tr key={inv.id} className="border-b border-surface-border/50">
+                    <td className="py-2.5 text-slate-600 dark:text-slate-300 font-mono">{inv.email}</td>
+                    <td>{ROLE_GUIDANCE[inv.role]?.label || inv.role}</td>
+                    <td>
+                      <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border capitalize ${badgeClass}`}>
+                        {inv.status}
+                      </span>
+                    </td>
+                    <td className="text-slate-500 dark:text-slate-400">
+                      {new Date(inv.expires_at).toLocaleDateString()}
+                    </td>
+                    <td className="text-right space-x-1.5 whitespace-nowrap">
+                      {inv.status !== 'accepted' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={blocked}
+                            onClick={() => handleResendInvitation(inv)}
+                            className="px-2 py-1 rounded bg-surface-elevated border border-surface-border text-[11px] inline-flex items-center gap-1 disabled:opacity-40"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Resend
+                          </button>
+                          {inv.status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={blocked}
+                              onClick={() => handleRevokeInvitation(inv)}
+                              className="px-2 py-1 rounded bg-rose-600/90 text-white text-[11px] inline-flex items-center gap-1 disabled:opacity-40"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
 
       <form

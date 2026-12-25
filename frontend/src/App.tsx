@@ -11,6 +11,7 @@ import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { AcceptInvitationPage } from './pages/AcceptInvitationPage';
 import { SignupPage } from './pages/SignupPage';
 import { LandingPage } from './pages/LandingPage';
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -199,6 +200,9 @@ export const App: React.FC = () => {
     if (currentRoute === '/reset-password') {
       return <ResetPasswordPage onNavigate={handleNavigate} />;
     }
+    if (currentRoute === '/accept-invitation') {
+      return <AcceptInvitationPage isAuthenticated={false} onNavigate={handleNavigate} />;
+    }
     return (
       <LandingPage
         onNavigate={handleNavigate}
@@ -240,6 +244,19 @@ export const App: React.FC = () => {
   }
   if (currentRoute === '/reset-password') {
     return <ResetPasswordPage onNavigate={handleNavigate} />;
+  }
+  if (currentRoute === '/accept-invitation') {
+    return (
+      <AcceptInvitationPage
+        isAuthenticated={true}
+        onNavigate={handleNavigate}
+        onAccepted={(orgId) => {
+          AuthService.setActiveOrgId(orgId);
+          setActiveOrgIdState(orgId);
+          loadProfile();
+        }}
+      />
+    );
   }
 
   // Full-screen focused onboarding flow
