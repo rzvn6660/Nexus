@@ -587,3 +587,12 @@ def test_scheduler_metrics():
     assert "nexus_scheduler_tick_duration_seconds" in metrics_text
     assert "nexus_scheduler_scans_reconciled_total" in metrics_text
     assert "nexus_scheduler_businesses_scanned_total" in metrics_text
+
+
+def test_metrics_fails_closed_in_staging_without_token(obs_client):
+    """WP-38E: /api/v1/metrics must fail closed with 403 in staging when METRICS_AUTH_TOKEN is unset."""
+    with patch.object(settings, "METRICS_ENABLED", True):
+        with patch.object(settings, "METRICS_AUTH_TOKEN", ""):
+            with patch.object(settings, "APP_ENV", "staging"):
+                resp = obs_client.get("/api/v1/metrics")
+                assert resp.status_code == 403

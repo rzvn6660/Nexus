@@ -126,6 +126,11 @@ services:
       - API_KEY_ENABLED=${API_KEY_ENABLED:-false}
       - API_KEY=${API_KEY:-}
       - CONTINUOUS_SCHEDULER_AUTOSTART=false
+      - SMTP_HOST=nexus_mailpit_local
+      - SMTP_PORT=1025
+      - USE_MAILPIT=true
+      - RECOVERY_FROM_EMAIL=no-reply@nexus.internal
+      - APP_PUBLIC_URL=http://127.0.0.1:3001
       - WEB_CONCURRENCY=${WEB_CONCURRENCY:-1}
       - DATA_UPLOAD_MAX_MEMORY_SIZE_MB=${DATA_UPLOAD_MAX_MEMORY_SIZE_MB:-50}
     depends_on:

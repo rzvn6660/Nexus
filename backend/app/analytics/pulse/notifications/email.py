@@ -9,6 +9,7 @@ Features:
 - Sandbox/Mock mode when SMTP credentials are unconfigured.
 """
 
+import html
 import os
 import re
 import smtplib
@@ -88,19 +89,31 @@ class EmailNotificationAdapter(BaseNotificationAdapter):
                 dispatched_at=datetime.now(UTC),
             )
 
-        subject = f"NEXUS Pulse — {payload.report_title} ({payload.period_label})"
-        html_content = self._render_html_template(payload)
+        is_password_reset = (payload.metadata or {}).get("purpose") == "password_reset"
+        subject = (
+            "Reset your NEXUS password"
+            if is_password_reset
+            else f"NEXUS Pulse — {payload.report_title} ({payload.period_label})"
+        )
+        html_content = (
+            self._render_password_reset_html(payload)
+            if is_password_reset
+            else self._render_html_template(payload)
+        )
+        text_content = self._render_password_reset_text(payload) if is_password_reset else None
 
         # If live SMTP or local Mailpit credentials are configured
         if self.is_live_configured and self.smtp_host:
             try:
-                msg = MIMEMultipart("mixed")
+                msg = MIMEMultipart("alternative" if is_password_reset else "mixed")
                 msg["Subject"] = subject
                 msg["From"] = self.from_email
                 msg["To"] = recipient_email
 
+                if text_content:
+                    msg.attach(MIMEText(text_content, "plain", "utf-8"))
                 # HTML alternative part
-                msg.attach(MIMEText(html_content, "html"))
+                msg.attach(MIMEText(html_content, "html", "utf-8"))
 
                 # PDF attachment
                 if payload.pdf_bytes:
@@ -158,6 +171,70 @@ class EmailNotificationAdapter(BaseNotificationAdapter):
                 "notice": "Simulated sandbox dispatch. Real email delivery requires active SMTP credentials.",
             },
         )
+
+    def _render_password_reset_text(self, payload: NotificationPayload) -> str:
+        """Render plain-text password reset email without Pulse branding."""
+        reset_url = payload.report_url or ""
+        return (
+            "Reset your NEXUS password\n\n"
+            f"We received a request to reset your NEXUS password ({payload.period_label}).\n\n"
+            f"Reset link: {reset_url}\n\n"
+            "If you did not request a password reset, you can safely ignore this email. "
+            "Your password will remain unchanged.\n"
+        )
+
+    def _render_password_reset_html(self, payload: NotificationPayload) -> str:
+        """Render dedicated NEXUS-branded password reset HTML email."""
+        safe_url = html.escape(payload.report_url or "", quote=True)
+        safe_period = html.escape(payload.period_label or "Expires in 30 minutes")
+        link_block = (
+            f'<div style="margin: 24px 0;">'
+            f'<a href="{safe_url}" style="background-color: #0891B2; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: 600; display: inline-block;">Reset Password</a>'
+            f'</div>'
+            f'<p style="color: #64748B; font-size: 12px; line-height: 1.5; word-break: break-all;">'
+            f'If the button does not work, copy and paste this link into your browser:<br>{safe_url}</p>'
+            if safe_url
+            else ""
+        )
+
+        return f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Reset your NEXUS password</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #F8FAFC; margin: 0; padding: 24px;">
+    <table width="100%" border="0" cellspacing="0" cellpadding="0">
+        <tr>
+            <td align="center">
+                <table width="560" border="0" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border-radius: 8px; border: 1px solid #E2E8F0; overflow: hidden;">
+                    <tr>
+                        <td style="background-color: #0F172A; padding: 24px 32px; border-bottom: 3px solid #0891B2;">
+                            <div style="color: #94A3B8; font-size: 12px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">NEXUS Account Security</div>
+                            <h1 style="color: #ffffff; font-size: 20px; margin: 8px 0 0 0; font-weight: 600;">Reset your password</h1>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 32px;">
+                            <p style="color: #334155; line-height: 1.6; font-size: 14px; margin-top: 0;">We received a request to reset the password for your NEXUS account. This link <strong>{safe_period.lower()}</strong> and can only be used once.</p>
+                            {link_block}
+                            <hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 24px 0;">
+                            <p style="font-size: 12px; color: #64748B; line-height: 1.5; margin-bottom: 0;">
+                                If you did not request a password reset, you can safely ignore this email. Your existing password and sessions will remain unchanged.
+                            </p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="background-color: #F1F5F9; padding: 14px 32px; font-size: 11px; color: #94A3B8; text-align: center;">
+                            NEXUS &bull; Automated Account Recovery Notification
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>"""
 
     def _render_html_template(self, payload: NotificationPayload) -> str:
         """Render responsive executive HTML email."""

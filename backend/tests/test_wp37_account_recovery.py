@@ -366,3 +366,42 @@ def test_concurrent_reset_token_reuse_only_one_succeeds(recovery_env):
         futures = [pool.submit(_attempt, f"ConcurrentPass!{i}23") for i in range(2)]
         codes = sorted(f.result() for f in futures)
     assert codes == [200, 400]
+
+
+def test_password_reset_email_uses_dedicated_nexus_template():
+    from app.analytics.pulse.notifications.base import NotificationPayload
+    from app.analytics.pulse.notifications.email import EmailNotificationAdapter
+
+    adapter = EmailNotificationAdapter(from_email="no-reply@nexus.internal")
+    payload = NotificationPayload(
+        report_id="pwd_reset_test",
+        business_id="account_recovery",
+        business_name="NEXUS",
+        report_title="Password Reset Request",
+        period_label="Expires in 30 minutes",
+        messaging_summary="Reset your password.",
+        executive_summary="Reset link.",
+        report_url='http://127.0.0.1:3001/reset-password?token=abc&x="1"',
+        recipient_name="NEXUS User",
+        recipient_destination="wp38b@nexus.test",
+        metadata={"purpose": "password_reset"},
+    )
+    html_body = adapter._render_password_reset_html(payload)
+    text_body = adapter._render_password_reset_text(payload)
+
+    assert "NEXUS Account Security" in html_body
+    assert "Reset Password" in html_body
+    assert "expires in 30 minutes" in html_body.lower()
+    assert "NEXUS Pulse" not in html_body
+    assert "Executive Report" not in html_body
+    assert "&amp;x=&quot;1&quot;" in html_body
+    assert "Reset your NEXUS password" in text_body
+    assert "NEXUS Pulse" not in text_body
+
+    # Pulse emails retain existing template
+    from dataclasses import replace
+
+    pulse_payload = replace(payload, metadata={})
+    pulse_html = adapter._render_html_template(pulse_payload)
+    assert "NEXUS PULSE" in pulse_html
+    assert "Open Interactive Executive Report" in pulse_html

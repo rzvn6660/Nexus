@@ -31,10 +31,11 @@ def verify_metrics_authorization(
     """
     expected_token = (settings.METRICS_AUTH_TOKEN or "").strip()
     if not expected_token:
-        if settings.is_production:
+        if settings.is_production or str(settings.APP_ENV).lower() == "staging":
+            env_label = "production" if settings.is_production else "staging"
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Metrics access is forbidden in production when METRICS_AUTH_TOKEN is unconfigured.",
+                detail=f"Metrics access is forbidden in {env_label} when METRICS_AUTH_TOKEN is unconfigured.",
             )
         # Convenient unauthenticated access retained in development/test
         return
