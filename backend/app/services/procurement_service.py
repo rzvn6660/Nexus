@@ -794,6 +794,67 @@ class ProcurementService:
         return cls.serialize_po(db, po)
 
     @classmethod
+    def convert_pr_to_po(
+        cls,
+        db: Session,
+        *,
+        organization_id: str,
+        business_id: str,
+        pr_id: str,
+        actor_id: str,
+        actor_role: str,
+        po_number: str,
+        supplier_id: str | None = None,
+        quotation_id: str | None = None,
+        order_date: date | None = None,
+        expected_date: date | None = None,
+        payment_terms: str = "NET_30",
+        delivery_address: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        """WP-51: Atomically convert an APPROVED purchase request into a draft PO.
+
+        Delegates to `create_po` so locking, idempotency, currency, and line copying
+        share one authoritative code path. Zero GL postings.
+        """
+        pr = cls.get_pr(db, business_id, pr_id, for_update=True)
+        resolved_supplier = supplier_id or pr.suggested_supplier_id
+        if not resolved_supplier:
+            raise ProcurementError("A supplier_id is required to convert this PR to a PO.")
+        po_payload = PoCreateIn(
+            po_number=po_number,
+            supplier_id=resolved_supplier,
+            purchase_request_id=pr.id,
+            quotation_id=quotation_id,
+            order_date=order_date or date.today(),
+            expected_date=expected_date or pr.required_by_date,
+            currency=pr.currency,
+            payment_terms=payment_terms,
+            delivery_address=delivery_address,
+            notes=notes or f"Converted from PR {pr.request_number}",
+        )
+        po_out = cls.create_po(
+            db,
+            organization_id=organization_id,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            payload=po_payload,
+        )
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="PROC_PR_CONVERTED_TO_PO",
+            target_entity="PurchaseRequest",
+            target_id=pr.id,
+            change_summary={"request_number": pr.request_number, "po_id": po_out["id"], "po_number": po_number},
+        )
+        db.flush()
+        return po_out
+
+    @classmethod
     def _get_po_and_link(cls, db: Session, business_id: str, po_id: str) -> tuple[PurchaseOrder, ProcurementPoLink]:
         po = db.execute(_lock_if_pg(select(PurchaseOrder).where(and_(PurchaseOrder.id == po_id, PurchaseOrder.business_id == business_id)), db)).scalar_one_or_none()
         if not po:
@@ -1047,16 +1108,33 @@ class ProcurementService:
                 before = _q(inv.stock_quantity)
                 inv.stock_quantity = _q(before + qty_dec)
                 inv.warehouse_location = payload.warehouse_location
+                from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
+
+                cost_status = classify_unit_cost(
+                    gline.unit_price,
+                    getattr(prod, "cost_applicability", None),
+                    product_name=prod.name,
+                )
+                norm_cost = (
+                    _q(gline.unit_price)
+                    if cost_status in (CostStatus.KNOWN_COST, CostStatus.EXPLICIT_ZERO_COST)
+                    and gline.unit_price is not None
+                    else None
+                )
                 mov = InventoryMovement(
                     business_id=business_id, product_id=prod.id, movement_date=payload.receipt_date,
                     movement_type=MovementType.RECEIPT.value, quantity=qty_dec,
-                    unit_cost=gline.unit_price, reason_code=MovementReasonCode.PURCHASE_RECEIPT.value,
+                    unit_cost=norm_cost, reason_code=MovementReasonCode.PURCHASE_RECEIPT.value,
                     stock_before=before, stock_after=inv.stock_quantity,
                     status=MovementStatus.POSTED.value, reference=ref_key,
                     journal_entry_id=None,  # Strictly NO automatic GL posting in WP-42/43
                     approved_by=actor_id, approved_at=datetime.now(UTC),
                 )
                 mov.calculate_valuation()
+                if cost_status == CostStatus.EXPLICIT_ZERO_COST:
+                    mov.valuation_status = CostStatus.EXPLICIT_ZERO_COST.value
+                elif cost_status == CostStatus.NOT_APPLICABLE:
+                    mov.valuation_status = CostStatus.NOT_APPLICABLE.value
                 db.add(mov)
                 db.flush()
                 movement_ids.append(mov.id)

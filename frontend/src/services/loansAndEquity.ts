@@ -210,6 +210,12 @@ export const LoansAndEquityService = {
       'nexus_equity_cap_table.csv'
     );
   },
+  rejectLoan(businessId: string, loanId: string, reason: string): Promise<LoanFacility> {
+    return apiRequest(`/api/v1/finance/${businessId}/loans/${loanId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
   cancelLoan(businessId: string, loanId: string, reason: string): Promise<LoanFacility> {
     return apiRequest(`/api/v1/finance/${businessId}/loans/${loanId}/cancel`, {
       method: 'POST',

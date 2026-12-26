@@ -993,13 +993,26 @@ class InventoryOpsService:
         before, after, _ = cls._sync_aggregate_inventory(
             db, business_id=business_id, product_id=product_id, warehouse_label=wh.name
         )
+        from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
+
+        prod = db.get(Product, product_id)
+        cost_status = classify_unit_cost(
+            unit_cost,
+            getattr(prod, "cost_applicability", None) if prod else None,
+            product_name=getattr(prod, "name", None) if prod else None,
+        )
+        norm_cost = (
+            _q4(unit_cost)
+            if cost_status in (CostStatus.KNOWN_COST, CostStatus.EXPLICIT_ZERO_COST) and unit_cost is not None
+            else None
+        )
         mov = InventoryMovement(
             business_id=business_id,
             product_id=product_id,
             movement_date=receipt_date,
             movement_type=MovementType.RECEIPT.value,
             quantity=qty,
-            unit_cost=_q4(unit_cost) if unit_cost is not None else None,
+            unit_cost=norm_cost,
             reason_code=MovementReasonCode.PURCHASE_RECEIPT.value,
             stock_before=before,
             stock_after=after,
@@ -1016,13 +1029,17 @@ class InventoryOpsService:
             journal_entry_id=None,
         )
         mov.calculate_valuation()
+        if cost_status == CostStatus.EXPLICIT_ZERO_COST:
+            mov.valuation_status = CostStatus.EXPLICIT_ZERO_COST.value
+        elif cost_status == CostStatus.NOT_APPLICABLE:
+            mov.valuation_status = CostStatus.NOT_APPLICABLE.value
         db.add(mov)
         db.flush()
         cls._add_valuation_layer(
             db, organization_id=organization_id, business_id=business_id,
             warehouse_id=wh.id, location_id=loc.id, product_id=product_id,
             source_type="GRN_RECEIPT", source_id=grn_id, movement_id=mov.id,
-            currency=currency, qty=qty, unit_cost=unit_cost, valuation_date=receipt_date,
+            currency=currency, qty=qty, unit_cost=norm_cost, valuation_date=receipt_date,
         )
         return mov
 

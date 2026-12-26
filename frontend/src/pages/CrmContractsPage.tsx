@@ -419,7 +419,7 @@ export const CrmContractsPage: React.FC<CrmContractsPageProps> = ({
                     <td className="py-2 text-right space-x-1">
                       <button type="button" onClick={() => openCustomer(c)} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px]">Details</button>
                       {canOperate && !c.is_archived && (
-                        <button type="button" onClick={async () => { await CrmApi.archiveCustomer(businessId, c.id); setNotice(`Archived ${c.customer_code}.`); await loadAll(); }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>
+                        <button type="button" onClick={async () => { setError(null); try { await CrmApi.archiveCustomer(businessId, c.id); setNotice(`Archived ${c.customer_code}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to archive customer.'); } }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>
                       )}
                     </td>
                   </tr>
@@ -524,7 +524,7 @@ export const CrmContractsPage: React.FC<CrmContractsPageProps> = ({
                     <td className="py-2 text-right">{l.estimated_value ? formatCrmMoney(l.estimated_value, l.currency) : '—'}</td>
                     <td className="py-2 text-right space-x-1">
                       {canOperate && l.status === 'NEW' && (
-                        <button type="button" onClick={async () => { await CrmApi.updateLeadStatus(businessId, l.id, 'QUALIFIED'); await loadAll(); }} className="rounded bg-emerald-600/80 px-2 py-0.5 text-[11px] text-white">Qualify</button>
+                        <button type="button" onClick={async () => { setError(null); try { await CrmApi.updateLeadStatus(businessId, l.id, 'QUALIFIED'); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to qualify lead.'); } }} className="rounded bg-emerald-600/80 px-2 py-0.5 text-[11px] text-white">Qualify</button>
                       )}
                       {canOperate && l.status === 'QUALIFIED' && (
                         <button type="button" onClick={async () => {
@@ -593,7 +593,7 @@ export const CrmContractsPage: React.FC<CrmContractsPageProps> = ({
                       <div className="text-[11px] text-cyan-300">Wtd: {formatCrmMoney(o.weighted_value, o.currency)} ({o.probability_pct}%)</div>
                       {canOperate && o.stage !== 'WON' && o.stage !== 'LOST' && (
                         <div className="flex flex-wrap gap-1 pt-1">
-                          {stage !== 'WON' && <button type="button" onClick={async () => { await CrmApi.transitionOpportunity(businessId, o.id, { stage: 'WON' }); await loadAll(); }} className="rounded bg-emerald-700/80 px-1.5 py-0.5 text-[10px] text-white">Won</button>}
+                          {stage !== 'WON' && <button type="button" onClick={async () => { setError(null); try { await CrmApi.transitionOpportunity(businessId, o.id, { stage: 'WON' }); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to mark opportunity won.'); } }} className="rounded bg-emerald-700/80 px-1.5 py-0.5 text-[10px] text-white">Won</button>}
                           <button type="button" onClick={() => setReasonModal({ kind: 'lost', id: o.id, label: o.opportunity_code, reason: '' })} className="rounded bg-rose-700/80 px-1.5 py-0.5 text-[10px] text-white">Lost</button>
                         </div>
                       )}
@@ -683,15 +683,15 @@ export const CrmContractsPage: React.FC<CrmContractsPageProps> = ({
                   <p className="text-xs text-slate-400">Status: {selectedContract.status} · Version v{selectedContract.current_version_number} (approved: {selectedContract.approved_version_number ?? 'none'})</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {canOperate && selectedContract.status === 'DRAFT' && <button type="button" onClick={async () => { await CrmApi.contractAction(businessId, selectedContract.id, 'review'); await openContract(selectedContract.id); await loadAll(); }} className="rounded bg-amber-600/80 px-2.5 py-1 text-xs text-white">Review</button>}
-                  {canOperate && (selectedContract.status === 'DRAFT' || selectedContract.status === 'REVIEW') && <button type="button" onClick={async () => { await CrmApi.contractAction(businessId, selectedContract.id, 'submit'); await openContract(selectedContract.id); await loadAll(); }} className="rounded bg-cyan-600 px-2.5 py-1 text-xs text-white">Submit Approval</button>}
+                  {canOperate && selectedContract.status === 'DRAFT' && <button type="button" onClick={async () => { setError(null); try { await CrmApi.contractAction(businessId, selectedContract.id, 'review'); await openContract(selectedContract.id); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to send contract to review.'); } }} className="rounded bg-amber-600/80 px-2.5 py-1 text-xs text-white">Review</button>}
+                  {canOperate && (selectedContract.status === 'DRAFT' || selectedContract.status === 'REVIEW') && <button type="button" onClick={async () => { setError(null); try { await CrmApi.contractAction(businessId, selectedContract.id, 'submit'); await openContract(selectedContract.id); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit contract for approval.'); } }} className="rounded bg-cyan-600 px-2.5 py-1 text-xs text-white">Submit Approval</button>}
                   {canOperate && selectedContract.status === 'PENDING_APPROVAL' && (
                     <>
                       <button type="button" onClick={async () => { setError(null); try { await CrmApi.contractAction(businessId, selectedContract.id, 'approve', {}); setNotice('Approved.'); await openContract(selectedContract.id); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2.5 py-1 text-xs text-white">Approve</button>
                       <button type="button" onClick={() => setReasonModal({ kind: 'reject', id: selectedContract.id, label: selectedContract.contract_number, reason: '' })} className="rounded bg-rose-700 px-2.5 py-1 text-xs text-white">Reject</button>
                     </>
                   )}
-                  {canOperate && selectedContract.status === 'APPROVED' && <button type="button" onClick={async () => { await CrmApi.contractAction(businessId, selectedContract.id, 'activate'); setNotice('Contract activated.'); await openContract(selectedContract.id); await loadAll(); }} className="rounded bg-emerald-600 px-2.5 py-1 text-xs text-white">Activate</button>}
+                  {canOperate && selectedContract.status === 'APPROVED' && <button type="button" onClick={async () => { setError(null); try { await CrmApi.contractAction(businessId, selectedContract.id, 'activate'); setNotice('Contract activated.'); await openContract(selectedContract.id); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to activate contract.'); } }} className="rounded bg-emerald-600 px-2.5 py-1 text-xs text-white">Activate</button>}
                   {canOperate && (selectedContract.status === 'APPROVED' || selectedContract.status === 'ACTIVE') && (
                     <button type="button" onClick={() => setReviseModal({ id: selectedContract.id, value: selectedContract.contract_value, summary: '' })} className="rounded border border-cyan-500/40 px-2.5 py-1 text-xs text-cyan-200">New Revision</button>
                   )}

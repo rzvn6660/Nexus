@@ -54,7 +54,7 @@ export const LoansAndEquityWorkspace: React.FC<LoansAndEquityWorkspaceProps> = (
   const [accounts, setAccounts] = useState<CoaAccountOption[]>([]);
   const [preview, setPreview] = useState<JournalPreview | null>(null);
   const [reasonModal, setReasonModal] = useState<{
-    kind: 'cancel_loan' | 'reject_loan_tx' | 'reject_equity_tx';
+    kind: 'cancel_loan' | 'reject_loan' | 'reject_loan_tx' | 'reject_equity_tx';
     id: string;
     label: string;
     reason: string;
@@ -309,6 +309,9 @@ export const LoansAndEquityWorkspace: React.FC<LoansAndEquityWorkspaceProps> = (
       if (reasonModal.kind === 'cancel_loan') {
         await LoansAndEquityService.cancelLoan(businessId, reasonModal.id, reasonModal.reason.trim());
         setNotice(`Cancelled loan facility ${reasonModal.label}.`);
+      } else if (reasonModal.kind === 'reject_loan') {
+        await LoansAndEquityService.rejectLoan(businessId, reasonModal.id, reasonModal.reason.trim());
+        setNotice(`Rejected loan facility ${reasonModal.label}.`);
       } else if (reasonModal.kind === 'reject_loan_tx') {
         await LoansAndEquityService.rejectLoanTx(businessId, reasonModal.id, reasonModal.reason.trim());
         setNotice(`Rejected loan transaction (${reasonModal.label}).`);
@@ -686,7 +689,19 @@ export const LoansAndEquityWorkspace: React.FC<LoansAndEquityWorkspaceProps> = (
                         <td className="py-2 text-right">{formatMoneyWithCurrency(ln.principal_amount, ln.currency)}</td>
                         <td className="py-2 text-right">{formatMoneyWithCurrency(ln.outstanding_principal, ln.currency)}</td>
                         <td className="py-2 text-right">{formatRatePercent(ln.annual_interest_rate)}</td>
-                        <td className="py-2 font-mono text-[11px]">{ln.status}</td>
+                        <td
+                          className={`py-2 font-mono text-[11px] ${
+                            ln.status === 'REJECTED'
+                              ? 'text-rose-300'
+                              : ln.status === 'CANCELLED'
+                                ? 'text-slate-400'
+                                : ln.status === 'ACTIVE'
+                                  ? 'text-emerald-300'
+                                  : ''
+                          }`}
+                        >
+                          {ln.status}
+                        </td>
                         <td className="py-2 text-right space-x-1">
                           <button
                             type="button"
@@ -705,13 +720,29 @@ export const LoansAndEquityWorkspace: React.FC<LoansAndEquityWorkspaceProps> = (
                             </button>
                           )}
                           {canOperate && ln.status === 'PENDING_APPROVAL' && (
-                            <button
-                              type="button"
-                              onClick={() => handleLoanAction('approve', ln.id)}
-                              className="rounded bg-emerald-600/80 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-500"
-                            >
-                              Approve
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleLoanAction('approve', ln.id)}
+                                className="rounded bg-emerald-600/80 px-2 py-0.5 text-[11px] text-white hover:bg-emerald-500"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReasonModal({
+                                    kind: 'reject_loan',
+                                    id: ln.id,
+                                    label: ln.facility_code,
+                                    reason: '',
+                                  })
+                                }
+                                className="rounded bg-amber-700/80 px-2 py-0.5 text-[11px] text-white hover:bg-amber-600"
+                              >
+                                Reject
+                              </button>
+                            </>
                           )}
                           {canOperate && (ln.status === 'DRAFT' || ln.status === 'PENDING_APPROVAL') && (
                             <button
@@ -1284,7 +1315,11 @@ export const LoansAndEquityWorkspace: React.FC<LoansAndEquityWorkspaceProps> = (
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-100">
-                {reasonModal.kind === 'cancel_loan' ? 'Cancel Loan Facility' : 'Reject Transaction'}
+                {reasonModal.kind === 'cancel_loan'
+                  ? 'Cancel Loan Facility'
+                  : reasonModal.kind === 'reject_loan'
+                    ? 'Reject Loan Facility'
+                    : 'Reject Transaction'}
               </h4>
               <button type="button" onClick={() => setReasonModal(null)} className="text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
@@ -1293,6 +1328,14 @@ export const LoansAndEquityWorkspace: React.FC<LoansAndEquityWorkspaceProps> = (
             <p className="text-xs text-slate-400">
               Provide an audit rationale for <span className="font-mono text-slate-200">{reasonModal.label}</span>.
             </p>
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-2.5 py-1.5 text-xs text-rose-200"
+              >
+                {error}
+              </div>
+            )}
             <textarea
               rows={3}
               required

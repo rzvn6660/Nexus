@@ -1517,6 +1517,7 @@ class ApprovalEngineService:
         actor_id: str,
         actor_role: str,
         comment: str | None = None,
+        skip_source_sync: bool = False,
     ) -> ApprovalInstance:
         inst = _lock_instance(db, business_id, instance_id)
         if inst.status != ApprovalInstanceStatus.PENDING.value:
@@ -1541,6 +1542,19 @@ class ApprovalEngineService:
             event_category="APPROVAL_WITHDRAW", target_entity="ApprovalInstance", target_id=inst.id,
             change_summary={"entity_ref": inst.entity_ref}, rationale=comment,
         )
+        if not skip_source_sync:
+            from app.services.approval_module_bridge import apply_universal_decision_to_source_record
+
+            apply_universal_decision_to_source_record(
+                db,
+                inst=inst,
+                final_action="return",
+                actor_id=actor_id,
+                actor_role=actor_role,
+                reason=comment or f"Withdrawn via universal approval {inst.entity_ref}; returned to editable state.",
+            )
+        db.flush()
+        db.refresh(inst)
         return inst
 
     @classmethod
@@ -1800,6 +1814,16 @@ class ApprovalEngineService:
                 db, business_id=business_id, actor_id=actor_id, actor_role=actor_role,
                 event_category="APPROVAL_EXPIRE", target_entity="ApprovalInstance", target_id=locked.id,
                 change_summary={"entity_ref": locked.entity_ref, "previous_state": prev},
+            )
+            from app.services.approval_module_bridge import apply_universal_decision_to_source_record
+
+            apply_universal_decision_to_source_record(
+                db,
+                inst=locked,
+                final_action="return",
+                actor_id=actor_id,
+                actor_role=actor_role,
+                reason=f"Approval request {locked.entity_ref} expired; returned to editable state.",
             )
             ids.append(locked.id)
         db.flush()

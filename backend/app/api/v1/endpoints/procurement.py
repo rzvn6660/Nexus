@@ -30,6 +30,7 @@ from app.schemas.procurement import (
     LinkBillIn,
     PoCreateIn,
     PoReviseIn,
+    PrConvertToPoIn,
     ProcurementBiSummaryOut,
     ProcurementGrnIn,
     PurchaseRequestCreateIn,
@@ -475,6 +476,38 @@ def cancel_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthC
         pr = ProcurementService.transition_pr(db, business_id=ctx.business.id, pr_id=pr_id, action="cancel", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
         return _ser_pr(pr)
+    except Exception as exc:
+        db.rollback()
+        raise _err(exc) from exc
+
+
+@router.post("/{business_id}/purchase-requests/{pr_id}/convert-to-po", status_code=status.HTTP_201_CREATED)
+def convert_pr_to_po(
+    business_id: str,
+    pr_id: str,
+    payload: PrConvertToPoIn,
+    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        po = ProcurementService.convert_pr_to_po(
+            db,
+            organization_id=ctx.organization_id,
+            business_id=ctx.business.id,
+            pr_id=pr_id,
+            actor_id=ctx.user.id,
+            actor_role=ctx.role,
+            po_number=payload.po_number,
+            supplier_id=payload.supplier_id,
+            quotation_id=payload.quotation_id,
+            order_date=payload.order_date,
+            expected_date=payload.expected_date,
+            payment_terms=payload.payment_terms,
+            delivery_address=payload.delivery_address,
+            notes=payload.notes,
+        )
+        db.commit()
+        return po
     except Exception as exc:
         db.rollback()
         raise _err(exc) from exc

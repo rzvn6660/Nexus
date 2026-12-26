@@ -51,6 +51,7 @@ from app.schemas.loans_and_equity import (
 )
 from app.services.finance.ledger_service import LedgerService
 from app.services.finance.maker_checker_service import (
+    MakerCheckerViolationError,
     record_financial_audit_event,
 )
 
@@ -416,6 +417,59 @@ class LoansAndEquityService:
                 "status": loan.status,
                 "is_self_approved": is_self,
             },
+        )
+        db.flush()
+        return loan
+
+    @classmethod
+    def reject_loan_facility(
+        cls,
+        db: Session,
+        *,
+        business_id: str,
+        loan_id: str,
+        actor_id: str,
+        actor_role: str,
+        reason: str,
+        _from_universal_engine: bool = False,
+    ) -> LoanFacility:
+        clean_reason = (reason or "").strip()
+        if len(clean_reason) < 3:
+            raise LoansEquityError("Rejection reason must be at least 3 characters.")
+        loan = cls.get_loan(db, business_id, loan_id, for_update=True)
+        if loan.status != LoanFacilityStatus.PENDING_APPROVAL.value:
+            raise LoansEquityError(
+                f"Only PENDING_APPROVAL loan facilities can be rejected (got '{loan.status}')."
+            )
+        if not _from_universal_engine:
+            from app.services.approval_module_bridge import sync_module_negative_decision
+
+            synced_id = sync_module_negative_decision(
+                db,
+                business_id=business_id,
+                entity_type="LOAN_REQUEST",
+                entity_id=loan.id,
+                action="reject",
+                actor_id=actor_id,
+                actor_role=actor_role,
+                reason=clean_reason,
+                error_cls=LoansEquityError,
+            )
+            if synced_id is None and loan.created_by and loan.created_by == actor_id:
+                raise MakerCheckerViolationError(
+                    "Maker cannot reject their own loan facility; cancel or use another approver."
+                )
+        loan.status = LoanFacilityStatus.REJECTED.value
+        record_financial_audit_event(
+            db,
+            business_id=business_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            event_category="LOAN_REJECTED",
+            target_entity="LoanFacility",
+            target_id=loan.id,
+            change_summary={"facility_code": loan.facility_code, "status": loan.status},
+            rationale=clean_reason,
         )
         db.flush()
         return loan

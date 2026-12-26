@@ -1,27 +1,67 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AppShell } from './components/layout/AppShell';
-import { OverviewPage } from './pages/OverviewPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { InvestigationsPage } from './pages/InvestigationsPage';
-import { ForecastsPage } from './pages/ForecastsPage';
-import { AskNexusPage } from './pages/AskNexusPage';
-import { DataPage } from './pages/DataPage';
-import { KnowledgePage } from './pages/KnowledgePage';
-import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { AcceptInvitationPage } from './pages/AcceptInvitationPage';
-import { SignupPage } from './pages/SignupPage';
 import { LandingPage } from './pages/LandingPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { BusinessSettingsPage } from './pages/BusinessSettingsPage';
-import { ConnectorsPage } from './pages/ConnectorsPage';
-import { RetentionPage } from './pages/RetentionPage';
-import { PulsePage } from './pages/PulsePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AnalystStudioPage } from './pages/AnalystStudioPage';
-import { FinanceBrainPage } from './pages/FinanceBrainPage';
+const OverviewPage = React.lazy(() =>
+  import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage }))
+);
+const AnalyticsPage = React.lazy(() =>
+  import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
+);
+const InvestigationsPage = React.lazy(() =>
+  import('./pages/InvestigationsPage').then((m) => ({ default: m.InvestigationsPage }))
+);
+const ForecastsPage = React.lazy(() =>
+  import('./pages/ForecastsPage').then((m) => ({ default: m.ForecastsPage }))
+);
+const AskNexusPage = React.lazy(() =>
+  import('./pages/AskNexusPage').then((m) => ({ default: m.AskNexusPage }))
+);
+const DataPage = React.lazy(() =>
+  import('./pages/DataPage').then((m) => ({ default: m.DataPage }))
+);
+const KnowledgePage = React.lazy(() =>
+  import('./pages/KnowledgePage').then((m) => ({ default: m.KnowledgePage }))
+);
+const HistoryPage = React.lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const ForgotPasswordPage = React.lazy(() =>
+  import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const ResetPasswordPage = React.lazy(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const AcceptInvitationPage = React.lazy(() =>
+  import('./pages/AcceptInvitationPage').then((m) => ({ default: m.AcceptInvitationPage }))
+);
+const SignupPage = React.lazy(() =>
+  import('./pages/SignupPage').then((m) => ({ default: m.SignupPage }))
+);
+const OnboardingPage = React.lazy(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage }))
+);
+const BusinessSettingsPage = React.lazy(() =>
+  import('./pages/BusinessSettingsPage').then((m) => ({ default: m.BusinessSettingsPage }))
+);
+const ConnectorsPage = React.lazy(() =>
+  import('./pages/ConnectorsPage').then((m) => ({ default: m.ConnectorsPage }))
+);
+const RetentionPage = React.lazy(() =>
+  import('./pages/RetentionPage').then((m) => ({ default: m.RetentionPage }))
+);
+const PulsePage = React.lazy(() =>
+  import('./pages/PulsePage').then((m) => ({ default: m.PulsePage }))
+);
+const SettingsPage = React.lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const AnalystStudioPage = React.lazy(() =>
+  import('./pages/AnalystStudioPage').then((m) => ({ default: m.AnalystStudioPage }))
+);
+const FinanceBrainPage = React.lazy(() =>
+  import('./pages/FinanceBrainPage').then((m) => ({ default: m.FinanceBrainPage }))
+);
 const CrmContractsPage = React.lazy(() =>
   import('./pages/CrmContractsPage').then((m) => ({ default: m.CrmContractsPage }))
 );
@@ -201,13 +241,21 @@ export const App: React.FC = () => {
   };
 
   // Auth Perimeter: Unauthenticated users are gated from workspace routes
+  const routeFallback = (
+    <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
+      Loading workspace...
+    </div>
+  );
+
   if (!isAuthenticated) {
     if (currentRoute === '/signup') {
       return (
-        <SignupPage
-          onNavigate={handleNavigate}
-          onSignupSuccess={handleAuthSuccess}
-        />
+        <React.Suspense fallback={routeFallback}>
+          <SignupPage
+            onNavigate={handleNavigate}
+            onSignupSuccess={handleAuthSuccess}
+          />
+        </React.Suspense>
       );
     }
     if (currentRoute === '/login') {
@@ -219,13 +267,25 @@ export const App: React.FC = () => {
       );
     }
     if (currentRoute === '/forgot-password') {
-      return <ForgotPasswordPage onNavigate={handleNavigate} />;
+      return (
+        <React.Suspense fallback={routeFallback}>
+          <ForgotPasswordPage onNavigate={handleNavigate} />
+        </React.Suspense>
+      );
     }
     if (currentRoute === '/reset-password') {
-      return <ResetPasswordPage onNavigate={handleNavigate} />;
+      return (
+        <React.Suspense fallback={routeFallback}>
+          <ResetPasswordPage onNavigate={handleNavigate} />
+        </React.Suspense>
+      );
     }
     if (currentRoute === '/accept-invitation') {
-      return <AcceptInvitationPage isAuthenticated={false} onNavigate={handleNavigate} />;
+      return (
+        <React.Suspense fallback={routeFallback}>
+          <AcceptInvitationPage isAuthenticated={false} onNavigate={handleNavigate} />
+        </React.Suspense>
+      );
     }
     return (
       <LandingPage
@@ -248,10 +308,12 @@ export const App: React.FC = () => {
   // Standalone registration and authentication viewable directly via route
   if (currentRoute === '/signup') {
     return (
-      <SignupPage
-        onNavigate={handleNavigate}
-        onSignupSuccess={handleAuthSuccess}
-      />
+      <React.Suspense fallback={routeFallback}>
+        <SignupPage
+          onNavigate={handleNavigate}
+          onSignupSuccess={handleAuthSuccess}
+        />
+      </React.Suspense>
     );
   }
 
@@ -264,33 +326,45 @@ export const App: React.FC = () => {
     );
   }
   if (currentRoute === '/forgot-password') {
-    return <ForgotPasswordPage onNavigate={handleNavigate} />;
+    return (
+      <React.Suspense fallback={routeFallback}>
+        <ForgotPasswordPage onNavigate={handleNavigate} />
+      </React.Suspense>
+    );
   }
   if (currentRoute === '/reset-password') {
-    return <ResetPasswordPage onNavigate={handleNavigate} />;
+    return (
+      <React.Suspense fallback={routeFallback}>
+        <ResetPasswordPage onNavigate={handleNavigate} />
+      </React.Suspense>
+    );
   }
   if (currentRoute === '/accept-invitation') {
     return (
-      <AcceptInvitationPage
-        isAuthenticated={true}
-        onNavigate={handleNavigate}
-        onAccepted={(orgId) => {
-          AuthService.setActiveOrgId(orgId);
-          setActiveOrgIdState(orgId);
-          loadProfile();
-        }}
-      />
+      <React.Suspense fallback={routeFallback}>
+        <AcceptInvitationPage
+          isAuthenticated={true}
+          onNavigate={handleNavigate}
+          onAccepted={(orgId) => {
+            AuthService.setActiveOrgId(orgId);
+            setActiveOrgIdState(orgId);
+            loadProfile();
+          }}
+        />
+      </React.Suspense>
     );
   }
 
   // Full-screen focused onboarding flow
   if (currentRoute === '/onboarding') {
     return (
-      <OnboardingPage
-        key={activeBiz?.id || resolvedBizId || 'default'}
-        onNavigate={handleNavigate}
-        onComplete={() => handleNavigate('/')}
-      />
+      <React.Suspense fallback={routeFallback}>
+        <OnboardingPage
+          key={activeBiz?.id || resolvedBizId || 'default'}
+          onNavigate={handleNavigate}
+          onComplete={() => handleNavigate('/')}
+        />
+      </React.Suspense>
     );
   }
 
@@ -363,101 +437,21 @@ export const App: React.FC = () => {
           />
         );
       case '/crm':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading CRM & Contracts workspace...
-              </div>
-            }
-          >
-            <CrmContractsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <CrmContractsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/procurement':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading Procurement workspace...
-              </div>
-            }
-          >
-            <ProcurementPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <ProcurementPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/inventory':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading Multi-Warehouse Inventory workspace...
-              </div>
-            }
-          >
-            <MultiWarehouseInventoryPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <MultiWarehouseInventoryPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/hr':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading HR & Payroll workspace...
-              </div>
-            }
-          >
-            <HrPayrollPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <HrPayrollPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/projects':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading Projects & Timesheets workspace...
-              </div>
-            }
-          >
-            <ProjectsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <ProjectsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/intelligence':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading Executive BI workspace...
-              </div>
-            }
-          >
-            <ExecutiveBiPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <ExecutiveBiPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/approvals':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading Universal Approvals workspace...
-              </div>
-            }
-          >
-            <ApprovalsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <ApprovalsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/notifications':
-        return (
-          <React.Suspense
-            fallback={
-              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
-                Loading Notifications workspace...
-              </div>
-            }
-          >
-            <NotificationsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
-          </React.Suspense>
-        );
+        return <NotificationsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />;
       case '/settings':
         return <SettingsPage onNavigate={handleNavigate} />;
       case '/analyst-studio':
@@ -492,7 +486,9 @@ export const App: React.FC = () => {
       onSwitchOrganization={handleSwitchOrganization}
     >
       <ErrorBoundary key={activeBiz?.id || resolvedBizId || 'default'} fallbackTitle="NEXUS Workspace Diagnostic">
-        {renderActivePage()}
+        <React.Suspense fallback={routeFallback}>
+          {renderActivePage()}
+        </React.Suspense>
       </ErrorBoundary>
     </AppShell>
   );

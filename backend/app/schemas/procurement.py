@@ -180,6 +180,17 @@ class PoCreateIn(BaseModel):
     _currency = field_validator("currency")(_norm_cur)
 
 
+class PrConvertToPoIn(BaseModel):
+    po_number: str = Field(..., min_length=1, max_length=64)
+    supplier_id: str | None = None
+    quotation_id: str | None = None
+    order_date: date | None = None
+    expected_date: date | None = None
+    payment_terms: str = Field(default="NET_30", max_length=32)
+    delivery_address: str | None = None
+    notes: str | None = None
+
+
 class PoReviseIn(BaseModel):
     delivery_address: str | None = None
     payment_terms: str | None = None

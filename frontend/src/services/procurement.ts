@@ -29,6 +29,7 @@ export interface ProcPurchaseRequest {
   currency: string;
   estimated_total: string;
   status: string;
+  suggested_supplier_id?: string | null;
   converted_po_id: string | null;
   rejection_reason: string | null;
   return_reason: string | null;
@@ -105,6 +106,8 @@ export const ProcApi = {
     apiRequest(`/api/v1/procurement/${bizId}/purchase-requests`, { method: 'POST', body: JSON.stringify(payload) }),
   prAction: (bizId: string, id: string, action: 'submit' | 'review' | 'approve' | 'reject' | 'return' | 'cancel', body?: Record<string, unknown>): Promise<ProcPurchaseRequest> =>
     apiRequest(`/api/v1/procurement/${bizId}/purchase-requests/${id}/${action}`, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
+  convertPrToPo: (bizId: string, prId: string, payload: { po_number: string; supplier_id?: string | null; payment_terms?: string; notes?: string }): Promise<ProcPo> =>
+    apiRequest(`/api/v1/procurement/${bizId}/purchase-requests/${prId}/convert-to-po`, { method: 'POST', body: JSON.stringify(payload) }),
   listQuotations: (bizId: string, prId?: string): Promise<ProcQuotation[]> =>
     apiRequest(`/api/v1/procurement/${bizId}/quotations${prId ? `?purchase_request_id=${encodeURIComponent(prId)}` : ''}`),
   compareQuotations: (bizId: string, prId: string): Promise<{ auto_selected: boolean; single_currency: boolean; lowest_price_quotation_id: string | null; fastest_lead_time_quotation_id: string | null; quotations: ProcQuotation[] }> =>

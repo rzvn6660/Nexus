@@ -61,6 +61,7 @@ class LoanFacilityStatus(str, Enum):
     PENDING_APPROVAL = "PENDING_APPROVAL"
     ACTIVE = "ACTIVE"
     PAID_OFF = "PAID_OFF"
+    REJECTED = "REJECTED"
     CANCELLED = "CANCELLED"
 
 

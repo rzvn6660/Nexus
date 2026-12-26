@@ -465,7 +465,7 @@ export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizPr
                       {tr.lines.map((l) => `${prodSku(l.product_id)}: req ${formatQty(l.quantity_requested)}, disp ${formatQty(l.quantity_dispatched)}, recv ${formatQty(l.quantity_received)}`).join(' | ')}
                     </td>
                     <td className="py-2 text-right space-x-1">
-                      {canOperate && tr.status === 'DRAFT' && <button type="button" onClick={async () => { await InventoryOpsApi.transferAction(businessId, tr.id, 'submit'); await loadAll(); }} className="rounded bg-amber-600 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canOperate && tr.status === 'DRAFT' && <button type="button" onClick={async () => { setError(null); try { await InventoryOpsApi.transferAction(businessId, tr.id, 'submit'); setNotice(`Submitted ${tr.transfer_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit transfer.'); } }} className="rounded bg-amber-600 px-2 py-0.5 text-[11px] text-white">Submit</button>}
                       {canOperate && tr.status === 'SUBMITTED' && (
                         <>
                           <button type="button" onClick={async () => { setError(null); try { await InventoryOpsApi.transferAction(businessId, tr.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>
@@ -525,8 +525,8 @@ export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizPr
                     <td className="py-2 text-right space-x-1">
                       {canOperate && ['ACTIVE', 'PARTIAL'].includes(r.status) && (
                         <>
-                          <button type="button" onClick={async () => { await InventoryOpsApi.consumeReservation(businessId, r.id, { quantity: r.remaining_qty, movement_date: today }); await loadAll(); }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Consume</button>
-                          <button type="button" onClick={async () => { await InventoryOpsApi.releaseReservation(businessId, r.id); await loadAll(); }} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px] text-slate-300">Release</button>
+                          <button type="button" onClick={async () => { setError(null); try { await InventoryOpsApi.consumeReservation(businessId, r.id, { quantity: r.remaining_qty, movement_date: today }); setNotice(`Consumed ${r.reservation_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to consume reservation.'); } }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Consume</button>
+                          <button type="button" onClick={async () => { setError(null); try { await InventoryOpsApi.releaseReservation(businessId, r.id); setNotice(`Released ${r.reservation_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to release reservation.'); } }} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px] text-slate-300">Release</button>
                         </>
                       )}
                     </td>
@@ -574,7 +574,7 @@ export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizPr
                     <td className="py-2 font-mono text-[11px]">{c.status}</td>
                     <td className="py-2 text-[11px] text-slate-300">{c.lines.map((l) => `${prodSku(l.product_id)}: exp ${formatQty(l.expected_qty)} / cnt ${formatQty(l.counted_qty)} (var ${formatQty(l.variance_qty)})`).join(' | ')}</td>
                     <td className="py-2 text-right space-x-1">
-                      {canOperate && ['DRAFT', 'IN_PROGRESS'].includes(c.status) && <button type="button" onClick={async () => { await InventoryOpsApi.countAction(businessId, c.id, 'submit'); await loadAll(); }} className="rounded bg-amber-600 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canOperate && ['DRAFT', 'IN_PROGRESS'].includes(c.status) && <button type="button" onClick={async () => { setError(null); try { await InventoryOpsApi.countAction(businessId, c.id, 'submit'); setNotice(`Submitted count ${c.count_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit stock count.'); } }} className="rounded bg-amber-600 px-2 py-0.5 text-[11px] text-white">Submit</button>}
                       {canOperate && c.status === 'SUBMITTED' && (
                         <>
                           <button type="button" onClick={async () => { setError(null); try { await InventoryOpsApi.countAction(businessId, c.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>

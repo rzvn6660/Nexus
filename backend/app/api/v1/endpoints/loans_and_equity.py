@@ -306,6 +306,31 @@ def approve_loan(
         raise _handle_error(exc) from exc
 
 
+@router.post("/{business_id}/loans/{loan_id}/reject", response_model=LoanFacilityOut)
+def reject_loan(
+    business_id: str,
+    loan_id: str,
+    payload: RejectActionIn,
+    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> LoanFacilityOut:
+    try:
+        loan = LoansAndEquityService.reject_loan_facility(
+            db,
+            business_id=ctx.business.id,
+            loan_id=loan_id,
+            actor_id=ctx.user.id,
+            actor_role=ctx.role,
+            reason=payload.reason,
+        )
+        db.commit()
+        db.refresh(loan)
+        return LoanFacilityOut.model_validate(loan)
+    except Exception as exc:
+        db.rollback()
+        raise _handle_error(exc) from exc
+
+
 @router.post("/{business_id}/loans/{loan_id}/cancel", response_model=LoanFacilityOut)
 def cancel_loan(
     business_id: str,

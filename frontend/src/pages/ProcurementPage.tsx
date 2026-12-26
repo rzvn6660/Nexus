@@ -62,6 +62,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
   const [poForm, setPoForm] = useState({ num: '', supplierId: '', prId: '', quoteId: '', desc: '', qty: '1', price: '', currency: 'AED' });
   const [grnForm, setGrnForm] = useState({ num: '', poLineId: '', qty: '', warehouse: 'Main Warehouse', warehouseId: '' });
   const [reasonModal, setReasonModal] = useState<{ kind: 'pr_reject' | 'pr_return' | 'pr_cancel' | 'po_reject' | 'po_cancel' | 'qt_select'; id: string; label: string; reason: string } | null>(null);
+  const [convertModal, setConvertModal] = useState<{ prId: string; prNum: string; poNum: string; supplierId: string } | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!businessId) return;
@@ -251,7 +252,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2">{s.category}</td>
                     <td className="py-2 font-mono">{maskBankDisplay(s.bank_account_last4)}</td>
                     <td className="py-2 font-mono text-[11px]">{s.lifecycle_status}</td>
-                    <td className="py-2 text-right">{canOperate && !s.is_archived && <button type="button" onClick={async () => { await ProcApi.archiveSupplier(businessId, s.id); await loadAll(); }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>}</td>
+                    <td className="py-2 text-right">{canOperate && !s.is_archived && <button type="button" onClick={async () => { setError(null); try { await ProcApi.archiveSupplier(businessId, s.id); setNotice(`Archived ${s.supplier_code}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to archive supplier.'); } }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -298,7 +299,16 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2 text-right">{formatProcMoney(p.estimated_total, p.currency)}</td>
                     <td className="py-2 font-mono text-[11px]">{p.status}</td>
                     <td className="py-2 text-right space-x-1">
-                      {canOperate && (p.status === 'DRAFT' || p.status === 'RETURNED') && <button type="button" onClick={async () => { await ProcApi.prAction(businessId, p.id, 'submit'); await loadAll(); }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canOperate && (p.status === 'DRAFT' || p.status === 'RETURNED') && <button type="button" onClick={async () => { setError(null); try { await ProcApi.prAction(businessId, p.id, 'submit'); setNotice(`Submitted ${p.request_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PR.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canOperate && p.status === 'APPROVED' && (
+                        <button
+                          type="button"
+                          onClick={() => setConvertModal({ prId: p.id, prNum: p.request_number, poNum: `PO-${p.request_number}`, supplierId: p.suggested_supplier_id || suppliers[0]?.id || '' })}
+                          className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white"
+                        >
+                          Convert to PO
+                        </button>
+                      )}
                       {canOperate && (p.status === 'SUBMITTED' || p.status === 'UNDER_REVIEW') && (
                         <>
                           <button type="button" onClick={async () => { setError(null); try { await ProcApi.prAction(businessId, p.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>
@@ -403,9 +413,9 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2 font-mono text-[11px]">{po.workflow_status}</td>
                     <td className="py-2 text-right space-x-1">
                       <button type="button" onClick={() => setSelectedPo(po)} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px]">Manage</button>
-                      {canOperate && po.workflow_status === 'DRAFT' && <button type="button" onClick={async () => { await ProcApi.poAction(businessId, po.id, 'submit'); await loadAll(); }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canOperate && po.workflow_status === 'DRAFT' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'submit'); setNotice(`Submitted ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PO.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
                       {canOperate && po.workflow_status === 'PENDING_APPROVAL' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>}
-                      {canOperate && po.workflow_status === 'APPROVED' && <button type="button" onClick={async () => { await ProcApi.poAction(businessId, po.id, 'issue'); await loadAll(); }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Issue</button>}
+                      {canOperate && po.workflow_status === 'APPROVED' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'issue'); setNotice(`Issued ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to issue PO.'); } }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Issue</button>}
                     </td>
                   </tr>
                 ))}
@@ -467,6 +477,52 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {convertModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              try {
+                const po = await ProcApi.convertPrToPo(businessId, convertModal.prId, {
+                  po_number: convertModal.poNum,
+                  supplier_id: convertModal.supplierId || null,
+                });
+                setNotice(`Converted ${convertModal.prNum} to draft PO ${po.po_number} (zero GL postings).`);
+                setConvertModal(null);
+                setTab('orders');
+                await loadAll();
+              } catch (err: any) {
+                setError(err?.data?.detail || err?.message || 'Failed to convert PR to PO.');
+              }
+            }}
+            className="w-full max-w-md space-y-3 rounded-xl border border-surface-elevated bg-surface p-5 text-xs"
+          >
+            <h4 className="text-sm font-bold text-slate-100">Convert {convertModal.prNum} to Purchase Order</h4>
+            {error && (
+              <div role="alert" className="rounded border border-rose-500/40 bg-rose-950/50 px-2.5 py-1.5 text-xs text-rose-200">
+                {error}
+              </div>
+            )}
+            <label className="block text-slate-300">
+              PO Number
+              <input required value={convertModal.poNum} onChange={(e) => setConvertModal({ ...convertModal, poNum: e.target.value })} className="mt-1 w-full rounded border border-surface-elevated bg-slate-900/60 px-2.5 py-1.5 font-mono text-slate-100" />
+            </label>
+            <label className="block text-slate-300">
+              Supplier
+              <select required value={convertModal.supplierId} onChange={(e) => setConvertModal({ ...convertModal, supplierId: e.target.value })} className="mt-1 w-full rounded border border-surface-elevated bg-slate-900/60 px-2.5 py-1.5 text-slate-100">
+                <option value="">Select supplier...</option>
+                {suppliers.filter((s) => !s.is_archived).map((s) => <option key={s.id} value={s.id}>{s.supplier_code} — {s.supplier_name}</option>)}
+              </select>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setConvertModal(null)} className="rounded border border-surface-elevated px-3 py-1 text-slate-300">Cancel</button>
+              <button type="submit" className="rounded bg-cyan-600 px-3 py-1 font-semibold text-white">Create Draft PO</button>
+            </div>
+          </form>
         </div>
       )}
 

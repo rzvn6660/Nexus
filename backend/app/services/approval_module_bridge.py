@@ -593,7 +593,10 @@ def apply_universal_decision_to_source_record(
             if act == "approve" and loan.status == LoanFacilityStatus.PENDING_APPROVAL.value:
                 LoansAndEquityService.approve_loan_facility(db, business_id=biz_id, loan_id=eid, actor_id=actor_id, actor_role=actor_role, _from_universal_engine=True, _universal_is_self_approved=is_self)
                 return True
-            if act in ("reject", "cancel") and loan.status in (LoanFacilityStatus.DRAFT.value, LoanFacilityStatus.PENDING_APPROVAL.value):
+            if act == "reject" and loan.status == LoanFacilityStatus.PENDING_APPROVAL.value:
+                LoansAndEquityService.reject_loan_facility(db, business_id=biz_id, loan_id=eid, actor_id=actor_id, actor_role=actor_role, reason=note, _from_universal_engine=True)
+                return True
+            if act == "cancel" and loan.status in (LoanFacilityStatus.DRAFT.value, LoanFacilityStatus.PENDING_APPROVAL.value):
                 LoansAndEquityService.cancel_loan_facility(db, business_id=biz_id, loan_id=eid, actor_id=actor_id, actor_role=actor_role, reason=note, _from_universal_engine=True)
                 return True
             if act == "return" and loan.status == LoanFacilityStatus.PENDING_APPROVAL.value:
@@ -731,8 +734,10 @@ def apply_universal_decision_to_source_record(
                 HrService.transition_payroll_run(db, business_id=biz_id, run_id=eid, action="approve", actor_id=actor_id, actor_role=actor_role, _from_universal_engine=True, _universal_is_self_approved=is_self)
                 return True
             if act in ("reject", "return", "cancel"):
-                # Return payroll run back to CALCULATED (non-GL, non-paid) so it must be re-reviewed.
+                # Return payroll run back to CALCULATED (non-GL, non-paid) and clear prior review metadata so re-review is required.
                 run.status = PayrollRunStatus.CALCULATED.value
+                run.reviewed_by = None
+                run.reviewed_at = None
                 run.gl_posted = False
                 run.payment_executed = False
                 for ps in run.payslips:
