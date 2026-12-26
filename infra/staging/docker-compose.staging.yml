@@ -125,6 +125,7 @@ services:
       - "AUTH_JWT_SECRET=${AUTH_JWT_SECRET:?Operational Error - AUTH_JWT_SECRET must be provided in staging environment}"
       - API_KEY_ENABLED=${API_KEY_ENABLED:-false}
       - API_KEY=${API_KEY:-}
+      - CONTINUOUS_SCHEDULER_ENABLED=false
       - CONTINUOUS_SCHEDULER_AUTOSTART=false
       - SMTP_HOST=nexus_mailpit_local
       - SMTP_PORT=1025
