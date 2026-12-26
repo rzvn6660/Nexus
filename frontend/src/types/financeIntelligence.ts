@@ -303,6 +303,12 @@ export interface ScenarioComparisonReport {
   sensitivity_analysis?: SensitivityMatrixResult;
 }
 
+export type InventoryCostStatus =
+  | 'KNOWN_COST'
+  | 'UNKNOWN_COST'
+  | 'EXPLICIT_ZERO_COST'
+  | 'NOT_APPLICABLE';
+
 export interface ProductEconomicsItem {
   product_id: number;
   product_name: string;
@@ -314,7 +320,7 @@ export interface ProductEconomicsItem {
   total_cogs?: string;
   gross_profit?: string;
   gross_margin?: string;
-  cost_status: 'VERIFIED' | 'DATA_UNAVAILABLE';
+  cost_status: 'VERIFIED' | 'DATA_UNAVAILABLE' | InventoryCostStatus;
 }
 
 export interface ConcentrationMetric {

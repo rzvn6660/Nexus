@@ -33,6 +33,7 @@ const EXPECTED_FINANCE_TABS = [
   'journals',
   'periods',
   'accruals',
+  'loans_equity',
   'health_radar',
   'quality_gates',
   'forecast_actual',
@@ -50,10 +51,10 @@ const EXPECTED_FINANCE_TABS = [
 ];
 
 describe('WP-30C finance navigation grouping (USAB-04)', () => {
-  it('groups all 33 existing tabs into 4 categories with zero omissions or duplicates', () => {
+  it('groups all 34 existing tabs into 4 categories with zero omissions or duplicates', () => {
     expect(FINANCE_TAB_CATEGORIES).toHaveLength(4);
-    expect(ALL_FINANCE_TAB_IDS).toHaveLength(33);
-    expect(new Set(ALL_FINANCE_TAB_IDS).size).toBe(33);
+    expect(ALL_FINANCE_TAB_IDS).toHaveLength(34);
+    expect(new Set(ALL_FINANCE_TAB_IDS).size).toBe(34);
     expect([...ALL_FINANCE_TAB_IDS].sort()).toEqual([...EXPECTED_FINANCE_TABS].sort());
   });
 

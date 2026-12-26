@@ -500,15 +500,20 @@ class TenantSemanticService:
             if hasattr(d_min, "date") and hasattr(d_max, "date"):
                 history_days = (d_max.date() - d_min.date()).days
 
-        # 3. Check for cost data availability
+        # 3. Check for cost data availability (WP-50S: EXPLICIT_ZERO_COST counts as costed; excludes NULL & legacy Uncataloged 0.00)
+        from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
         has_product_cost = False
         if products_count > 0:
             cost_sample = db.execute(
                 select(Product.unit_cost)
-                .where(Product.business_id == business_id, Product.unit_cost.is_not(None))
+                .where(
+                    Product.business_id == business_id,
+                    ~unknown_cost_sql_expr(Product.unit_cost, Product.name, Product.cost_applicability),
+                )
                 .limit(1)
             ).scalar()
-            has_product_cost = cost_sample is not None and cost_sample > 0
+            has_product_cost = cost_sample is not None
 
         # 4. Catalog Entities
         entities: Dict[str, Any] = {}

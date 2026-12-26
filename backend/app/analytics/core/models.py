@@ -7,7 +7,6 @@ from app.analytics.core.types import (
     PeriodGranularity,
     MetricUnit,
     TrendDirection,
-    StatisticalMethod,
     HypothesisTestType,
     EffectSizeMagnitude,
     DistributionType,
@@ -82,11 +81,12 @@ class TimeSeriesPoint(BaseModel):
     period_start: str = Field(description="Bucket start date / timestamp (ISO 8601 string)")
     period_end: str = Field(description="Bucket end date / timestamp (ISO 8601 string)")
     period_label: str = Field(description="Human label (e.g. '2025-01', '2025-W12', '2025-01-15')")
-    value: Decimal = Field(description="Primary metric value for the bucket")
-    secondary_value: Optional[Decimal] = Field(default=None, description="Secondary metric (e.g. COGS or profit)")
+    value: Optional[Decimal] = Field(default=None, description="Primary metric value for the bucket (None if cost-dependent metric is uncosted)")
+    secondary_value: Optional[Decimal] = Field(default=None, description="Secondary metric (e.g. COGS or profit; None when cost data is incomplete)")
     orders: Optional[int] = Field(default=None, description="Transaction count in bucket")
     units: Optional[int] = Field(default=None, description="Units sold in bucket")
     growth_rate: Optional[float] = Field(default=None, description="Period-over-period growth vs immediate prior bucket")
+    valuation_complete: bool = Field(default=True, description="False if bucket contains UNKNOWN_COST items")
 
 
 class TimeSeriesResult(BaseModel):
@@ -101,6 +101,13 @@ class TimeSeriesResult(BaseModel):
     is_order_level_fallback: bool = Field(
         default=False, description="True if aggregated from order headers rather than item lines"
     )
+    valuation_complete: bool = Field(
+        default=True, description="False if any line item lacked known cost (UNKNOWN_COST)"
+    )
+    unknown_cost_item_count: int = Field(
+        default=0, description="Number of line items with UNKNOWN_COST (NULL or ambiguous uncataloged 0.00)"
+    )
+    warnings: List[str] = Field(default_factory=list, description="Data-completeness disclosures")
 
 
 class FinancialSummaryResult(BaseModel):
@@ -171,9 +178,11 @@ class ProductPerformanceItem(BaseModel):
     units_sold: int
     order_count: int
     revenue: Decimal
-    cogs: Decimal
-    gross_profit: Decimal
-    gross_margin_pct: Optional[float]
+    cogs: Optional[Decimal] = None
+    gross_profit: Optional[Decimal] = None
+    gross_margin_pct: Optional[float] = None
+    cost_status: str = "KNOWN_COST"
+    valuation_complete: bool = True
     revenue_contribution_pct: Optional[float]
     velocity_units_per_day: Optional[float]
     rank: int

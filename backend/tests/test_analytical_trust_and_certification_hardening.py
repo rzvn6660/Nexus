@@ -215,7 +215,7 @@ def test_auto_created_product_in_gateway_sets_zero_cost(db_session: Session, har
     prod = db_session.query(Product).filter(Product.business_id == biz_id, Product.sku == "SKU-NEW999").first()
     assert prod is not None
     assert prod.name == "Uncataloged Product SKU-NEW999"
-    assert prod.unit_cost == Decimal("0.00"), f"Expected 0.00 unit_cost, found {prod.unit_cost}"
+    assert prod.unit_cost is None, f"Expected None (UNKNOWN_COST) unit_cost, found {prod.unit_cost}"
 
 
 def test_gross_margin_actual_classification_when_verified_costs_exist(db_session: Session, hardening_biz: Business):

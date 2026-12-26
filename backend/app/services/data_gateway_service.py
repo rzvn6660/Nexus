@@ -1654,9 +1654,9 @@ class DataGatewayService:
                             raw_sku = str(row[sku_col]).strip()
                             matched_prod = sku_to_prod.get(raw_sku)
                             if not matched_prod:
-                                # When unit cost is unprovided in sale row, do not fabricate artificial margins.
-                                # Register placeholder catalog product with unit_cost=0.00 and explicit uncataloged naming.
-                                unit_c = Decimal("0.00")
+                                # WP-50R / Migration 027: When unit cost is unprovided in sale row,
+                                # preserve UNKNOWN_COST as NULL rather than coercing to 0.00.
+                                unit_c = None
                                 matched_prod = Product(
                                     business_id=business_id,
                                     sku=raw_sku,
@@ -1706,9 +1706,9 @@ class DataGatewayService:
                         raw_sku = str(row[sku_col]).strip()
                         matched_prod = sku_to_prod.get(raw_sku)
                         if not matched_prod:
-                            # When unit cost is unprovided in sale row, do not fabricate artificial margins.
-                            # Register placeholder catalog product with unit_cost=0.00 and explicit uncataloged naming.
-                            unit_c = Decimal("0.00")
+                            # WP-50R / Migration 027: When unit cost is unprovided in sale row,
+                            # preserve UNKNOWN_COST as NULL rather than coercing to 0.00.
+                            unit_c = None
                             matched_prod = Product(
                                 business_id=business_id,
                                 sku=raw_sku,

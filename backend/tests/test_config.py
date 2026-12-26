@@ -153,6 +153,17 @@ def test_alembic_full_migration_chain() -> None:
         "041_finance_ws1_fx_tax_accruals",
         "042_commercial_and_purchasing_workflows",
         "044_account_recovery",
+        "045_organization_invitations",
+        "046_loans_and_equity",
+        "047_crm_and_contracts",
+        "048_procurement_and_purchase_requests",
+        "049_multi_warehouse_inventory",
+        "050_hr_and_payroll",
+        "051_projects_and_timesheets",
+        "052_bi_saved_reports",
+        "053_universal_approval_engine",
+        "054_durable_notifications",
+        "055_inventory_cost_semantics_and_indexes",
     )
 
     # Walk from head to base None

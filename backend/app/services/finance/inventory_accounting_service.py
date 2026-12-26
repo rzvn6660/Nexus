@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select, and_, func
 from sqlalchemy.orm import Session
 
+from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
 from app.models.inventory import Inventory
 from app.models.product import Product
 from app.models.finance.account import Account
@@ -91,8 +92,18 @@ class InventoryAccountingService:
         stock_after = stock_before + quantity
         inv.stock_quantity = stock_after
 
-        # Determine effective unit cost
-        effective_cost = unit_cost if unit_cost is not None else product.unit_cost
+        # Determine effective unit cost using 4-state semantics (WP-50T)
+        raw_effective_cost = unit_cost if unit_cost is not None else product.unit_cost
+        cost_status = classify_unit_cost(
+            raw_effective_cost,
+            getattr(product, "cost_applicability", None),
+            product_name=product.name,
+        )
+        effective_cost = (
+            raw_effective_cost
+            if cost_status in (CostStatus.KNOWN_COST, CostStatus.EXPLICIT_ZERO_COST)
+            else None
+        )
 
         movement = InventoryMovement(
             business_id=business_id,
@@ -110,11 +121,20 @@ class InventoryAccountingService:
             approved_at=datetime.now(timezone.utc),
         )
         movement.calculate_valuation()
+        if cost_status == CostStatus.EXPLICIT_ZERO_COST:
+            movement.valuation_status = CostStatus.EXPLICIT_ZERO_COST.value
+        elif cost_status == CostStatus.NOT_APPLICABLE:
+            movement.valuation_status = CostStatus.NOT_APPLICABLE.value
         db.add(movement)
         db.flush()
 
-        # If valuation is known, post inventory capitalization to General Ledger
-        if movement.valuation_status == "VALUED" and movement.total_cost is not None and movement.total_cost > Decimal("0.0000"):
+        # If valuation is known (strictly KNOWN_COST), post inventory capitalization to General Ledger
+        if (
+            cost_status == CostStatus.KNOWN_COST
+            and movement.valuation_status == "VALUED"
+            and movement.total_cost is not None
+            and movement.total_cost > Decimal("0.0000")
+        ):
             inv_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_INVENTORY)
             credit_code = cls.ACCOUNT_BANK if payment_method == "BANK" else cls.ACCOUNT_AP
             credit_acc = ChartOfAccountsService.get_account_by_code(db, business_id, credit_code)
@@ -205,13 +225,24 @@ class InventoryAccountingService:
         default_reason = MovementReasonCode.STOCKTAKE_GAIN.value if diff > 0 else MovementReasonCode.STOCKTAKE_LOSS.value
         effective_reason = reason_code or default_reason
 
+        adj_cost_status = classify_unit_cost(
+            product.unit_cost,
+            getattr(product, "cost_applicability", None),
+            product_name=product.name,
+        )
+        adj_unit_cost = (
+            product.unit_cost
+            if adj_cost_status in (CostStatus.KNOWN_COST, CostStatus.EXPLICIT_ZERO_COST)
+            else None
+        )
+
         movement = InventoryMovement(
             business_id=business_id,
             product_id=product_id,
             movement_date=mov_date,
             movement_type=MovementType.ADJUSTMENT.value,
             quantity=delta_qty,
-            unit_cost=product.unit_cost,
+            unit_cost=adj_unit_cost,
             reason_code=effective_reason,
             stock_before=current_stock,
             stock_after=counted_quantity,
@@ -219,6 +250,10 @@ class InventoryAccountingService:
             reference=reference,
         )
         movement.calculate_valuation()
+        if adj_cost_status == CostStatus.EXPLICIT_ZERO_COST:
+            movement.valuation_status = CostStatus.EXPLICIT_ZERO_COST.value
+        elif adj_cost_status == CostStatus.NOT_APPLICABLE:
+            movement.valuation_status = CostStatus.NOT_APPLICABLE.value
         db.add(movement)
         db.flush()
         return movement
@@ -269,9 +304,21 @@ class InventoryAccountingService:
         movement.approved_by = resolved_actor
         movement.approved_at = datetime.now(timezone.utc)
 
-        # Financial posting
+        # Financial posting (strictly KNOWN_COST only; WP-50T)
         diff = movement.stock_after - movement.stock_before
-        if movement.unit_cost is not None and movement.total_cost is not None and movement.total_cost > Decimal("0.0000"):
+        mov_product = movement.product
+        mov_cost_status = classify_unit_cost(
+            movement.unit_cost,
+            getattr(mov_product, "cost_applicability", None) if mov_product else None,
+            product_name=getattr(mov_product, "name", None) if mov_product else None,
+        )
+        if (
+            mov_cost_status == CostStatus.KNOWN_COST
+            and movement.valuation_status == "VALUED"
+            and movement.unit_cost is not None
+            and movement.total_cost is not None
+            and movement.total_cost > Decimal("0.0000")
+        ):
             inv_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_INVENTORY)
             cogs_acc = ChartOfAccountsService.get_account_by_code(db, business_id, cls.ACCOUNT_COGS)
 
@@ -298,7 +345,7 @@ class InventoryAccountingService:
                 business_id=business_id,
                 entry_date=movement.movement_date,
                 accounting_date=movement.movement_date,
-                description=f"Stocktake Adjustment: {movement.product.sku} ({diff:+d} units)",
+                description=f"Stocktake Adjustment: {movement.product.sku} ({Decimal(str(diff)):+.4f} units)",
                 lines=gl_lines,
                 source_type=JournalSourceType.MANUAL.value,
                 source_id=f"inv_adjustment_{movement.id}",
@@ -346,7 +393,12 @@ class InventoryAccountingService:
 
         breakdown = []
         for inv, prod in items:
-            if prod.unit_cost is not None:
+            cost_status = classify_unit_cost(
+                prod.unit_cost,
+                getattr(prod, "cost_applicability", None),
+                product_name=prod.name,
+            )
+            if cost_status == CostStatus.KNOWN_COST:
                 val = (Decimal(str(inv.stock_quantity)) * prod.unit_cost).quantize(Decimal("0.0001"))
                 total_costed_valuation += val
                 costed_sku_count += 1
@@ -358,6 +410,30 @@ class InventoryAccountingService:
                     "unit_cost": str(prod.unit_cost),
                     "total_valuation": str(val),
                     "status": "VALUED",
+                    "cost_status": cost_status.value,
+                })
+            elif cost_status == CostStatus.EXPLICIT_ZERO_COST:
+                costed_sku_count += 1
+                breakdown.append({
+                    "product_id": prod.id,
+                    "sku": prod.sku,
+                    "name": prod.name,
+                    "stock_quantity": inv.stock_quantity,
+                    "unit_cost": str(Decimal("0.0000")),
+                    "total_valuation": str(Decimal("0.0000")),
+                    "status": CostStatus.EXPLICIT_ZERO_COST.value,
+                    "cost_status": cost_status.value,
+                })
+            elif cost_status == CostStatus.NOT_APPLICABLE:
+                breakdown.append({
+                    "product_id": prod.id,
+                    "sku": prod.sku,
+                    "name": prod.name,
+                    "stock_quantity": inv.stock_quantity,
+                    "unit_cost": None,
+                    "total_valuation": None,
+                    "status": CostStatus.NOT_APPLICABLE.value,
+                    "cost_status": cost_status.value,
                 })
             else:
                 uncosted_sku_count += 1
@@ -370,6 +446,7 @@ class InventoryAccountingService:
                     "unit_cost": None,
                     "total_valuation": None,
                     "status": "UNAVAILABLE_MISSING_COST",
+                    "cost_status": cost_status.value,
                 })
 
         # Query General Ledger Account 1210 and Account 1399 balances

@@ -12,6 +12,7 @@ from sqlalchemy import select, and_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
 from app.models.product import Product
@@ -226,10 +227,21 @@ class POSBridgeService:
             product = db.execute(
                 select(Product).where(Product.id == item.product_id)
             ).scalar_one_or_none()
-            if product and product.unit_cost is not None:
+            if not product:
+                uncosted_items_count += 1
+                continue
+            cost_status = classify_unit_cost(
+                product.unit_cost,
+                getattr(product, "cost_applicability", None),
+                product_name=product.name,
+            )
+            if cost_status == CostStatus.KNOWN_COST:
                 cost = Decimal(str(product.unit_cost))
                 qty = Decimal(str(item.quantity))
                 total_cogs += cost * qty
+            elif cost_status in (CostStatus.EXPLICIT_ZERO_COST, CostStatus.NOT_APPLICABLE):
+                # Confirmed zero cost or non-applicable service: do not trigger uncosted hold or fabricate COGS
+                continue
             else:
                 uncosted_items_count += 1
 
@@ -259,7 +271,7 @@ class POSBridgeService:
         # 6. Create & Post Journal Entry with Concurrency Idempotency Gate
         memo_text = f"POS sync: order #{sale.transaction_number}"
         if uncosted_hold:
-            memo_text += f" | UNCOSTED_HOLD: {uncosted_items_count} items missing unit_cost"
+            memo_text += f" | UNCOSTED_HOLD: {uncosted_items_count} items missing/unknown unit_cost"
 
         try:
             entry = LedgerService.create_journal_entry(

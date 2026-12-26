@@ -34,6 +34,13 @@ class Product(Base, TimestampMixin):
     unit_cost: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(12, 2), nullable=True, default=None, doc="Cost of Goods Sold (COGS) per unit (None if unknown/unprovided)"
     )
+    cost_applicability: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="APPLICABLE",
+        server_default="APPLICABLE",
+        doc="APPLICABLE for costed/inventoriable items, NOT_APPLICABLE for non-stock/virtual items",
+    )
     selling_price: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, doc="Base retail catalog selling price"
     )
@@ -50,6 +57,10 @@ class Product(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint("unit_cost >= 0", name="chk_product_unit_cost_non_negative"),
         CheckConstraint("selling_price >= 0", name="chk_product_selling_price_non_negative"),
+        CheckConstraint(
+            "cost_applicability IN ('APPLICABLE', 'NOT_APPLICABLE')",
+            name="chk_product_cost_applicability",
+        ),
         Index("ix_products_category_active", "category", "active"),
     )
 

@@ -39,6 +39,7 @@ export const FINANCE_TAB_CATEGORIES: readonly FinanceTabCategory[] = [
       'payables',
       'journals',
       'accruals',
+      'loans_equity',
     ],
   },
   {

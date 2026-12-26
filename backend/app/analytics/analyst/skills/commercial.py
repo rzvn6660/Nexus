@@ -137,7 +137,7 @@ class GrossMarginAnalysisSkill(BaseAnalystSkill):
 
         verified_catalog_prods = [
             p for p in catalog_prods
-            if p.unit_cost and p.unit_cost > Decimal("0.00") and not (p.name or "").startswith("Uncataloged Product")
+            if p.unit_cost is not None and not (p.name or "").startswith("Uncataloged Product")
         ]
 
         # Calculate catalog average markup/cost ratio if available
@@ -175,7 +175,7 @@ class GrossMarginAnalysisSkill(BaseAnalystSkill):
         if items:
             verified_items = [
                 i for i in items
-                if i.unit_cost and i.unit_cost > Decimal("0.00") and not (i.name or "").startswith("Uncataloged Product")
+                if i.unit_cost is not None and not (i.name or "").startswith("Uncataloged Product")
             ]
 
             is_sandbox = False
@@ -393,47 +393,81 @@ class ProductProfitabilitySkill(BaseAnalystSkill):
         )
 
     def _execute(self, db: Session, context: ExecutionContext) -> SkillExecutionResult:
+        from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
+
         biz_id = context.business_id
 
         skus = db.execute(
             select(
+                Product.id,
                 Product.name,
+                Product.unit_cost,
+                Product.cost_applicability,
                 func.sum(SaleItem.line_total).label("rev"),
                 func.sum(SaleItem.quantity * Product.unit_cost).label("cogs"),
             )
             .join(SaleItem, Product.id == SaleItem.product_id)
             .join(Sale, SaleItem.sale_id == Sale.id)
             .where(Sale.business_id == biz_id)
-            .group_by(Product.name)
-            .order_by((func.sum(SaleItem.line_total) - func.sum(SaleItem.quantity * Product.unit_cost)).desc())
-            .limit(5)
+            .group_by(Product.id, Product.name, Product.unit_cost, Product.cost_applicability)
         ).all()
 
         sku_profits = []
+        unknown_count = 0
         for r in skus:
             rev = float(r.rev or 0)
-            cogs = float(r.cogs or 0)
-            profit = rev - cogs
+            c_status = classify_unit_cost(
+                r.unit_cost, r.cost_applicability, product_name=r.name
+            )
+            if c_status in (CostStatus.KNOWN_COST, CostStatus.EXPLICIT_ZERO_COST) and r.cogs is not None:
+                cogs: float | None = round(float(r.cogs), 2)
+                profit: float | None = round(rev - float(r.cogs), 2)
+                margin_pct: float | None = round(((rev - float(r.cogs)) / rev * 100), 1) if rev else 0.0
+                val_complete = True
+            else:
+                if c_status == CostStatus.UNKNOWN_COST:
+                    unknown_count += 1
+                cogs = None
+                profit = None
+                margin_pct = None
+                val_complete = False
             sku_profits.append({
                 "product": r.name,
                 "revenue": round(rev, 2),
-                "profit": round(profit, 2),
-                "margin_pct": round((profit / rev * 100), 1) if rev else 0.0,
+                "cogs": cogs,
+                "profit": profit,
+                "margin_pct": margin_pct,
+                "cost_status": c_status.value,
+                "valuation_complete": val_complete,
             })
 
+        # Sort valued SKUs by profit descending; place unvalued SKUs after valued ones
+        sku_profits.sort(
+            key=lambda x: (x["profit"] is not None, x["profit"] if x["profit"] is not None else 0.0, x["revenue"]),
+            reverse=True,
+        )
+        top_profits = sku_profits[:5]
+
         findings = []
-        if sku_profits:
-            top_p = sku_profits[0]
+        valued_tops = [p for p in top_profits if p["profit"] is not None]
+        if valued_tops:
+            top_p = valued_tops[0]
             findings.append(f"Most profitable SKU is '{top_p['product']}' generating ${top_p['profit']:,.2f} in gross profit ({top_p['margin_pct']}% margin).")
+        if unknown_count > 0:
+            findings.append(f"Incomplete cost data: {unknown_count} SKU(s) have UNKNOWN_COST; profit and margin are withheld instead of coerced to zero.")
 
         return SkillExecutionResult(
             skill_id=self.skill_id,
             skill_name=self.name,
             domain=self.domain,
             status="SUCCESS",
-            data={"top_profitable_products": sku_profits},
+            data={
+                "top_profitable_products": top_profits,
+                "valuation_complete": unknown_count == 0,
+                "unknown_cost_sku_count": unknown_count,
+            },
             findings=findings,
-            confidence_score=0.94,
+            confidence_score=0.94 if unknown_count == 0 else 0.60,
         )
 
 

@@ -754,7 +754,38 @@ export const OperationalAccountingWorkspace: React.FC<OperationalAccountingWorks
               </tbody>
             </table>
             {preCloseChecks && (
-              <pre className="p-3 bg-surface-primary rounded text-[11px] text-slate-300 overflow-x-auto">{JSON.stringify(preCloseChecks, null, 2)}</pre>
+              <div className="p-3 bg-surface-primary border border-surface-elevated rounded space-y-2 text-xs">
+                <div className="font-semibold text-slate-200">Pre-Close Readiness Checks</div>
+                {Array.isArray((preCloseChecks as Record<string, unknown>).checks) ? (
+                  <table className="w-full text-xs text-start">
+                    <thead className="text-slate-400 border-b border-surface-elevated">
+                      <tr>
+                        <th className="py-1.5 font-medium">Check</th>
+                        <th className="py-1.5 font-medium">Status</th>
+                        <th className="py-1.5 font-medium">Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-surface-elevated text-slate-300">
+                      {((preCloseChecks as Record<string, unknown>).checks as Array<Record<string, unknown>>).map((chk, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 font-mono text-[11px]">{String(chk.name || chk.check || chk.code || `Check ${idx + 1}`)}</td>
+                          <td className="py-1.5 font-mono text-[11px]">{String(chk.status || (chk.passed ? 'PASS' : 'WARNING'))}</td>
+                          <td className="py-1.5 text-slate-400">{String(chk.message || chk.detail || '—')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {Object.entries(preCloseChecks as Record<string, unknown>).map(([k, v]) => (
+                      <div key={k} className="p-2 rounded bg-void border border-surface-elevated">
+                        <dt className="font-mono text-[10px] uppercase text-slate-400">{k.replace(/_/g, ' ')}</dt>
+                        <dd className="text-slate-200 mt-0.5 tabular-nums">{v === null || v === undefined ? '—' : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : Array.isArray(v) ? `${v.length} item(s)` : String(v)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </div>
             )}
           </div>
         </div>

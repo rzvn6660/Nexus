@@ -29,7 +29,7 @@ describe('WP-30D encoding polish (USAB-08)', () => {
 });
 
 describe('WP-30D Finance Brain tab label clarity (USAB-09)', () => {
-  it('keeps all 33 tab IDs with unique, unambiguous labels', () => {
+  it('keeps all 34 tab IDs with unique, unambiguous labels', () => {
     const src = readFrontendSource('src/pages/FinanceBrainPage.tsx');
     const blockMatch = src.match(/const allTabs = \[([\s\S]*?)\];/);
     expect(blockMatch).not.toBeNull();
@@ -39,14 +39,15 @@ describe('WP-30D Finance Brain tab label clarity (USAB-09)', () => {
       (m) => ({ id: m[1], label: m[2] })
     );
 
-    expect(entries).toHaveLength(33);
+    expect(entries).toHaveLength(34);
     expect(entries.map((e) => e.id).sort()).toEqual([...ALL_FINANCE_TAB_IDS].sort());
-    expect(new Set(entries.map((e) => e.label)).size).toBe(33);
+    expect(new Set(entries.map((e) => e.label)).size).toBe(34);
 
     const byId = Object.fromEntries(entries.map((e) => [e.id, e.label]));
     expect(byId.invoices).toBe('Invoices');
     expect(byId.receivables).toBe('AR Aging & Statements');
     expect(byId.vendor_prepayments).toBe('Vendor Prepayments');
     expect(byId.accruals).toBe('Expense Accruals');
+    expect(byId.loans_equity).toBe('Loans & Equity');
   });
 });

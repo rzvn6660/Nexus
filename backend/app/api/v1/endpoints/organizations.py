@@ -30,6 +30,7 @@ from app.models.tenant import (
     OrganizationMembership,
     UserIdentity,
 )
+from app.services.finance.maker_checker_service import record_financial_audit_event
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -113,16 +114,15 @@ def _record_membership_audit(
     biz = db.execute(
         select(Business.id).where(Business.organization_id == organization_id).limit(1)
     ).scalar_one_or_none()
-    db.add(
-        FinancialAuditEvent(
-            business_id=biz or organization_id,
-            actor_id=actor.id,
-            actor_role=actor_role,
-            event_category=category,
-            target_entity="OrganizationMembership",
-            target_id=str(membership_id),
-            change_summary={"organization_id": organization_id, **summary},
-        )
+    record_financial_audit_event(
+        db,
+        business_id=biz or organization_id,
+        actor_id=actor.id,
+        actor_role=actor_role,
+        event_category=category,
+        target_entity="OrganizationMembership",
+        target_id=str(membership_id),
+        change_summary={"organization_id": organization_id, **summary},
     )
 
 
@@ -274,6 +274,8 @@ def update_organization_member_role(
     target_membership.role = new_role
     target_user = db.get(UserIdentity, target_membership.user_id)
     assert target_user is not None
+    # WP-48: rotate token_version on role change so stale-privilege JWTs expire immediately
+    target_user.token_version = int(target_user.token_version or 0) + 1
 
     _record_membership_audit(
         db,
@@ -348,8 +350,138 @@ def remove_organization_member(
         },
     )
     db.delete(target_membership)
+    db.flush()
+    remaining = int(
+        db.execute(
+            select(func.count(OrganizationMembership.id)).where(
+                OrganizationMembership.user_id == removed_user_id
+            )
+        ).scalar_one()
+    )
+    if remaining == 0 and target_user is not None:
+        target_user.token_version = int(target_user.token_version or 0) + 1
     db.commit()
     return {"removed": True, "membership_id": membership_id, "user_id": removed_user_id}
+
+
+@router.post("/{organization_id}/members/{membership_id}/suspend")
+def suspend_organization_member(
+    organization_id: str,
+    membership_id: int,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Owner-only account suspension with immediate global session revocation (`token_version += 1`)."""
+    _, actor_membership = _require_org_manager(db, organization_id, current_user, lock_org=True)
+    if actor_membership.role != "owner":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Owner role required to suspend accounts.")
+    target_membership = db.get(OrganizationMembership, membership_id)
+    if not target_membership or target_membership.organization_id != organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membership not found in this organization.")
+    if target_membership.user_id == current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Users cannot suspend themselves.")
+    if target_membership.role == "owner" and _count_owners(db, organization_id) <= 1:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot suspend the last owner.")
+    target_user = db.get(UserIdentity, target_membership.user_id)
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    target_user.is_active = False
+    target_user.token_version = int(target_user.token_version or 0) + 1
+    _record_membership_audit(
+        db,
+        organization_id=organization_id,
+        actor=current_user,
+        actor_role=actor_membership.role,
+        category="ORG_MEMBER_SUSPEND",
+        membership_id=target_membership.id,
+        summary={"target_user_id": target_user.id, "token_version": target_user.token_version},
+    )
+    db.commit()
+    return {"suspended": True, "user_id": target_user.id, "token_version": target_user.token_version}
+
+
+@router.post("/{organization_id}/members/{membership_id}/activate")
+def activate_organization_member(
+    organization_id: str,
+    membership_id: int,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Owner-only account reactivation."""
+    _, actor_membership = _require_org_manager(db, organization_id, current_user, lock_org=True)
+    if actor_membership.role != "owner":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Owner role required to activate accounts.")
+    target_membership = db.get(OrganizationMembership, membership_id)
+    if not target_membership or target_membership.organization_id != organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membership not found in this organization.")
+    target_user = db.get(UserIdentity, target_membership.user_id)
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    target_user.is_active = True
+    _record_membership_audit(
+        db,
+        organization_id=organization_id,
+        actor=current_user,
+        actor_role=actor_membership.role,
+        category="ORG_MEMBER_ACTIVATE",
+        membership_id=target_membership.id,
+        summary={"target_user_id": target_user.id},
+    )
+    db.commit()
+    return {"activated": True, "user_id": target_user.id}
+
+
+@router.get("/{organization_id}/security-audit")
+def list_security_audit_events(
+    organization_id: str,
+    category: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    current_user: UserIdentity = Depends(get_current_user),
+    db: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Authorized tenant-scoped security & governance audit log (owner/admin only)."""
+    _require_org_manager(db, organization_id, current_user)
+    biz_ids = list(
+        db.execute(select(Business.id).where(Business.organization_id == organization_id)).scalars().all()
+    )
+    scopes = [organization_id, *biz_ids]
+    fl = [FinancialAuditEvent.business_id.in_(scopes)]
+    if category:
+        fl.append(FinancialAuditEvent.event_category == category.strip().upper())
+    total = int(db.execute(select(func.count(FinancialAuditEvent.id)).where(*fl)).scalar_one())
+    safe_page = max(1, page)
+    safe_size = max(1, min(page_size, 200))
+    rows = db.execute(
+        select(FinancialAuditEvent)
+        .where(*fl)
+        .order_by(FinancialAuditEvent.event_timestamp.desc())
+        .offset((safe_page - 1) * safe_size)
+        .limit(safe_size)
+    ).scalars().all()
+    return {
+        "organization_id": organization_id,
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "items": [
+            {
+                "id": r.id,
+                "business_id": r.business_id,
+                "actor_id": r.actor_id,
+                "actor_role": r.actor_role,
+                "event_category": r.event_category,
+                "target_entity": r.target_entity,
+                "target_id": r.target_id,
+                "change_summary": r.change_summary,
+                "rationale": r.rationale,
+                "audit_sequence": r.audit_sequence,
+                "event_hash": r.event_hash[:16] if r.event_hash else None,
+                "event_timestamp": r.event_timestamp.isoformat() if r.event_timestamp else None,
+            }
+            for r in rows
+        ],
+    }
 
 
 INVITATION_TTL_DAYS = 7

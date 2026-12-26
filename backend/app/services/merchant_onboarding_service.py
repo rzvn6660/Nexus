@@ -324,11 +324,13 @@ class MerchantOnboardingService:
             select(func.count(Sale.id)).where(Sale.business_id == business_id)
         ).scalar() or 0
 
-        # Migration 027 check: count uncosted products
+        # Migration 027 / WP-50S check: count uncosted products (NULL or legacy Uncataloged 0.00)
+        from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
         uncosted_product_count = db.execute(
             select(func.count(Product.id)).where(
                 Product.business_id == business_id,
-                Product.unit_cost.is_(None),
+                unknown_cost_sql_expr(Product.unit_cost, Product.name, Product.cost_applicability),
             )
         ).scalar() or 0
 
@@ -943,24 +945,64 @@ class MerchantOnboardingService:
                 if selling_price is None or selling_price < 0:
                     row_errors.append(("INVALID_SELLING_PRICE", "BLOCKING", f"selling_price must be a non-negative number: '{transformed.get('selling_price')}'"))
 
-                # MIGRATION 027 INVARIANT: unit_cost is nullable!
-                # If missing/empty, preserve as None. NEVER zero-fill or estimate!
+                # MIGRATION 027 / WP-50T INVARIANT: 4-state unit_cost validation!
+                # Empty/missing or ambiguous markers preserve NULL (UNKNOWN_COST) — NEVER zero-fill!
+                from app.analytics.inventory.cost_semantics import (
+                    CostApplicability,
+                    CostStatus,
+                    classify_unit_cost,
+                )
+
                 raw_cost = transformed.get("unit_cost")
-                if raw_cost is None or str(raw_cost).strip() == "":
+                raw_cost_str = "" if raw_cost is None else str(raw_cost).strip()
+                raw_cost_upper = raw_cost_str.upper()
+                cost_applicability = CostApplicability.APPLICABLE.value
+                cost_status = CostStatus.UNKNOWN_COST.value
+                if raw_cost_str == "":
                     unit_cost = None
                     uncosted_count += 1
-                    # Add advisory warning to quarantine log for full transparency
                     row_errors.append((
                         "MIGRATION_027_UNCOSTED_INVENTORY",
                         "WARNING",
                         f"SKU '{sku}' has no unit_cost. Preserving NULL per Migration 027 without zero-filling.",
                     ))
                     warning_count += 1
+                elif raw_cost_upper == CostApplicability.NOT_APPLICABLE.value:
+                    unit_cost = None
+                    cost_applicability = CostApplicability.NOT_APPLICABLE.value
+                    cost_status = CostStatus.NOT_APPLICABLE.value
+                elif raw_cost_upper in {"UNKNOWN", "TBD", "PENDING", "NULL", "NONE", "?"}:
+                    unit_cost = None
+                    uncosted_count += 1
+                    row_errors.append((
+                        "AMBIGUOUS_UNIT_COST_UNKNOWN",
+                        "WARNING",
+                        f"SKU '{sku}' has ambiguous unit_cost '{raw_cost_str}'. Classified as UNKNOWN_COST (NULL) without zero-filling.",
+                    ))
+                    warning_count += 1
                 else:
-                    parsed_cost = cls.parse_numeric(raw_cost)
-                    if parsed_cost is None or parsed_cost < 0:
+                    # Reject malformed strings with trailing text (e.g. '0 items', '10abc') before parse_numeric strips chars
+                    is_strict_num = isinstance(raw_cost, (int, float, Decimal)) or bool(
+                        re.fullmatch(r"[-+]?(?:[$€£¥]\s*|[A-Za-z]{3}\s+)?\d[\d,]*(?:\.\d+)?", raw_cost_str)
+                    )
+                    parsed_cost = cls.parse_numeric(raw_cost) if is_strict_num else None
+                    if parsed_cost is None or not parsed_cost.is_finite() or parsed_cost < 0:
                         row_errors.append(("INVALID_UNIT_COST", "BLOCKING", f"unit_cost must be a non-negative number: '{raw_cost}'"))
-                    unit_cost = parsed_cost
+                        unit_cost = None
+                    else:
+                        detected = classify_unit_cost(parsed_cost, cost_applicability, product_name=name)
+                        cost_status = detected.value
+                        if detected == CostStatus.UNKNOWN_COST:
+                            unit_cost = None
+                            uncosted_count += 1
+                            row_errors.append((
+                                "AMBIGUOUS_ZERO_COST_UNCATALOGED",
+                                "WARNING",
+                                f"SKU '{sku}' ('{name}') has ambiguous 0.00 cost for an uncataloged placeholder product. Preserving NULL (UNKNOWN_COST).",
+                            ))
+                            warning_count += 1
+                        else:
+                            unit_cost = parsed_cost
 
                 # Duplicate / conflict check
                 if sku:
@@ -982,6 +1024,8 @@ class MerchantOnboardingService:
                 transformed["subcategory"] = str(transformed.get("subcategory") or "General").strip()
                 transformed["selling_price"] = selling_price or Decimal("0.00")
                 transformed["unit_cost"] = unit_cost
+                transformed["cost_applicability"] = cost_applicability
+                transformed["cost_status"] = cost_status
                 transformed["active"] = True
 
             elif domain == "sales":
@@ -1585,6 +1629,8 @@ class MerchantOnboardingService:
                         existing_prod.category = r["category"]
                         existing_prod.subcategory = r["subcategory"]
                         existing_prod.selling_price = r["selling_price"]
+                        if r.get("cost_applicability"):
+                            existing_prod.cost_applicability = r["cost_applicability"]
                         if r["unit_cost"] is not None:
                             existing_prod.unit_cost = r["unit_cost"]
                         imported_ids.append(f"prod_{existing_prod.id}")
@@ -1597,6 +1643,7 @@ class MerchantOnboardingService:
                             subcategory=r["subcategory"],
                             selling_price=r["selling_price"],
                             unit_cost=r["unit_cost"],
+                            cost_applicability=r.get("cost_applicability", "APPLICABLE"),
                             active=True,
                         )
                         db.add(prod)

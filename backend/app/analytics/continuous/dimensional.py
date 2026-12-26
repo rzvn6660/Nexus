@@ -21,7 +21,9 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
+
+from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
 from sqlalchemy.orm import Session
 
 from app.models.customer import Customer
@@ -353,10 +355,15 @@ class DimensionalDecomposer:
             }
 
         elif metric_key == "gross_margin_pct":
+            # WP-50S: Treat NULL and legacy ambiguous Uncataloged Product 0.00 as UNKNOWN_COST
+            unknown_expr = unknown_cost_sql_expr(
+                Product.unit_cost, Product.name, Product.cost_applicability
+            )
             stmt_curr = (
                 select(
                     func.coalesce(func.sum(SaleItem.line_total), Decimal("0.00")),
-                    func.coalesce(func.sum(SaleItem.quantity * func.coalesce(Product.unit_cost, Decimal("0.00"))), Decimal("0.00")),
+                    func.sum(SaleItem.quantity * Product.unit_cost),
+                    func.count(SaleItem.id).filter(unknown_expr),
                 )
                 .select_from(SaleItem)
                 .join(Sale, SaleItem.sale_id == Sale.id)
@@ -371,7 +378,8 @@ class DimensionalDecomposer:
             stmt_base = (
                 select(
                     func.coalesce(func.sum(SaleItem.line_total), Decimal("0.00")),
-                    func.coalesce(func.sum(SaleItem.quantity * func.coalesce(Product.unit_cost, Decimal("0.00"))), Decimal("0.00")),
+                    func.sum(SaleItem.quantity * Product.unit_cost),
+                    func.count(SaleItem.id).filter(unknown_expr),
                 )
                 .select_from(SaleItem)
                 .join(Sale, SaleItem.sale_id == Sale.id)
@@ -383,12 +391,43 @@ class DimensionalDecomposer:
                     Sale.transaction_date < baseline_end,
                 )
             )
-            c_rev, c_cogs = db.execute(stmt_curr).first() or (Decimal("0.00"), Decimal("0.00"))
-            b_rev, b_cogs = db.execute(stmt_base).first() or (Decimal("0.00"), Decimal("0.00"))
+            c_rev, c_cogs, c_missing = db.execute(stmt_curr).first() or (Decimal("0.00"), None, 0)
+            b_rev, b_cogs, b_missing = db.execute(stmt_base).first() or (Decimal("0.00"), None, 0)
 
-            c_r = float(c_rev)
+            c_r = float(c_rev or 0.0)
+            b_r = float(b_rev or 0.0)
+            if b_r == 0.0 or c_r == 0.0:
+                return {
+                    "status": "UNAVAILABLE",
+                    "metric_key": metric_key,
+                    "decomposition_type": "RATIO_FACTOR_DECOMPOSITION",
+                    "aggregate_delta": round(aggregate_delta, 2),
+                    "dimensions": {},
+                    "primary_dimension": None,
+                    "primary_driver": None,
+                    "limitations": ["Zero revenue in current or baseline period; margin ratio decomposition undefined."],
+                    "provenance": cls._build_ratio_provenance(metric_key),
+                }
+
+            if c_missing or b_missing or c_cogs is None or b_cogs is None:
+                return {
+                    "status": "UNAVAILABLE",
+                    "metric_key": metric_key,
+                    "decomposition_type": "RATIO_FACTOR_DECOMPOSITION",
+                    "aggregate_delta": round(aggregate_delta, 2),
+                    "dimensions": {},
+                    "primary_dimension": None,
+                    "primary_driver": None,
+                    "limitations": [
+                        (
+                            f"Gross margin decomposition unavailable: {int(c_missing or 0) + int(b_missing or 0)} "
+                            "sold item(s) have UNKNOWN_COST (NULL unit_cost); zero-cost fabrication blocked."
+                        )
+                    ],
+                    "provenance": cls._build_ratio_provenance(metric_key),
+                }
+
             c_c = float(c_cogs)
-            b_r = float(b_rev)
             b_c = float(b_cogs)
 
             c_prof = c_r - c_c
@@ -414,13 +453,18 @@ class DimensionalDecomposer:
             profit_factor = ((c_prof - b_prof) / b_r) * 100.0
             scale_factor = margin_delta - profit_factor
 
-            # Category-level margin breakdown
+            # Category-level margin breakdown (WP-50S: reuse shared unknown_cost_sql_expr)
+            missing_cat_expr = case(
+                (unknown_expr, 1),
+                else_=0,
+            )
             cat_stmt = (
                 select(
                     func.coalesce(Product.category, "Unassigned").label("eid"),
                     func.coalesce(Product.category, "Unassigned").label("ename"),
                     func.coalesce(func.sum(SaleItem.line_total), Decimal("0.00")).label("rev"),
-                    func.coalesce(func.sum(SaleItem.quantity * func.coalesce(Product.unit_cost, Decimal("0.00"))), Decimal("0.00")).label("cogs"),
+                    func.sum(SaleItem.quantity * Product.unit_cost).label("cogs"),
+                    func.coalesce(func.sum(missing_cat_expr), 0).label("missing_cost_lines"),
                 )
                 .select_from(SaleItem)
                 .join(Sale, SaleItem.sale_id == Sale.id)
@@ -446,10 +490,12 @@ class DimensionalDecomposer:
             curr_cat_map = {
                 r.eid: {"name": r.ename, "rev": float(r.rev), "cogs": float(r.cogs)}
                 for r in curr_cat_rows
+                if r.cogs is not None and int(r.missing_cost_lines or 0) == 0
             }
             base_cat_map = {
                 r.eid: {"name": r.ename, "rev": float(r.rev), "cogs": float(r.cogs)}
                 for r in base_cat_rows
+                if r.cogs is not None and int(r.missing_cost_lines or 0) == 0
             }
             all_cats = set(curr_cat_map.keys()) | set(base_cat_map.keys())
 

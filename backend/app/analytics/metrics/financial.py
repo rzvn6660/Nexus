@@ -291,8 +291,13 @@ class FinancialMetricsCalculator:
         total_units = session.execute(units_stmt).scalar() or 0
         units_sold = Decimal(str(total_units))
 
-        # 2. Check if product catalog costs exist
-        prod_cost_stmt = select(func.count(Product.id)).where(Product.unit_cost.isnot(None))
+        # 2. Check if product catalog costs exist (WP-50S shared predicate: excludes NULL & legacy Uncataloged 0.00)
+        from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
+        unknown_expr = unknown_cost_sql_expr(
+            Product.unit_cost, Product.name, Product.cost_applicability
+        )
+        prod_cost_stmt = select(func.count(Product.id)).where(~unknown_expr)
         if temp_ctx.business_id:
             prod_cost_stmt = prod_cost_stmt.where(Product.business_id == temp_ctx.business_id)
         if temp_ctx.product_ids:
@@ -303,10 +308,14 @@ class FinancialMetricsCalculator:
             prod_cost_stmt = prod_cost_stmt.where(Product.subcategory.in_(temp_ctx.subcategories))
         products_with_cost_count = session.execute(prod_cost_stmt).scalar() or 0
 
-        # 3. Check costed sale items (SaleItem joined to Product with unit_cost)
+        # 3. Check costed vs unknown-cost sale items (SaleItem joined to Product)
+        applicable_expr = (
+            func.coalesce(Product.cost_applicability, "APPLICABLE") != "NOT_APPLICABLE"
+        )
         cogs_stmt = (
             select(
-                func.count(Product.unit_cost).label("costed_items_count"),
+                func.count(SaleItem.id).filter(and_(applicable_expr, ~unknown_expr)).label("costed_items_count"),
+                func.count(SaleItem.id).filter(unknown_expr).label("unknown_items_count"),
                 func.sum(SaleItem.quantity * Product.unit_cost).label("cogs"),
             )
             .join(Sale, SaleItem.sale_id == Sale.id)
@@ -324,6 +333,7 @@ class FinancialMetricsCalculator:
             cogs_stmt = cogs_stmt.where(and_(*clauses))
         cogs_row = session.execute(cogs_stmt).one()
         costed_items_count = cogs_row.costed_items_count or 0
+        unknown_items_count = cogs_row.unknown_items_count or 0
         raw_cogs = cogs_row.cogs
 
         # Resolve sales existence if not provided
@@ -339,7 +349,7 @@ class FinancialMetricsCalculator:
         if not has_sales:
             cogs = Decimal("0.00")
             cogs_available = True
-        elif products_with_cost_count == 0 or costed_items_count == 0:
+        elif unknown_items_count > 0 or products_with_cost_count == 0 or costed_items_count == 0:
             cogs = None
             cogs_available = False
         else:

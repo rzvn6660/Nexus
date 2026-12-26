@@ -169,10 +169,12 @@ class UnifiedBIService:
         if prev_m_rev > Decimal("0.0000"):
             mom_growth_pct = round(float(((cur_m_rev - prev_m_rev) / prev_m_rev) * Decimal(100)), 1)
 
-        # Check for uncosted products (Migration 027 compliance)
+        # Check for uncosted products (Migration 027 / WP-50S shared predicate)
+        from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
         uncosted_stmt = select(func.count(Product.id)).where(
             Product.business_id == business_id,
-            Product.unit_cost.is_(None),
+            unknown_cost_sql_expr(Product.unit_cost, Product.name, Product.cost_applicability),
         )
         uncosted_count = int(db.execute(uncosted_stmt).scalar() or 0)
         has_uncosted_products = uncosted_count > 0
@@ -915,10 +917,12 @@ class UnifiedBIService:
         repeat_rate = round((repeat_buyers_count / max(1, total_customers)) * 100.0, 1)
         repeat_share = round((repeat_rev_all / max(1.0, total_rev_all)) * 100.0, 1)
 
-        # Check product cost availability (Migration 027)
+        # Check product cost availability (Migration 027 / WP-50S shared predicate)
+        from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
         uncosted_stmt = select(func.count(Product.id)).where(
             Product.business_id == business_id,
-            Product.unit_cost.is_(None),
+            unknown_cost_sql_expr(Product.unit_cost, Product.name, Product.cost_applicability),
         )
         uncosted_count = int(db.execute(uncosted_stmt).scalar() or 0)
         cost_status = "MISSING_COST" if uncosted_count > 0 else "COSTED"

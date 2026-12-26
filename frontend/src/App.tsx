@@ -22,6 +22,30 @@ import { PulsePage } from './pages/PulsePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AnalystStudioPage } from './pages/AnalystStudioPage';
 import { FinanceBrainPage } from './pages/FinanceBrainPage';
+const CrmContractsPage = React.lazy(() =>
+  import('./pages/CrmContractsPage').then((m) => ({ default: m.CrmContractsPage }))
+);
+const ProcurementPage = React.lazy(() =>
+  import('./pages/ProcurementPage').then((m) => ({ default: m.ProcurementPage }))
+);
+const MultiWarehouseInventoryPage = React.lazy(() =>
+  import('./pages/MultiWarehouseInventoryPage').then((m) => ({ default: m.MultiWarehouseInventoryPage }))
+);
+const HrPayrollPage = React.lazy(() =>
+  import('./pages/HrPayrollPage').then((m) => ({ default: m.HrPayrollPage }))
+);
+const ProjectsPage = React.lazy(() =>
+  import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))
+);
+const ExecutiveBiPage = React.lazy(() =>
+  import('./pages/ExecutiveBiPage').then((m) => ({ default: m.ExecutiveBiPage }))
+);
+const ApprovalsPage = React.lazy(() =>
+  import('./pages/ApprovalsPage').then((m) => ({ default: m.ApprovalsPage }))
+);
+const NotificationsPage = React.lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
 import { getHealthStatus } from './services/api';
 import { AuthService, UserProfileResponse } from './services/auth';
 import { HealthResponse } from './types/api';
@@ -337,6 +361,102 @@ export const App: React.FC = () => {
             businessId={activeBiz?.id}
             activeRole={currentOrg?.role}
           />
+        );
+      case '/crm':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading CRM & Contracts workspace...
+              </div>
+            }
+          >
+            <CrmContractsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/procurement':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading Procurement workspace...
+              </div>
+            }
+          >
+            <ProcurementPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/inventory':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading Multi-Warehouse Inventory workspace...
+              </div>
+            }
+          >
+            <MultiWarehouseInventoryPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/hr':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading HR & Payroll workspace...
+              </div>
+            }
+          >
+            <HrPayrollPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/projects':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading Projects & Timesheets workspace...
+              </div>
+            }
+          >
+            <ProjectsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/intelligence':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading Executive BI workspace...
+              </div>
+            }
+          >
+            <ExecutiveBiPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/approvals':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading Universal Approvals workspace...
+              </div>
+            }
+          >
+            <ApprovalsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
+        );
+      case '/notifications':
+        return (
+          <React.Suspense
+            fallback={
+              <div className="p-4 rounded-lg bg-surface border border-surface-elevated text-xs text-slate-300">
+                Loading Notifications workspace...
+              </div>
+            }
+          >
+            <NotificationsPage businessId={activeBiz?.id} activeRole={currentOrg?.role} />
+          </React.Suspense>
         );
       case '/settings':
         return <SettingsPage onNavigate={handleNavigate} />;

@@ -1,6 +1,7 @@
 """Pydantic schemas for Inventory domain entity."""
 
 from datetime import datetime
+from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -8,8 +9,8 @@ class InventoryBase(BaseModel):
     """Shared attributes for inventory schemas."""
 
     product_id: int = Field(..., description="Foreign key to product entity")
-    stock_quantity: int = Field(..., ge=0, description="Available stock quantity units")
-    reorder_threshold: int = Field(10, ge=0, description="Minimum stock threshold triggering reorder")
+    stock_quantity: Decimal = Field(..., ge=0, description="Available stock quantity units")
+    reorder_threshold: Decimal = Field(Decimal("10.0000"), ge=0, description="Minimum stock threshold triggering reorder")
     warehouse_location: str = Field("Main Warehouse", max_length=128, description="Warehouse storage location")
 
 

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
 from app.models.customer import Customer
 from app.models.finance.receivables import Invoice, InvoiceLine
 from app.models.product import Product
@@ -168,6 +169,7 @@ class UnitEconomicsService:
                 Product.name,
                 Product.sku,
                 Product.unit_cost,
+                Product.cost_applicability,
                 func.sum(SaleItem.quantity).label("units_sold"),
                 func.sum(SaleItem.line_total).label("sales_val"),
             )
@@ -178,20 +180,21 @@ class UnitEconomicsService:
                 Sale.transaction_date >= start_dt,
                 Sale.transaction_date <= end_dt,
             )
-            .group_by(Product.id, Product.name, Product.sku, Product.unit_cost)
+            .group_by(Product.id, Product.name, Product.sku, Product.unit_cost, Product.cost_applicability)
         ).all()
 
         product_items: List[ProductEconomicsItem] = []
         has_missing_costs = False
 
         for r in prod_rows:
-            p_id, p_name, p_sku, p_unit_cost, u_sold, s_val = r
+            p_id, p_name, p_sku, p_unit_cost, p_cost_app, u_sold, s_val = r
             units = Decimal(str(u_sold or 0))
             rev_val = Decimal(str(s_val or 0))
             asp = FinancialIntelligenceService.safe_divide(rev_val, units, Decimal("0.0000")) or Decimal("0.0000")
+            c_status = classify_unit_cost(p_unit_cost, p_cost_app, product_name=p_name)
 
-            if p_unit_cost is None:
-                # Migration 027 Safeguard: Missing cost MUST NOT be treated as zero!
+            if c_status == CostStatus.UNKNOWN_COST:
+                # Migration 027 / WP-50S Safeguard: NULL or legacy Uncataloged Product 0.00
                 has_missing_costs = True
                 product_items.append(ProductEconomicsItem(
                     product_id=p_id,
@@ -205,6 +208,20 @@ class UnitEconomicsService:
                     gross_profit=None,
                     gross_margin=None,
                     cost_status="DATA_UNAVAILABLE",
+                ))
+            elif c_status == CostStatus.NOT_APPLICABLE:
+                product_items.append(ProductEconomicsItem(
+                    product_id=p_id,
+                    product_name=p_name,
+                    sku=p_sku,
+                    units_sold=units,
+                    total_revenue=rev_val,
+                    average_selling_price=asp,
+                    unit_cost=None,
+                    total_cogs=None,
+                    gross_profit=None,
+                    gross_margin=None,
+                    cost_status="NOT_APPLICABLE",
                 ))
             else:
                 unit_c = Decimal(str(p_unit_cost))
@@ -222,7 +239,7 @@ class UnitEconomicsService:
                     total_cogs=tot_c,
                     gross_profit=gp,
                     gross_margin=gm,
-                    cost_status="VERIFIED",
+                    cost_status="EXPLICIT_ZERO_COST" if c_status == CostStatus.EXPLICIT_ZERO_COST else "VERIFIED",
                 ))
 
         # 3. Product Concentration

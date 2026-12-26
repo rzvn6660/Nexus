@@ -150,7 +150,7 @@ class MarginVarianceSkill(BaseAnalystSkill):
 
         verified_catalog_prods = [
             p for p in catalog_prods
-            if p.unit_cost and p.unit_cost > Decimal("0.00") and not (p.name or "").startswith("Uncataloged Product")
+            if p.unit_cost is not None and not (p.name or "").startswith("Uncataloged Product")
         ]
 
         ratios = [
@@ -167,7 +167,7 @@ class MarginVarianceSkill(BaseAnalystSkill):
         if items:
             verified_items = [
                 i for i in items
-                if i.unit_cost and i.unit_cost > Decimal("0.00") and not (i.name or "").startswith("Uncataloged Product")
+                if i.unit_cost is not None and not (i.name or "").startswith("Uncataloged Product")
             ]
 
             if len(verified_items) == len(items) and len(items) > 0:

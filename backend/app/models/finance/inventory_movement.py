@@ -17,7 +17,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
-    Integer,
     Numeric,
     String,
 )
@@ -37,6 +36,12 @@ class MovementType(str, Enum):
     ADJUSTMENT = "ADJUSTMENT"            # Periodic physical stocktake count reconciliation
     RETURN = "RETURN"                    # Customer return back into inventory
     SUPPLIER_RETURN = "SUPPLIER_RETURN"  # Defective / rejected goods returned to vendor
+    OPENING_STOCK = "OPENING_STOCK"      # Operational opening stock snapshot (non-GL)
+    TRANSFER_OUT = "TRANSFER_OUT"        # Dispatched from source warehouse to in-transit
+    TRANSFER_IN = "TRANSFER_IN"          # Received into destination warehouse from in-transit
+    QUARANTINE = "QUARANTINE"            # Moved into quarantine hold
+    QUARANTINE_RELEASE = "QUARANTINE_RELEASE"  # Released from quarantine back to usable stock
+    DAMAGE = "DAMAGE"                    # Damaged / written-down stock classification
 
 
 class MovementReasonCode(str, Enum):
@@ -51,6 +56,11 @@ class MovementReasonCode(str, Enum):
     EXPIRED = "EXPIRED"
     INTERNAL_USE = "INTERNAL_USE"
     CORRECTION = "CORRECTION"
+    OPENING_STOCK = "OPENING_STOCK"
+    INTER_WAREHOUSE_TRANSFER = "INTER_WAREHOUSE_TRANSFER"
+    TRANSFER_SHORTAGE = "TRANSFER_SHORTAGE"
+    QUARANTINE_HOLD = "QUARANTINE_HOLD"
+    QUARANTINE_RELEASE = "QUARANTINE_RELEASE"
 
 
 class MovementStatus(str, Enum):
@@ -88,8 +98,8 @@ class InventoryMovement(Base, TimestampMixin):
     movement_type: Mapped[str] = mapped_column(
         String(32), index=True, nullable=False
     )
-    quantity: Mapped[int] = mapped_column(
-        Integer, nullable=False, doc="Magnitude of units transferred or adjusted (strictly positive)"
+    quantity: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, doc="Magnitude of units transferred or adjusted (strictly positive)"
     )
     unit_cost: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(18, 4), nullable=True, doc="Cost per unit. NULL if unknown per Migration 027"
@@ -103,11 +113,11 @@ class InventoryMovement(Base, TimestampMixin):
     reason_code: Mapped[Optional[str]] = mapped_column(
         String(64), index=True, nullable=True
     )
-    stock_before: Mapped[int] = mapped_column(
-        Integer, nullable=False, doc="On-hand physical stock prior to movement"
+    stock_before: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, doc="On-hand physical stock prior to movement"
     )
-    stock_after: Mapped[int] = mapped_column(
-        Integer, nullable=False, doc="On-hand physical stock subsequent to movement"
+    stock_after: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, doc="On-hand physical stock subsequent to movement"
     )
     status: Mapped[str] = mapped_column(
         String(32), default=MovementStatus.DRAFT.value, index=True, nullable=False
@@ -115,6 +125,15 @@ class InventoryMovement(Base, TimestampMixin):
     reference: Mapped[Optional[str]] = mapped_column(
         String(128), nullable=True, doc="Source voucher, PO number, or stocktake sheet reference"
     )
+    warehouse_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("inv_warehouses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    location_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("inv_storage_locations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    uom_code: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    source_entity_type: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+    source_entity_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

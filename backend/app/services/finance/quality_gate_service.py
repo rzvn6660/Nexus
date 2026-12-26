@@ -141,13 +141,18 @@ class QualityGateService:
                 checked_at,
             )
 
-        # 2. Missing Product Costs (Migration 027)
+        # 2. Missing Product Costs (Migration 027 / WP-50S shared predicate)
+        from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
         total_products = int(
             db.execute(select(func.count(Product.id)).where(Product.business_id == business_id)).scalar() or 0
         )
         null_cost_count = int(
             db.execute(
-                select(func.count(Product.id)).where(Product.business_id == business_id, Product.unit_cost.is_(None))
+                select(func.count(Product.id)).where(
+                    Product.business_id == business_id,
+                    unknown_cost_sql_expr(Product.unit_cost, Product.name, Product.cost_applicability),
+                )
             ).scalar()
             or 0
         )

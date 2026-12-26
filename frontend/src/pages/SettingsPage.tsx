@@ -30,6 +30,7 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { NotificationChannelHub } from '../components/settings/NotificationChannelHub';
 import { TeamMembersPanel } from '../components/settings/TeamMembersPanel';
+import { SecurityOperationsPanel } from '../components/settings/SecurityOperationsPanel';
 import { AuthService, UserProfileResponse } from '../services/auth';
 import {
   listPulseRecipients,
@@ -252,7 +253,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             Local Operations (₹0/mo)
           </span>
           <span className="px-2.5 py-1 text-xs font-mono rounded-full bg-surface-elevated text-slate-600 dark:text-slate-400 border border-surface-border">
-            DB Rev 022
+            DB Rev 055
           </span>
         </div>
       </div>
@@ -804,6 +805,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <span>Sign Out</span>
                   </button>
                 </div>
+              </div>
+              <div className="bg-surface rounded-xl border border-surface-border p-6 shadow-xs">
+                <SecurityOperationsPanel organizationId={userProfile?.tenants?.[0]?.organization_id} />
               </div>
             </div>
           )}

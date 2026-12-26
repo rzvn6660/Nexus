@@ -1,13 +1,21 @@
 """Health, liveness, and system readiness endpoints for NEXUS."""
 
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, Response, status
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_settings
+from app.core.auth import get_current_user
 from app.core.cache import check_redis_health
 from app.core.config import Settings
-from app.core.database import check_database_connection
+from app.core.database import check_database_connection, get_db_session
+from app.models.tenant import OrganizationMembership, UserIdentity
 from app.schemas.health import (
     DatabaseHealth,
     HealthResponse,
@@ -64,7 +72,7 @@ def get_health(
         service="nexus",
         version=settings.APP_VERSION,
         environment=settings.APP_ENV,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         dependency_status="optimal" if is_optimal else "degraded",
         database=db_health,
         redis=redis_health,
@@ -84,7 +92,7 @@ def get_liveness() -> LivenessResponse:
     """
     return LivenessResponse(
         status="alive",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
     )
 
 
@@ -124,7 +132,7 @@ def get_readiness() -> Response:
     resp_data = ReadinessResponse(
         status="ready" if is_ready else "not_ready",
         service="nexus",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         database=db_health,
         redis=redis_health,
     )
@@ -139,3 +147,97 @@ def get_readiness() -> Response:
         status_code=status.HTTP_200_OK,
         content=resp_data.model_dump(mode="json"),
     )
+
+
+@router.get(
+    "/operations",
+    summary="Truthful Operational Health & Security Configuration Status (Owner/Admin)",
+)
+def get_operational_health(
+    current_user: UserIdentity = Depends(get_current_user),
+    settings: Settings = Depends(get_current_settings),
+    db: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Return honest subsystem states — never claims healthy merely because a container runs."""
+    is_mgr = (
+        db.query(OrganizationMembership)
+        .filter(
+            OrganizationMembership.user_id == current_user.id,
+            OrganizationMembership.role.in_(("owner", "admin")),
+        )
+        .first()
+        is not None
+    )
+    if not is_mgr:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner or admin role required for operational health diagnostics.",
+        )
+
+    db_report = check_database_connection()
+    db_ok = db_report.get("status") == "connected"
+    migration_rev: str | None = None
+    migration_state = "NOT_VERIFIED"
+    if db_ok:
+        try:
+            row = db.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar_one_or_none()
+            migration_rev = str(row) if row else None
+            migration_state = "HEALTHY" if migration_rev else "NOT_CONFIGURED"
+        except Exception:  # noqa: BLE001
+            migration_state = "NOT_VERIFIED"
+
+    data_dir = Path(getattr(settings, "DATA_DIR", "data"))
+    storage_state = "HEALTHY" if data_dir.exists() and os.access(data_dir, os.W_OK) else "DEGRADED"
+    redis_data = check_redis_health()
+    redis_state = (
+        "HEALTHY"
+        if redis_data.get("shared_state_available")
+        else ("UNAVAILABLE" if redis_data.get("required") else "NOT_CONFIGURED")
+    )
+    sched_enabled = bool(getattr(settings, "CONTINUOUS_SCHEDULER_ENABLED", False))
+    from app.core.backup_destination import get_backup_destination_status
+    from app.core.key_provider import serialize_key_provider_status
+    from app.services.notification_service import NotificationService
+
+    notif_status = NotificationService.get_provider_status()
+    key_status = serialize_key_provider_status()
+    dest_status = get_backup_destination_status()
+    llm_enabled = bool(os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY"))
+
+    return {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "environment": settings.APP_ENV,
+        "subsystems": {
+            "api": {"status": "HEALTHY", "version": settings.APP_VERSION},
+            "database": {"status": "HEALTHY" if db_ok else "UNAVAILABLE", "latency_ms": db_report.get("latency_ms")},
+            "migration": {"status": migration_state, "revision": migration_rev},
+            "storage": {"status": storage_state, "writable": storage_state == "HEALTHY"},
+            "redis": {"status": redis_state, "shared_state_available": bool(redis_data.get("shared_state_available"))},
+            "scheduler": {"status": "HEALTHY" if sched_enabled else "NOT_CONFIGURED", "enabled": sched_enabled},
+            "notifications": {
+                "status": "HEALTHY" if notif_status["email"]["configured"] else "NOT_CONFIGURED",
+                "mode": notif_status["email"]["status"],
+                "in_app_status": notif_status["in_app"]["status"],
+                "email_provider": notif_status["email"]["provider_name"],
+                "scheduler_enabled": False,
+            },
+            "backup_encryption": {
+                "status": "HEALTHY" if key_status["configured"] else "NOT_CONFIGURED",
+                "key_present": key_status["configured"],
+                "key_provider": key_status["provider_type"],
+                "external_kms_verified": key_status["external_kms_verified"],
+                "restore_drill": "NOT_VERIFIED_RUNTIME",
+            },
+            "backup_destination": {
+                "status": dest_status["status"],
+                "destination_type": dest_status["destination_type"],
+                "offsite_verified": dest_status["offsite_verified"],
+                "worm_verified": dest_status["worm_verified"],
+            },
+            "external_llm": {"status": "HEALTHY" if llm_enabled else "NOT_CONFIGURED", "configured": llm_enabled},
+            "api_docs": {
+                "status": "HEALTHY",
+                "exposed": not (settings.is_production and not settings.DEBUG),
+            },
+        },
+    }

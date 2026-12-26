@@ -1,19 +1,21 @@
 """Deterministic product and category analytical computations."""
 
-from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, and_, desc, asc
+from decimal import ROUND_HALF_UP, Decimal
+
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
+
+from app.analytics.core.context import AnalysisContext
+from app.analytics.core.models import (
+    BreakdownItem,
+    BreakdownResult,
+    ProductPerformanceItem,
+)
+from app.analytics.core.types import SortOrder
+from app.analytics.inventory.cost_semantics import CostStatus, classify_unit_cost
 from app.models.product import Product
 from app.models.sale import Sale
 from app.models.sale_item import SaleItem
-from app.analytics.core.context import AnalysisContext
-from app.analytics.core.types import SortOrder
-from app.analytics.core.models import (
-    ProductPerformanceItem,
-    BreakdownResult,
-    BreakdownItem,
-)
 
 
 class ProductAnalyticsService:
@@ -27,11 +29,11 @@ class ProductAnalyticsService:
         ranking_metric: str = "revenue",
         limit: int = 50,
         sort_order: SortOrder = SortOrder.DESC,
-    ) -> List[ProductPerformanceItem]:
+    ) -> list[ProductPerformanceItem]:
         """
         Rank products based on an explicit, transparent metric:
         'revenue', 'gross_profit', 'units_sold', 'order_count', or 'gross_margin'.
-        
+
         Never computes an opaque 'best product' score.
         """
         if not context or not context.business_id:
@@ -65,12 +67,12 @@ class ProductAnalyticsService:
                 Product.name.label("name"),
                 Product.category.label("category"),
                 Product.subcategory.label("subcategory"),
+                Product.unit_cost.label("unit_cost"),
+                Product.cost_applicability.label("cost_applicability"),
                 func.coalesce(func.sum(SaleItem.quantity), 0).label("units_sold"),
                 func.count(func.distinct(SaleItem.sale_id)).label("order_count"),
                 func.coalesce(func.sum(SaleItem.line_total), Decimal("0.00")).label("revenue"),
-                func.coalesce(
-                    func.sum(SaleItem.quantity * Product.unit_cost), Decimal("0.00")
-                ).label("cogs"),
+                func.sum(SaleItem.quantity * Product.unit_cost).label("cogs"),
             )
             .join(SaleItem, Product.id == SaleItem.product_id)
             .join(Sale, SaleItem.sale_id == Sale.id)
@@ -98,14 +100,25 @@ class ProductAnalyticsService:
 
         rows = session.execute(stmt).all()
 
-        items: List[ProductPerformanceItem] = []
+        items: list[ProductPerformanceItem] = []
         for r in rows:
             revenue = Decimal(str(r.revenue)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            cogs = Decimal(str(r.cogs)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            profit = (revenue - cogs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            margin_pct = (
-                round(float((profit / revenue) * Decimal("100.0")), 2) if revenue > 0 else 0.0
+            c_status = classify_unit_cost(
+                r.unit_cost,
+                r.cost_applicability,
+                product_name=r.name,
             )
+            val_complete = c_status in (CostStatus.KNOWN_COST, CostStatus.EXPLICIT_ZERO_COST)
+            if val_complete and r.cogs is not None:
+                cogs: Decimal | None = Decimal(str(r.cogs)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                profit: Decimal | None = (revenue - cogs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                margin_pct: float | None = (
+                    round(float((profit / revenue) * Decimal("100.0")), 2) if revenue > 0 else 0.0
+                )
+            else:
+                cogs = None
+                profit = None
+                margin_pct = None
             contrib_pct = (
                 round(float((revenue / total_market_revenue) * Decimal("100.0")), 2)
                 if total_market_revenue > 0
@@ -126,23 +139,29 @@ class ProductAnalyticsService:
                     cogs=cogs,
                     gross_profit=profit,
                     gross_margin_pct=margin_pct,
+                    cost_status=c_status.value,
+                    valuation_complete=val_complete,
                     revenue_contribution_pct=contrib_pct,
                     velocity_units_per_day=velocity,
                     rank=0,  # Assigned after sorting
                 )
             )
 
-        # Sort transparently by requested metric
+        # Sort transparently by requested metric (unvalued rows always sort last)
         reverse_flag = sort_order == SortOrder.DESC
         metric_key = ranking_metric.lower()
-        if metric_key == "gross_profit" or metric_key == "profit":
-            items.sort(key=lambda x: x.gross_profit, reverse=reverse_flag)
-        elif metric_key == "units_sold" or metric_key == "units":
+        if metric_key in ("gross_profit", "profit"):
+            items.sort(key=lambda x: x.gross_profit if x.gross_profit is not None else Decimal("-Infinity"), reverse=reverse_flag)
+            if not reverse_flag:
+                items.sort(key=lambda x: (x.gross_profit is None, x.gross_profit or Decimal("0.00")))
+        elif metric_key in ("units_sold", "units"):
             items.sort(key=lambda x: x.units_sold, reverse=reverse_flag)
-        elif metric_key == "order_count" or metric_key == "orders":
+        elif metric_key in ("order_count", "orders"):
             items.sort(key=lambda x: x.order_count, reverse=reverse_flag)
-        elif metric_key == "gross_margin" or metric_key == "margin":
-            items.sort(key=lambda x: x.gross_margin_pct or 0.0, reverse=reverse_flag)
+        elif metric_key in ("gross_margin", "margin"):
+            items.sort(key=lambda x: x.gross_margin_pct if x.gross_margin_pct is not None else float("-inf"), reverse=reverse_flag)
+            if not reverse_flag:
+                items.sort(key=lambda x: (x.gross_margin_pct is None, x.gross_margin_pct or 0.0))
         elif metric_key == "velocity":
             items.sort(key=lambda x: x.velocity_units_per_day or 0.0, reverse=reverse_flag)
         else:  # default revenue
@@ -168,13 +187,18 @@ class ProductAnalyticsService:
         if not context or not context.business_id:
             raise ValueError("AnalysisContext requires non-empty business_id for database query execution")
 
+        unknown_cost_expr = case(
+            (Product.cost_applicability == "NOT_APPLICABLE", 0),
+            (Product.unit_cost.is_(None), 1),
+            (and_(Product.unit_cost == 0, Product.name.like("Uncataloged Product%")), 1),
+            else_=0,
+        )
         stmt = (
             select(
                 Product.category.label("category"),
                 func.coalesce(func.sum(SaleItem.line_total), Decimal("0.00")).label("revenue"),
-                func.coalesce(
-                    func.sum(SaleItem.quantity * Product.unit_cost), Decimal("0.00")
-                ).label("cogs"),
+                func.sum(SaleItem.quantity * Product.unit_cost).label("cogs"),
+                func.coalesce(func.sum(unknown_cost_expr), 0).label("unknown_cost_lines"),
                 func.coalesce(func.sum(SaleItem.quantity), 0).label("units"),
                 func.count(func.distinct(SaleItem.sale_id)).label("orders"),
             )
@@ -202,11 +226,18 @@ class ProductAnalyticsService:
         raw_items = []
         for r in rows:
             rev = Decimal(str(r.revenue)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            cogs = Decimal(str(r.cogs)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            profit = (rev - cogs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            unknown_lines = int(r.unknown_cost_lines or 0)
+            val_complete = unknown_lines == 0 and r.cogs is not None
+            if val_complete:
+                cogs: Decimal | None = Decimal(str(r.cogs)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                profit: Decimal | None = (rev - cogs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                margin_pct: float | None = round(float((profit / rev) * Decimal("100.0")), 2) if rev > 0 else 0.0
+            else:
+                cogs = None
+                profit = None
+                margin_pct = None
             units = int(r.units)
             orders = int(r.orders)
-            margin_pct = round(float((profit / rev) * Decimal("100.0")), 2) if rev > 0 else 0.0
 
             total_rev += rev
             raw_items.append(
@@ -218,13 +249,15 @@ class ProductAnalyticsService:
                     "units": units,
                     "orders": orders,
                     "margin_pct": margin_pct,
+                    "valuation_complete": val_complete,
+                    "unknown_cost_lines": unknown_lines,
                 }
             )
 
         # Sort items based on requested metric
         m_lower = metric.lower()
         if m_lower in ("profit", "gross_profit"):
-            raw_items.sort(key=lambda x: x["profit"], reverse=True)
+            raw_items.sort(key=lambda x: (x["profit"] is not None, x["profit"] if x["profit"] is not None else Decimal("0.00")), reverse=True)
             active_metric_key = "profit"
         elif m_lower in ("units", "units_sold"):
             raw_items.sort(key=lambda x: x["units"], reverse=True)
@@ -236,10 +269,13 @@ class ProductAnalyticsService:
             raw_items.sort(key=lambda x: x["revenue"], reverse=True)
             active_metric_key = "revenue"
 
-        items: List[BreakdownItem] = []
+        items: list[BreakdownItem] = []
         for item in raw_items:
             val = item[active_metric_key]
-            if isinstance(val, int):
+            if val is None:
+                val_dec = Decimal("0.00")
+                fmt = "UNCOSTED"
+            elif isinstance(val, int):
                 val_dec = Decimal(val)
                 fmt = f"{val:,}"
             else:
@@ -264,8 +300,10 @@ class ProductAnalyticsService:
                     metadata={
                         "units": item["units"],
                         "margin_pct": item["margin_pct"],
-                        "cogs": float(item["cogs"]),
+                        "cogs": float(item["cogs"]) if item["cogs"] is not None else None,
                         "revenue": float(item["revenue"]),
+                        "valuation_complete": item["valuation_complete"],
+                        "unknown_cost_lines": item["unknown_cost_lines"],
                     },
                 )
             )

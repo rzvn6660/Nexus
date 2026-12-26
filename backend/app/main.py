@@ -100,6 +100,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 def create_application() -> FastAPI:
     """Application factory for NEXUS FastAPI server."""
+    expose_docs = not (settings.is_production and not settings.DEBUG)
     app = FastAPI(
         title=settings.APP_TITLE,
         version=settings.APP_VERSION,
@@ -108,9 +109,9 @@ def create_application() -> FastAPI:
             "professional data analysts and empower business decision-makers. "
             "Where Business Data Becomes Intelligence."
         ),
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        docs_url="/docs" if expose_docs else None,
+        redoc_url="/redoc" if expose_docs else None,
+        openapi_url="/openapi.json" if expose_docs else None,
         lifespan=lifespan,
     )
 
@@ -155,7 +156,7 @@ def create_application() -> FastAPI:
     app.include_router(root_api_router, prefix="/api")
 
     # Root-level health aliases for standard container/CLI probes
-    from app.api.v1.endpoints.health import get_health, get_readiness, get_liveness
+    from app.api.v1.endpoints.health import get_health, get_liveness, get_readiness
     app.add_api_route("/health", get_health, methods=["GET"], include_in_schema=False)
     app.add_api_route("/health/ready", get_readiness, methods=["GET"], include_in_schema=False)
     app.add_api_route("/health/live", get_liveness, methods=["GET"], include_in_schema=False)

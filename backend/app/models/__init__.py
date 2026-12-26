@@ -1,5 +1,16 @@
 """ORM models package for NEXUS business domain."""
 
+from app.models.approvals import (
+    ApprovalDecision,
+    ApprovalDelegation,
+    ApprovalEvidenceRef,
+    ApprovalInstance,
+    ApprovalInstanceStage,
+    ApprovalNotificationEvent,
+    ApprovalWorkflow,
+    ApprovalWorkflowStage,
+    ApprovalWorkflowVersion,
+)
 from app.models.authorization import MerchantAuthorizationRecord
 from app.models.base import Base, TimestampMixin
 from app.models.connector import (
@@ -12,12 +23,86 @@ from app.models.continuous import (
     FindingFeedback,
     FindingScanRun,
 )
+from app.models.crm import (
+    CrmActivity,
+    CrmContact,
+    CrmContract,
+    CrmContractDocument,
+    CrmContractMilestone,
+    CrmContractType,
+    CrmContractVersion,
+    CrmCustomer,
+    CrmLead,
+    CrmOpportunity,
+)
+from app.models.procurement import (
+    ProcurementDocument,
+    ProcurementPoLink,
+    ProcurementPoVersion,
+    ProcurementReceiptMeta,
+    ProcurementSupplierContact,
+    ProcurementSupplierProfile,
+    PurchaseRequest,
+    PurchaseRequestLine,
+    SupplierQuotation,
+    SupplierQuotationLine,
+)
 from app.models.customer import Customer
 from app.models.expense import Expense
 from app.models.history import AnalysisRun, DecisionAuditEvent, DecisionRecord, GovernanceAuditEvent
 from app.models.inventory import Inventory
+from app.models.projects import (
+    Project,
+    ProjectActivityEvent,
+    ProjectAllocation,
+    ProjectBudgetRevision,
+    ProjectCostEntry,
+    ProjectDocument,
+    ProjectMilestone,
+    ProjectTask,
+    TaskComment,
+    TaskDependency,
+    TimesheetEntry,
+)
+from app.models.hr import (
+    AttendanceCorrection,
+    AttendanceRecord,
+    ContractVersion,
+    Department,
+    Employee,
+    EmployeeDocument,
+    EmployeeHistoryEvent,
+    EmploymentContract,
+    HolidayCalendar,
+    LeaveBalance,
+    LeaveRequest,
+    LeaveType,
+    PayrollComponent,
+    PayrollPeriod,
+    PayrollRun,
+    Payslip,
+    Position,
+    Team,
+    WorkLocation,
+    WorkSchedule,
+)
+from app.models.inventory_ops import (
+    InventoryValuationLayer,
+    StockCount,
+    StockCountLine,
+    StockReservation,
+    StockTransfer,
+    StockTransferLine,
+    StorageLocation,
+    UnitOfMeasure,
+    UomConversion,
+    Warehouse,
+    WarehouseStockBalance,
+    WarehouseUserAccess,
+)
 from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
 from app.models.manifest import ManifestSubmission, TenantTrustedKey
+from app.models.notifications import NotificationInboxItem, NotificationOutbox
 from app.models.okf import OKFBundleModel, OKFItemModel
 from app.models.product import Product
 from app.models.pulse import (
@@ -90,7 +175,14 @@ from app.models.finance import (
     FinanceForecastRevision,
     FinanceForecastAccuracyEvaluation,
     FinanceQualityGateEvaluation,
+    # WP-40 Loans & Equity
+    EquityStakeholder,
+    EquityTransaction,
+    LoanFacility,
+    LoanScheduleLine,
+    LoanTransaction,
 )
+from app.models.bi_saved_report import BISavedReport
 from app.models.bi_unified import (
     BIExecutiveSnapshot,
     BIPredictiveTrend,
@@ -108,6 +200,15 @@ __all__ = [
     "AccountType",
     "AccountingPeriod",
     "AnalysisRun",
+    "ApprovalDecision",
+    "ApprovalDelegation",
+    "ApprovalEvidenceRef",
+    "ApprovalInstance",
+    "ApprovalInstanceStage",
+    "ApprovalNotificationEvent",
+    "ApprovalWorkflow",
+    "ApprovalWorkflowStage",
+    "ApprovalWorkflowVersion",
     "AssetCategory",
     "AssetStatus",
     "Base",
@@ -134,6 +235,49 @@ __all__ = [
     "IngestionJob",
     "Inventory",
     "InventoryMovement",
+    "Project",
+    "ProjectActivityEvent",
+    "ProjectAllocation",
+    "ProjectBudgetRevision",
+    "ProjectCostEntry",
+    "ProjectDocument",
+    "ProjectMilestone",
+    "ProjectTask",
+    "TaskComment",
+    "TaskDependency",
+    "TimesheetEntry",
+    "AttendanceCorrection",
+    "AttendanceRecord",
+    "ContractVersion",
+    "Department",
+    "Employee",
+    "EmployeeDocument",
+    "EmployeeHistoryEvent",
+    "EmploymentContract",
+    "HolidayCalendar",
+    "LeaveBalance",
+    "LeaveRequest",
+    "LeaveType",
+    "PayrollComponent",
+    "PayrollPeriod",
+    "PayrollRun",
+    "Payslip",
+    "Position",
+    "Team",
+    "WorkLocation",
+    "WorkSchedule",
+    "InventoryValuationLayer",
+    "StockCount",
+    "StockCountLine",
+    "StockReservation",
+    "StockTransfer",
+    "StockTransferLine",
+    "StorageLocation",
+    "UnitOfMeasure",
+    "UomConversion",
+    "Warehouse",
+    "WarehouseStockBalance",
+    "WarehouseUserAccess",
     "Invoice",
     "InvoiceLine",
     "InvoicePayment",
@@ -150,6 +294,8 @@ __all__ = [
     "MovementStatus",
     "MovementType",
     "NormalBalance",
+    "NotificationInboxItem",
+    "NotificationOutbox",
     "OKFBundleModel",
     "OKFItemModel",
     "Organization",
@@ -194,6 +340,7 @@ __all__ = [
     # Phase 5 Unified Business Intelligence & Predictive Decision Support
     "BIExecutiveSnapshot",
     "BIPredictiveTrend",
+    "BISavedReport",
     # Phase 6 Secure Merchant Data Onboarding & Operational Readiness
     "MerchantImportApprovalNonce",
     "MerchantImportBatch",

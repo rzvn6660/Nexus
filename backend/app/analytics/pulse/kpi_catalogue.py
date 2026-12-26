@@ -231,7 +231,7 @@ class PulseKPICatalogueEngine:
                 Sale.transaction_date >= p_start,
                 Sale.transaction_date <= p_end,
                 Sale.status.in_(["completed", "shipped"]),
-                Product.unit_cost > 0,
+                Product.unit_cost.is_not(None),
                 ~Product.name.like("Uncataloged Product%"),
             )
         )
@@ -255,7 +255,7 @@ class PulseKPICatalogueEngine:
 
         cat_stmt = select(Product.selling_price, Product.unit_cost, Product.name).where(
             Product.business_id == business_id,
-            Product.unit_cost > 0,
+            Product.unit_cost.is_not(None),
             ~Product.name.like("Uncataloged Product%"),
         )
         cat_rows = session.execute(cat_stmt).all()

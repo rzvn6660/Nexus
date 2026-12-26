@@ -6,12 +6,14 @@ from app.api.v1.endpoints import (
     agent,
     analyst,
     analytics,
+    approvals,
     auth,
     bi,
     businesses,
     commercial,
     connectors,
     continuous,
+    crm,
     data,
     finance,
     finance_intelligence,
@@ -19,11 +21,17 @@ from app.api.v1.endpoints import (
     gateway,
     health,
     history,
+    hr,
+    inventory_ops,
     investigation,
     knowledge,
+    loans_and_equity,
     merchant_onboarding,
+    notifications,
     onboarding,
     organizations,
+    procurement,
+    projects,
     pulse,
     semantic,
 )
@@ -51,7 +59,15 @@ api_v1_router.include_router(connectors.router, prefix="/connectors", tags=["con
 api_v1_router.include_router(pulse.router, prefix="/pulse", tags=["pulse"])
 api_v1_router.include_router(analyst.router, prefix="/analyst", tags=["analyst"])
 api_v1_router.include_router(finance.router, prefix="/finance", tags=["finance"])
+api_v1_router.include_router(loans_and_equity.router, prefix="/finance", tags=["loans-equity"])
 api_v1_router.include_router(commercial.router, prefix="/commercial", tags=["commercial"])
+api_v1_router.include_router(crm.router, prefix="/crm", tags=["crm-contracts"])
+api_v1_router.include_router(procurement.router, prefix="/procurement", tags=["procurement"])
+api_v1_router.include_router(inventory_ops.router, prefix="/inventory", tags=["inventory-ops"])
+api_v1_router.include_router(hr.router, prefix="/hr", tags=["hr-payroll"])
+api_v1_router.include_router(projects.router, prefix="/projects", tags=["projects-timesheets"])
+api_v1_router.include_router(approvals.router, prefix="/approvals", tags=["approvals"])
+api_v1_router.include_router(notifications.router, prefix="/notifications", tags=["notifications"])
 api_v1_router.include_router(finance_intelligence.router, prefix="/finance/intelligence", tags=["finance-intelligence"])
 api_v1_router.include_router(bi.router, prefix="/bi", tags=["bi"])
 api_v1_router.include_router(merchant_onboarding.router, prefix="/merchant-onboarding", tags=["merchant-onboarding"])

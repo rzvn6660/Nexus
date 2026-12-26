@@ -139,14 +139,17 @@ class ContinuousDetectionEngine:
             return float(units), int(count)
 
         if metric_key == "gross_margin_pct":
-            # Net sales vs COGS
+            from app.analytics.inventory.cost_semantics import unknown_cost_sql_expr
+
+            # WP-50S: Never treat NULL or legacy Uncataloged Product 0.00 as verified zero cost
+            unknown_expr = unknown_cost_sql_expr(
+                Product.unit_cost, Product.name, Product.cost_applicability
+            )
             stmt = (
                 select(
                     func.coalesce(func.sum(SaleItem.line_total), Decimal("0.00")),
-                    func.coalesce(
-                        func.sum(SaleItem.quantity * func.coalesce(Product.unit_cost, Decimal("0.00"))),
-                        Decimal("0.00"),
-                    ),
+                    func.sum(SaleItem.quantity * Product.unit_cost),
+                    func.count(SaleItem.id).filter(unknown_expr),
                 )
                 .join(Sale, SaleItem.sale_id == Sale.id)
                 .join(Product, SaleItem.product_id == Product.id)
@@ -157,13 +160,12 @@ class ContinuousDetectionEngine:
                     Sale.transaction_date < end_dt,
                 )
             )
-            revenue, cogs = db.execute(stmt).first() or (Decimal("0.00"), Decimal("0.00"))
+            revenue, cogs, missing_cnt = db.execute(stmt).first() or (Decimal("0.00"), None, 0)
             rev_f = float(revenue)
+            if rev_f <= 0 or missing_cnt or cogs is None:
+                return 0.0, 0
             cogs_f = float(cogs)
-            if rev_f > 0:
-                margin_pct = ((rev_f - cogs_f) / rev_f) * 100.0
-            else:
-                margin_pct = 0.0
+            margin_pct = ((rev_f - cogs_f) / rev_f) * 100.0
             return round(margin_pct, 2), 1
 
         if metric_key == "stockout_risk_items":

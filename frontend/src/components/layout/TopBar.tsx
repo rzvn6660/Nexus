@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Search,
   Menu,
+  Bell,
   ShieldCheck,
   Building2,
   Sparkles,
@@ -17,6 +18,7 @@ import {
 import { HealthResponse } from '../../types/api';
 import { NexusSymbol } from '../brand/NexusSymbol';
 import { useTheme, ThemeChoice } from '../../context/ThemeContext';
+import { useI18n } from '../../i18n/I18nProvider';
 
 interface TopBarProps {
   currentRoute: string;
@@ -64,6 +66,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const themeMenuRef = useRef<HTMLDivElement>(null);
 
   const { theme, setTheme, resolvedTheme } = useTheme();
+  const { locale, setLocale, t } = useI18n();
 
   // Close menus on outside click or Escape key
   useEffect(() => {
@@ -168,6 +171,60 @@ export const TopBar: React.FC<TopBarProps> = ({
           title: 'Business Profile',
           subtitle: 'Multi-tenant organization profile, currency formatting, and operating parameters',
           badge: 'Tenant Profile',
+        };
+      case '/approvals':
+        return {
+          title: 'Universal Approvals',
+          subtitle: 'Multi-stage Maker/Checker workflows, delegations, and immutable decision audit',
+          badge: 'Governance',
+        };
+      case '/notifications':
+        return {
+          title: 'Notifications',
+          subtitle: 'In-app alerts inbox and admin delivery outbox',
+          badge: 'Inbox',
+        };
+      case '/intelligence':
+        return {
+          title: 'Executive BI',
+          subtitle: 'Cross-module KPIs, drill-downs, data quality warnings, and audited exports',
+          badge: 'BI',
+        };
+      case '/finance':
+        return {
+          title: 'Finance Brain',
+          subtitle: 'Accounting controls, loans & equity, subledgers, and readiness status',
+          badge: 'CFO',
+        };
+      case '/crm':
+        return {
+          title: 'CRM & Contracts',
+          subtitle: 'Customer lifecycle, opportunities, versioned contracts, and billing milestones',
+          badge: 'Commercial',
+        };
+      case '/procurement':
+        return {
+          title: 'Procurement & PRs',
+          subtitle: 'Purchase requests, approvals, purchase orders, goods receipts, and 3-way match',
+          badge: 'Procurement',
+        };
+      case '/inventory':
+        return {
+          title: 'Inventory & Warehouses',
+          subtitle: 'Multi-warehouse balances, transfers, reservations, counts, and honest valuation',
+          badge: 'WMS',
+        };
+      case '/hr':
+        return {
+          title: 'HR & Payroll',
+          subtitle: 'Directory, restricted employee records, leave, attendance, and non-GL payroll',
+          badge: 'HR',
+        };
+      case '/projects':
+        return {
+          title: 'Projects & Costs',
+          subtitle: 'Milestones, tasks, allocations, approved timesheets, budgets, and variance',
+          badge: 'Projects',
         };
       default:
         return {
@@ -296,6 +353,32 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
+        {/* Language / RTL Switcher (EN / العربية) */}
+        <button
+          type="button"
+          data-testid="locale-toggle-btn"
+          onClick={() => setLocale(locale === 'en' ? 'ar' : 'en')}
+          className="px-2.5 py-1.5 rounded-xl border text-xs font-medium bg-surface/80 hover:bg-surface-elevated border-surface-elevated text-slate-200 transition-colors"
+          title="Switch Language & Text Direction (LTR / RTL)"
+        >
+          {locale === 'en' ? 'العربية' : 'EN'}
+        </button>
+
+        {/* Notifications Inbox Direct Button */}
+        <button
+          type="button"
+          onClick={() => onNavigate?.('/notifications')}
+          className={`p-2 rounded-xl border text-xs transition-colors ${
+            currentRoute === '/notifications'
+              ? 'bg-cyan-950/60 text-cyan-400 border-cyan-500/30'
+              : 'bg-surface/80 hover:bg-surface-elevated border-surface-elevated text-slate-400 hover:text-white'
+          }`}
+          title="Open Notifications Inbox"
+          aria-label="Notifications"
+        >
+          <Bell className="w-4 h-4" />
+        </button>
+
         {/* Global Settings Direct Button */}
         <button
           onClick={() => onNavigate?.('/settings')}
@@ -314,12 +397,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="hidden xl:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-surface/60 border border-surface-elevated/80 text-[11px] font-mono text-slate-300">
           <div className="flex items-center gap-1 text-slate-400" title="API Key / JWT Session Active">
             <Key className="w-3 h-3 text-cyan-400" />
-            <span className="text-[10px]">Auth</span>
+            <span className="text-[10px]">{t('topbar.auth')}</span>
           </div>
           <span className="text-slate-400">•</span>
           <div className="flex items-center gap-1.5" title={`System Status: ${isHealthy ? 'Operational' : 'Checking'}`}>
             <ShieldCheck className={`w-3.5 h-3.5 ${isHealthy ? 'text-emerald-400' : 'text-amber-400'}`} />
-            <span>{isHealthy ? 'Healthy' : 'Checking'}</span>
+            <span>{isHealthy ? t('topbar.healthy') : t('topbar.checking')}</span>
           </div>
         </div>
 

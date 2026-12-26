@@ -1,7 +1,8 @@
 """Inventory ORM model tracking stock levels and reorder parameters."""
 
+from decimal import Decimal
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Integer, ForeignKey, CheckConstraint
+from sqlalchemy import String, Numeric, ForeignKey, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin
 
@@ -23,11 +24,11 @@ class Inventory(Base, TimestampMixin):
     product_id: Mapped[int] = mapped_column(
         ForeignKey("products.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
     )
-    stock_quantity: Mapped[int] = mapped_column(
-        Integer, default=0, nullable=False, doc="Current physically available stock units"
+    stock_quantity: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), default=Decimal("0.0000"), nullable=False, doc="Current physically available stock units"
     )
-    reorder_threshold: Mapped[int] = mapped_column(
-        Integer, default=10, nullable=False, doc="Inventory level below which reorder is triggered"
+    reorder_threshold: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), default=Decimal("10.0000"), nullable=False, doc="Inventory level below which reorder is triggered"
     )
     warehouse_location: Mapped[str] = mapped_column(
         String(128), default="Main Warehouse", nullable=False, doc="Physical storage bin / zone"

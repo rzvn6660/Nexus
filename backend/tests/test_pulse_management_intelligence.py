@@ -1127,7 +1127,7 @@ def test_pulse_missing_cost_data_strictly_unavailable(pulse_db_session: Session)
     biz_id = "biz-pulse-no-cost-data"
     biz = _seed_pulse_tenant(session, biz_id, "Zero Cost Data Merchant")
 
-    # Seed products without cost (unit_cost=0)
+    # Seed products without cost (WP-50R / Migration 027: NULL = UNKNOWN_COST, whereas 0.00 = EXPLICIT_ZERO_COST)
     prod = Product(
         sku="SKU-NO-COST",
         name="Mystery Item",
@@ -1135,7 +1135,7 @@ def test_pulse_missing_cost_data_strictly_unavailable(pulse_db_session: Session)
         subcategory="General",
         business_id=biz_id,
         selling_price=Decimal("50.00"),
-        unit_cost=Decimal("0.00"),
+        unit_cost=None,
     )
     session.add(prod)
     session.flush()

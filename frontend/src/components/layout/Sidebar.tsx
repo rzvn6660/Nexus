@@ -6,6 +6,8 @@ import {
   TrendingUp,
   MessageSquare,
   Database,
+  FolderKanban,
+  Layers,
   BookOpen,
   History,
   Building2,
@@ -15,12 +17,19 @@ import {
   Radio,
   UserCheck,
   Activity,
+  Bell,
   Settings,
   BrainCircuit,
+  Briefcase,
   Scale,
+  ShieldCheck,
+  ShoppingCart,
+  Users,
+  Warehouse,
 } from 'lucide-react';
 import { DatabaseHealth } from '../../types/api';
 import { NexusLogo } from '../brand/NexusLogo';
+import { useI18n } from '../../i18n/I18nProvider';
 
 interface SidebarProps {
   currentRoute: string;
@@ -52,59 +61,108 @@ export const Sidebar: React.FC<SidebarProps> = ({
   dbHealth,
   onCloseMobile,
 }) => {
+  const { t } = useI18n();
   const navGroups: NavGroup[] = [
     {
-      label: 'INTELLIGENCE WORKSPACE',
+      label: t('nav.group.intelligence'),
       items: [
         {
-          title: 'Overview',
+          title: t('nav.overview'),
           route: '/',
           icon: LayoutDashboard,
           badge: 'Live',
         },
         {
-          title: 'Ask NEXUS',
+          title: t('nav.executive_bi'),
+          route: '/intelligence',
+          icon: Layers,
+          badge: 'BI',
+        },
+        {
+          title: t('nav.ask'),
           route: '/ask',
           icon: MessageSquare,
           badge: 'Console',
         },
         {
-          title: 'Analyst Studio',
+          title: t('nav.analyst_studio'),
           route: '/analyst-studio',
           icon: BrainCircuit,
           badge: 'Team',
         },
         {
-          title: 'Customer Retention',
+          title: t('nav.retention'),
           route: '/retention',
           icon: UserCheck,
           badge: 'Churn',
         },
         {
-          title: 'NEXUS Pulse',
+          title: t('nav.pulse'),
           route: '/pulse',
           icon: Activity,
           badge: 'Reports',
         },
         {
-          title: 'Finance Brain',
+          title: t('nav.finance'),
           route: '/finance',
           icon: Scale,
           badge: 'CFO',
         },
         {
-          title: 'Analytics',
+          title: t('nav.approvals'),
+          route: '/approvals',
+          icon: ShieldCheck,
+          badge: 'SoD',
+        },
+        {
+          title: t('nav.notifications'),
+          route: '/notifications',
+          icon: Bell,
+          badge: 'Inbox',
+        },
+        {
+          title: t('nav.crm'),
+          route: '/crm',
+          icon: Briefcase,
+          badge: 'Sales',
+        },
+        {
+          title: t('nav.procurement'),
+          route: '/procurement',
+          icon: ShoppingCart,
+          badge: 'Buy',
+        },
+        {
+          title: t('nav.inventory'),
+          route: '/inventory',
+          icon: Warehouse,
+          badge: 'WMS',
+        },
+        {
+          title: t('nav.hr'),
+          route: '/hr',
+          icon: Users,
+          badge: 'HR',
+        },
+        {
+          title: t('nav.projects'),
+          route: '/projects',
+          icon: FolderKanban,
+          badge: 'PM',
+        },
+        {
+          title: t('nav.analytics'),
           route: '/analytics',
           icon: BarChart3,
         },
         {
-          title: 'Forecast',
+          title: t('nav.forecasts'),
           route: '/forecasts',
           icon: TrendingUp,
           badge: 'Horizon',
         },
         {
-          title: 'Investigate',
+          title: t('nav.investigations'),
           route: '/investigations',
           icon: SearchCode,
           badge: 'Diagnostic',
@@ -112,31 +170,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
-      label: 'DATA & ONTOLOGY',
+      label: t('nav.group.data'),
       items: [
         {
-          title: 'Connectors & Ingestion',
+          title: t('nav.connectors'),
           route: '/connectors',
           icon: Radio,
           badge: 'Evidence',
         },
         {
-          title: 'Data Health & Schema',
+          title: t('nav.data'),
           route: '/data',
           icon: Database,
         },
         {
-          title: 'Knowledge & KPIs',
+          title: t('nav.knowledge'),
           route: '/knowledge',
           icon: BookOpen,
         },
       ],
     },
     {
-      label: 'GOVERNANCE & AUDIT',
+      label: t('nav.group.governance'),
       items: [
         {
-          title: 'Analyses & Decisions',
+          title: t('nav.history'),
           route: '/history',
           icon: History,
           badge: 'Audit',
@@ -144,16 +202,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
-      label: 'SETTINGS & MANAGEMENT',
+      label: t('nav.group.settings'),
       items: [
         {
-          title: 'Global Settings',
+          title: t('nav.settings'),
           route: '/settings',
           icon: Settings,
           badge: 'Hub',
         },
         {
-          title: 'Business Profile',
+          title: t('nav.business'),
           route: '/business',
           icon: Building2,
           badge: 'Tenant',
@@ -173,7 +231,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`h-full bg-void border-r border-surface-elevated/80 flex flex-col justify-between transition-all duration-200 z-30 select-none ${
+      className={`h-full bg-void border-e border-surface-elevated/80 flex flex-col justify-between transition-all duration-200 z-30 select-none ${
         collapsed ? 'w-20' : 'w-64'
       }`}
       aria-label="Main Navigation"
@@ -245,7 +303,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {/* Active Accent Pill on left edge */}
                   {isActive && (
                     <span
-                      className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-cyan-400 rounded-r shadow-[0_0_8px_rgba(6,182,212,0.8)]"
+                      className="absolute start-0 top-1.5 bottom-1.5 w-1 bg-cyan-400 rounded-e shadow-[0_0_8px_rgba(6,182,212,0.8)]"
                       aria-hidden="true"
                     />
                   )}
@@ -313,7 +371,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="font-semibold text-slate-400">NEXUS Sovereign</span>
             <span className="inline-flex items-center gap-1 text-slate-400 font-mono text-[10px]">
               <Radio className="w-2.5 h-2.5 text-cyan-400" />
-              v1.0.0 (Rev 022)
+              v1.0.0 (Rev 055)
             </span>
           </div>
         )}

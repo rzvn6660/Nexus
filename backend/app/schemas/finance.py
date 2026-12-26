@@ -263,7 +263,7 @@ class ExpenseRecordResponse(BaseModel):
 
 class StockReceiptRequest(BaseModel):
     product_id: int
-    quantity: int = Field(..., gt=0)
+    quantity: Decimal = Field(..., gt=0)
     unit_cost: Optional[Decimal] = Field(default=None, ge=0)
     reference: Optional[str] = None
     movement_date: Optional[date] = None
@@ -272,7 +272,7 @@ class StockReceiptRequest(BaseModel):
 
 class StockAdjustmentRequest(BaseModel):
     product_id: int
-    counted_quantity: int = Field(..., ge=0)
+    counted_quantity: Decimal = Field(..., ge=0)
     reason_code: str
     movement_date: Optional[date] = None
     reference: Optional[str] = None
@@ -284,13 +284,13 @@ class InventoryMovementResponse(BaseModel):
     product_id: int
     movement_date: date
     movement_type: str
-    quantity: int
+    quantity: Decimal
     unit_cost: Optional[Decimal] = None
     total_cost: Optional[Decimal] = None
     valuation_status: str
     reason_code: Optional[str] = None
-    stock_before: int
-    stock_after: int
+    stock_before: Decimal
+    stock_after: Decimal
     status: str
     journal_entry_id: Optional[str] = None
 

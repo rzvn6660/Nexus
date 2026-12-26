@@ -13,6 +13,7 @@ import {
   Download,
   FileCheck,
   FileText,
+  Landmark,
   Layers,
   PieChart,
   Plus,
@@ -54,6 +55,11 @@ import {
   OperationalAccountingWorkspace,
   OperationalTab,
 } from '../components/finance/OperationalAccountingWorkspace';
+const LoansAndEquityWorkspace = React.lazy(() =>
+  import('../components/finance/LoansAndEquityWorkspace').then((m) => ({
+    default: m.LoansAndEquityWorkspace,
+  }))
+);
 import { FinanceIntelligenceService } from '../services/financeIntelligence';
 import {
   AnomalyScanReport,
@@ -98,6 +104,7 @@ type FinanceTab =
   | 'journals'
   | 'periods'
   | 'accruals'
+  | 'loans_equity'
   | 'health_radar'
   | 'fpa_budgets'
   | 'three_statement'
@@ -133,7 +140,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
     }
     const validTabs: FinanceTab[] = [
       'overview', 'management_intelligence', 'financial_statements', 'master_data', 'commercial', 'invoices', 'credit_notes', 'customer_advances', 'vendor_prepayments', 'opening_balances', 'bank_reconciliation', 'tax_fx',
-      'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals',
+      'receivables', 'payables', 'fixed_assets', 'inventory', 'journals', 'periods', 'accruals', 'loans_equity',
       'health_radar', 'fpa_budgets', 'three_statement',
       'cash_forecast', 'working_capital', 'scenarios', 'unit_economics',
       'anomalies', 'valuation', 'decisions', 'quality_gates',
@@ -508,6 +515,7 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
           { id: 'journals', label: 'Manual Journals', icon: Scale },
           { id: 'periods', label: 'Period Close', icon: ShieldCheck },
           { id: 'accruals', label: 'Expense Accruals', icon: Clock },
+          { id: 'loans_equity', label: 'Loans & Equity', icon: Landmark },
           { id: 'health_radar', label: 'Financial Health Radar', icon: Activity },
           { id: 'quality_gates', label: 'Quality Gates & Controls', icon: ShieldCheck },
           { id: 'forecast_actual', label: 'Forecast vs Actual & Accuracy', icon: BarChart3 },
@@ -1949,6 +1957,18 @@ export const FinanceBrainPage: React.FC<FinanceBrainPageProps> = ({
         activeTab === 'periods' ||
         activeTab === 'accruals') && (
         <OperationalAccountingWorkspace businessId={businessId} activeTab={activeTab as OperationalTab} />
+      )}
+
+      {activeTab === 'loans_equity' && (
+        <React.Suspense
+          fallback={
+            <div className="p-4 rounded-xl bg-surface border border-surface-elevated text-xs text-slate-300">
+              Loading Loans & Equity workspace...
+            </div>
+          }
+        >
+          <LoansAndEquityWorkspace businessId={businessId} activeRole={resolvedRole} />
+        </React.Suspense>
       )}
     </div>
   );
