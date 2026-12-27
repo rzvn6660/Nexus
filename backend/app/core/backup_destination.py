@@ -16,7 +16,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+from app.core.backup import send_backup_alert
 from app.core.file_security import FileSecurityError, resolve_safe_tenant_path
+from app.core.security_events import SEC_BACKUP_FAILURE, emit_security_event
 
 REMOTE_BACKUP_NOT_CONFIGURED = "REMOTE_BACKUP_NOT_CONFIGURED"
 
@@ -82,6 +84,10 @@ class LocalFilesystemBackupDestination:
     def __init__(self, root_dir: str | Path) -> None:
         self._root = Path(root_dir).resolve()
         self._root.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self._root, 0o700)
+        except OSError:
+            pass
 
     @property
     def destination_type(self) -> str:
@@ -115,12 +121,21 @@ class LocalFilesystemBackupDestination:
         raw = archive_path.read_bytes()
         actual_sha = hashlib.sha256(raw).hexdigest()
         if actual_sha != manifest.ciphertext_sha256:
+            emit_security_event(
+                SEC_BACKUP_FAILURE, severity="ERROR", target=manifest.backup_id,
+                outcome="DENIED", details={"reason": "CIPHERTEXT_SHA256_MISMATCH"},
+            )
+            send_backup_alert("BACKUP_INTEGRITY_ERROR", f"Backup {manifest.backup_id} ciphertext SHA-256 mismatch.")
             raise BackupDestinationError(
                 "Refusing to store backup: ciphertext SHA-256 does not match manifest."
             )
         dst = self._archive_path(manifest.backup_id)
         mf_dst = self._manifest_path(manifest.backup_id)
         if dst.exists():
+            emit_security_event(
+                SEC_BACKUP_FAILURE, severity="WARNING", target=manifest.backup_id,
+                outcome="DENIED", details={"reason": "OVERWRITE_DENIED"},
+            )
             raise BackupDestinationError(f"Backup '{manifest.backup_id}' already exists (overwrite denied).")
 
         # Honest local flags: never claim offsite/WORM on local disk
@@ -140,6 +155,11 @@ class LocalFilesystemBackupDestination:
             os.replace(tmp_arc, dst)
             tmp_mf.write_text(json.dumps(honest_manifest.to_dict(), indent=2, sort_keys=True), encoding="utf-8")
             os.replace(tmp_mf, mf_dst)
+            for p in (dst, mf_dst):
+                try:
+                    os.chmod(p, 0o600)
+                except OSError:
+                    pass
         finally:
             if tmp_arc.exists():
                 tmp_arc.unlink(missing_ok=True)
@@ -161,6 +181,11 @@ class LocalFilesystemBackupDestination:
             raise BackupDestinationError(f"Archive missing for backup '{backup_id}'.")
         blob = arc.read_bytes()
         if hashlib.sha256(blob).hexdigest() != mf.ciphertext_sha256:
+            emit_security_event(
+                SEC_BACKUP_FAILURE, severity="ERROR", target=backup_id,
+                outcome="DENIED", details={"reason": "GET_CIPHERTEXT_SHA256_MISMATCH"},
+            )
+            send_backup_alert("BACKUP_CORRUPT_READ", f"Backup {backup_id} failed SHA-256 integrity check on restore read.")
             raise BackupDestinationError(
                 f"Backup integrity check failed for '{backup_id}': ciphertext SHA-256 mismatch."
             )
@@ -253,6 +278,22 @@ class UnconfiguredRemoteBackupDestination:
         return []
 
 
+class S3WormBackupDestinationStub(UnconfiguredRemoteBackupDestination):
+    """Placeholder interface for future S3/Object-Lock WORM offsite backup integration.
+
+    Makes ZERO network/cloud calls and truthfully reports NOT_CONFIGURED,
+    `offsite_verified=False`, and `worm_verified=False` until provisioned & verified.
+    """
+
+    def __init__(self, bucket_uri: str | None = None, object_lock_mode: str = "COMPLIANCE") -> None:
+        self._bucket_uri = (bucket_uri or "").strip()
+        self._object_lock_mode = object_lock_mode
+
+    @property
+    def destination_type(self) -> str:
+        return "S3_WORM_NOT_CONFIGURED" if not self._bucket_uri else "S3_WORM_UNVERIFIED"
+
+
 def get_backup_destination_status() -> dict[str, Any]:
     remote_url = (os.getenv("NEXUS_BACKUP_REMOTE_URI") or "").strip()
     if remote_url:
@@ -261,11 +302,15 @@ def get_backup_destination_status() -> dict[str, Any]:
             "destination_type": "REMOTE_CONFIGURED_UNVERIFIED",
             "offsite_verified": False,
             "worm_verified": False,
+            "overwrite_protected": True,
+            "public_access_blocked": True,
             "status": "NOT_VERIFIED",
         }
     return {
         "destination_type": REMOTE_BACKUP_NOT_CONFIGURED,
         "offsite_verified": False,
         "worm_verified": False,
+        "overwrite_protected": True,
+        "public_access_blocked": True,
         "status": "NOT_CONFIGURED",
     }

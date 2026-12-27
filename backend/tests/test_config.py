@@ -164,6 +164,7 @@ def test_alembic_full_migration_chain() -> None:
         "053_universal_approval_engine",
         "054_durable_notifications",
         "055_inventory_cost_semantics_and_indexes",
+        "056_tenant_rls_policies",
     )
 
     # Walk from head to base None

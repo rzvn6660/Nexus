@@ -231,7 +231,7 @@ def test_03_kpi_availability_grounding(
     # Customer Retention requires at least 90 days history -> INSUFFICIENT_HISTORY (only 10 days)
     assert metrics["customer_retention"]["status"] == "INSUFFICIENT_HISTORY"
 
-    # Now add Product with zero unit_cost
+    # Add Product with UNKNOWN unit_cost (None) -> REQUIRES_COST_DATA
     prod = Product(
         business_id=biz_a.id,
         sku="SKU-TEST-1",
@@ -239,7 +239,7 @@ def test_03_kpi_availability_grounding(
         category="General",
         subcategory="Widgets",
         selling_price=Decimal("100.00"),
-        unit_cost=Decimal("0.00"),
+        unit_cost=None,
     )
     db_session.add(prod)
     db_session.commit()
@@ -251,7 +251,18 @@ def test_03_kpi_availability_grounding(
     )
     assert model.metrics_json["gross_margin"]["status"] == "REQUIRES_COST_DATA"
 
-    # Update Product with unit_cost > 0 -> becomes AVAILABLE
+    # Explicit zero cost on a cataloged SKU (WP-50S EXPLICIT_ZERO_COST) -> AVAILABLE
+    prod.unit_cost = Decimal("0.00")
+    db_session.commit()
+
+    model = TenantSemanticService.generate_business_understanding(
+        business_id=biz_a.id,
+        organization_id=biz_a.organization_id,
+        db=db_session,
+    )
+    assert model.metrics_json["gross_margin"]["status"] == "AVAILABLE"
+
+    # Update Product with positive unit_cost -> remains AVAILABLE
     prod.unit_cost = Decimal("40.00")
     db_session.commit()
 

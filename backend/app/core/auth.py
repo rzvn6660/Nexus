@@ -18,6 +18,8 @@ from app.core.database import get_db_session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.security import api_key_header
+from app.core.security_events import SEC_CROSS_TENANT_ATTEMPT, emit_security_event
+from app.core.tenant_rls import bind_request_tenant_context
 from app.models.tenant import (
     Business,
     Organization,
@@ -380,6 +382,15 @@ def verify_user_business_access(
             "SECURITY: IDOR attempt — user_id=%s attempted to %s business_id=%s (org_id=%s not in user orgs)",
             user.id, action, business_id, biz.organization_id,
         )
+        emit_security_event(
+            SEC_CROSS_TENANT_ATTEMPT,
+            severity="WARNING",
+            organization_id=biz.organization_id,
+            business_id=business_id,
+            actor_id=user.id,
+            target=action,
+            outcome="DENIED",
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You do not have permission to access this business workspace.",
@@ -391,6 +402,8 @@ def verify_user_business_access(
             detail=f"Access denied: Business workspace '{business_id}' is archived or deleted.",
         )
 
+    # WP-53: Bind verified server-side tenant context for transaction-local PostgreSQL RLS.
+    bind_request_tenant_context(db, organization_id=biz.organization_id, business_id=biz.id)
     return biz
 
 

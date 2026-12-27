@@ -76,10 +76,13 @@ SessionLocal = sessionmaker(
 
 def get_db() -> Generator[Session, None, None]:
     """FastAPI dependency yielding a managed database session."""
+    from app.core.tenant_rls import reset_request_tenant_context
+
     db: Session = SessionLocal()
     try:
         yield db
     finally:
+        reset_request_tenant_context()
         db.close()
 
 

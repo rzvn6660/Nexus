@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.agents.state.models import AgentState
 from app.agents.tools.registry import tool_registry
 from app.core.database import SessionLocal
+from app.core.tenant_rls import tenant_rls_context
 
 
 def execute_tool_node(state: AgentState, config: RunnableConfig | None = None) -> dict[str, Any]:
@@ -73,8 +74,23 @@ def execute_tool_node(state: AgentState, config: RunnableConfig | None = None) -
             "timestamp": datetime.now(UTC).isoformat(),
         })
 
-        # Execute registered tool
-        exec_result = tool_registry.execute(tool_name, session, arguments)
+        # Execute registered tool (bind transaction-local RLS context for standalone sessions)
+        biz_id_arg = arguments.get("business_id")
+        if not session_provided and isinstance(biz_id_arg, str) and biz_id_arg.strip():
+            from sqlalchemy import select
+
+            from app.models.tenant import Business
+
+            org_id = session.execute(
+                select(Business.organization_id).where(Business.id == biz_id_arg.strip())
+            ).scalar_one_or_none()
+            if org_id:
+                with tenant_rls_context(session, organization_id=str(org_id), business_id=biz_id_arg.strip()):
+                    exec_result = tool_registry.execute(tool_name, session, arguments)
+            else:
+                exec_result = tool_registry.execute(tool_name, session, arguments)
+        else:
+            exec_result = tool_registry.execute(tool_name, session, arguments)
         tool_results.append(exec_result.model_dump())
 
         if exec_result.status == "success":

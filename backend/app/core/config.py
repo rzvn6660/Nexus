@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     BACKEND_HOST: str = "0.0.0.0"
     BACKEND_PORT: int = 8000
     API_V1_PREFIX: str = "/api/v1"
+    API_DOCS_ENABLED: bool | None = None  # None = auto (enabled in dev/test ONLY; disabled in staging & production)
+    ALLOWED_HOSTS: list[str] | str = ["*"]
+    MAX_REQUEST_BODY_BYTES: int = 50 * 1024 * 1024  # 50 MiB hard Content-Length cap
     BACKEND_CORS_ORIGINS: list[str] | str = [
         "http://localhost:3000",
         "http://localhost:5173",
@@ -304,10 +307,39 @@ class Settings(BaseSettings):
             raise ValueError(f"SECURE_HSTS_SECONDS must be non-negative, got {val}")
         return val
 
+    @field_validator("ALLOWED_HOSTS", mode="before")
+    @classmethod
+    def assemble_allowed_hosts(cls, v: str | list[str]) -> list[str]:
+        """Parse comma-separated host allowlist into list."""
+        if isinstance(v, str) and not v.startswith("["):
+            return [i.strip() for i in v.split(",") if i.strip()]
+        if isinstance(v, list):
+            return [str(i).strip() for i in v if str(i).strip()]
+        return ["*"]
+
     @property
     def is_production(self) -> bool:
         """Helper to verify if running in production mode."""
         return self.APP_ENV.lower() == "production"
+
+    @property
+    def is_staging(self) -> bool:
+        """Helper to verify if running in staging mode."""
+        return self.APP_ENV.lower() == "staging"
+
+    def effective_api_docs_enabled(self) -> bool:
+        """Return whether Swagger/ReDoc/OpenAPI schema endpoints should be exposed.
+
+        Security policy (WP-53):
+        - Production: ALWAYS disabled when DEBUG=False (even if API_DOCS_ENABLED=True).
+        - Staging: Disabled by default unless explicitly opted in via API_DOCS_ENABLED=true.
+        - Development / Test: Enabled by default unless API_DOCS_ENABLED=false.
+        """
+        if self.is_production and not self.DEBUG:
+            return False
+        if self.API_DOCS_ENABLED is not None:
+            return bool(self.API_DOCS_ENABLED)
+        return not (self.is_production or self.is_staging)
 
     @property
     def effective_db_ssl_mode(self) -> str | None:
@@ -656,10 +688,21 @@ class Settings(BaseSettings):
         return self
 
     def get_sanitized_cors_origins(self) -> list[str]:
-        """Return allowed CORS origins, strictly stripping wildcards in production."""
-        if self.is_production:
+        """Return allowed CORS origins, strictly stripping wildcards in production and staging."""
+        if self.is_production or self.is_staging:
             return [o for o in self.BACKEND_CORS_ORIGINS if o != "*"]
         return list(self.BACKEND_CORS_ORIGINS)
+
+    def get_effective_allowed_hosts(self) -> list[str]:
+        """Return validated ALLOWED_HOSTS without permissive wildcards in production."""
+        raw = (
+            list(self.ALLOWED_HOSTS)
+            if isinstance(self.ALLOWED_HOSTS, list)
+            else [i.strip() for i in str(self.ALLOWED_HOSTS).split(",") if i.strip()]
+        )
+        if self.is_production:
+            return [h for h in raw if h and "*" not in h]
+        return raw
 
 
 @lru_cache

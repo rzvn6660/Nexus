@@ -42,7 +42,10 @@ class RequestCorrelationMiddleware(BaseHTTPMiddleware):
 
             return response
         finally:
-            # Reset ContextVar to prevent leak across pooled tasks/threads
+            # Reset ContextVars to prevent leak across pooled tasks/threads
+            from app.core.tenant_rls import reset_request_tenant_context
+
+            reset_request_tenant_context()
             correlation_id_var.reset(token)
 
 
@@ -85,6 +88,33 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Strict-Transport-Security"] = "; ".join(hsts_parts)
 
         return response
+
+
+class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    """WP-53: Reject oversized HTTP requests based on Content-Length before buffering body."""
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        raw_len = request.headers.get("content-length")
+        if raw_len is not None:
+            try:
+                content_len = int(raw_len.strip())
+            except ValueError:
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+            if content_len < 0:
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(status_code=400, content={"detail": "Invalid negative Content-Length header."})
+            max_bytes = int(getattr(settings, "MAX_REQUEST_BODY_BYTES", 50 * 1024 * 1024))
+            if content_len > max_bytes:
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds maximum allowed size ({max_bytes} bytes)."},
+                )
+        return await call_next(request)
 
 
 class PrometheusMetricsMiddleware(BaseHTTPMiddleware):

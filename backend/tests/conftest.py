@@ -70,11 +70,14 @@ def setup_test_database():
 
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
-    """Clear auth sliding-window records across test executions."""
+    """Clear auth sliding-window records and RLS tenant ContextVars across test executions."""
     from app.core.rate_limit import auth_rate_limiter
+    from app.core.tenant_rls import reset_request_tenant_context
     auth_rate_limiter.clear_all()
+    reset_request_tenant_context()
     yield
     auth_rate_limiter.clear_all()
+    reset_request_tenant_context()
 
 
 @pytest.fixture(scope="function")

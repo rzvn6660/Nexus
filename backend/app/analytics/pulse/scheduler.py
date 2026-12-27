@@ -15,6 +15,7 @@ from app.analytics.pulse.kpi_catalogue import PulseKPICatalogueEngine
 from app.analytics.pulse.notifications.base import NotificationPayload
 from app.analytics.pulse.notifications.dispatcher import PulseNotificationDispatcher
 from app.core.logging import get_logger
+from app.core.tenant_rls import tenant_rls_context
 from app.models.pulse import PulseReportSchedule
 from app.models.tenant import Business
 from app.schemas.pulse import DeliveryChannel, ReportFrequency, ReportType
@@ -138,6 +139,7 @@ class PulseScheduler:
                         PulseReportSchedule.id == sched_id,
                         PulseReportSchedule.is_enabled.is_(True),
                         PulseReportSchedule.next_run_at <= now_utc,
+                        Business.organization_id == PulseReportSchedule.organization_id,
                         Business.deleted_at.is_(None),
                         Business.status != "archived",
                     )
@@ -151,20 +153,25 @@ class PulseScheduler:
                     # Claimed by a concurrent worker or already advanced
                     continue
 
-                report_id = self._execute_single_schedule(session, sched, now_utc, base_url)
-                generated_report_ids.append(report_id)
+                with tenant_rls_context(
+                    session,
+                    organization_id=sched.organization_id,
+                    business_id=sched.business_id,
+                ):
+                    report_id = self._execute_single_schedule(session, sched, now_utc, base_url)
+                    generated_report_ids.append(report_id)
 
-                # Update schedule run markers
-                sched.last_run_at = now_utc
-                sched.next_run_at = self.calculate_next_run(
-                    frequency=sched.frequency,
-                    time_of_day=sched.time_of_day,
-                    timezone_str=sched.timezone,
-                    day_of_month=sched.day_of_month,
-                    day_of_week=sched.day_of_week,
-                    from_dt=now_utc,
-                )
-                session.commit()
+                    # Update schedule run markers
+                    sched.last_run_at = now_utc
+                    sched.next_run_at = self.calculate_next_run(
+                        frequency=sched.frequency,
+                        time_of_day=sched.time_of_day,
+                        timezone_str=sched.timezone,
+                        day_of_month=sched.day_of_month,
+                        day_of_week=sched.day_of_week,
+                        from_dt=now_utc,
+                    )
+                    session.commit()
             except Exception as ex:  # noqa: BLE001
                 session.rollback()
                 logger.error("Error executing Pulse schedule id=%s: %s", sched_id, ex)
@@ -259,18 +266,25 @@ class PulseScheduler:
         - Revenue Anomaly (>= 25% period drop)
         - Pending Retention Action Review Backlog (>= 5 pending)
         """
+        org_id = session.execute(
+            select(Business.organization_id).where(Business.id == business_id)
+        ).scalar_one_or_none()
+        if not org_id:
+            return []
+
         now_utc = as_of_time or datetime.now(UTC)
         p_start = now_utc - timedelta(days=30)
         c_start = p_start - timedelta(days=30)
 
-        kpis = PulseKPICatalogueEngine.compute_all_kpis(
-            session=session,
-            business_id=business_id,
-            period_start=p_start,
-            period_end=now_utc,
-            comparison_period_start=c_start,
-            comparison_period_end=p_start,
-        )
+        with tenant_rls_context(session, organization_id=str(org_id), business_id=business_id):
+            kpis = PulseKPICatalogueEngine.compute_all_kpis(
+                session=session,
+                business_id=business_id,
+                period_start=p_start,
+                period_end=now_utc,
+                comparison_period_start=c_start,
+                comparison_period_end=p_start,
+            )
 
         alerts_triggered: list[str] = []
         churn = kpis.churn

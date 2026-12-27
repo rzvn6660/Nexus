@@ -196,13 +196,33 @@ def get_operational_health(
     )
     sched_enabled = bool(getattr(settings, "CONTINUOUS_SCHEDULER_ENABLED", False))
     from app.core.backup_destination import get_backup_destination_status
+    from app.core.field_encryption import get_field_encryption_status
     from app.core.key_provider import serialize_key_provider_status
+    from app.core.tenant_rls import ALL_RLS_TENANT_TABLES
     from app.services.notification_service import NotificationService
 
     notif_status = NotificationService.get_provider_status()
     key_status = serialize_key_provider_status()
     dest_status = get_backup_destination_status()
+    field_enc_status = get_field_encryption_status()
     llm_enabled = bool(os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY"))
+    app_role_non_bypass: bool | None = None
+    if db_ok and db.get_bind() is not None and db.get_bind().dialect.name == "postgresql":
+        try:
+            row = db.execute(
+                text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            ).one_or_none()
+            if row is not None:
+                app_role_non_bypass = (not bool(row[0])) and (not bool(row[1]))
+        except Exception:
+            app_role_non_bypass = None
+    effective_hosts = settings.get_effective_allowed_hosts()
+    raw_hosts = (
+        list(settings.ALLOWED_HOSTS)
+        if isinstance(settings.ALLOWED_HOSTS, list)
+        else [str(settings.ALLOWED_HOSTS)]
+    )
+    rls_enforced_runtime = migration_rev == "056_tenant_rls_policies" and app_role_non_bypass is True
 
     return {
         "timestamp": datetime.now(UTC).isoformat(),
@@ -233,11 +253,34 @@ def get_operational_health(
                 "destination_type": dest_status["destination_type"],
                 "offsite_verified": dest_status["offsite_verified"],
                 "worm_verified": dest_status["worm_verified"],
+                "overwrite_protected": dest_status.get("overwrite_protected", False),
+                "public_access_blocked": dest_status.get("public_access_blocked", False),
+            },
+            "field_encryption": field_enc_status,
+            "rls_policy_layer": {
+                "status": (
+                    "ENABLED_ENFORCED"
+                    if rls_enforced_runtime
+                    else (
+                        "MIGRATION_056_UNENFORCED_ROLE"
+                        if migration_rev == "056_tenant_rls_policies"
+                        else "CONFIGURED_PENDING_MIGRATION_056"
+                    )
+                ),
+                "table_count": len(ALL_RLS_TENANT_TABLES),
+                "app_role_non_bypass": app_role_non_bypass,
+                "enforcement_verified_runtime": rls_enforced_runtime,
+            },
+            "allowed_hosts": {
+                "status": "HEALTHY" if ("*" not in raw_hosts and bool(effective_hosts)) else "NOT_CONFIGURED",
+                "restricted": "*" not in raw_hosts and bool(effective_hosts),
+                "wildcard_present": "*" in raw_hosts,
             },
             "external_llm": {"status": "HEALTHY" if llm_enabled else "NOT_CONFIGURED", "configured": llm_enabled},
             "api_docs": {
                 "status": "HEALTHY",
-                "exposed": not (settings.is_production and not settings.DEBUG),
+                "exposed": settings.effective_api_docs_enabled(),
+                "policy": "DEV_TEST_ONLY_DEFAULT_OFF_STAGING_PROD",
             },
         },
     }

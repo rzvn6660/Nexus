@@ -576,9 +576,9 @@ def test_wp17_full_end_to_end_finance_and_gl_reconciliation(
         ).status_code
         == 403
     )
-    # Remove member -> immediate revocation
+    # Remove last org membership -> WP-48 rotates token_version so prior JWT is globally revoked (401)
     assert client.delete(f"/api/v1/organizations/{org_a}/members/{mem_id}", headers=env["maker"]).status_code == 200
-    assert client.get(f"/api/v1/finance/{b}/credit-notes", headers=env["unassigned"]).status_code == 403
+    assert client.get(f"/api/v1/finance/{b}/credit-notes", headers=env["unassigned"]).status_code == 401
     # Last-owner protection
     owner_mem = db_session.execute(
         select(OrganizationMembership).where(

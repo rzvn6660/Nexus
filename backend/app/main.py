@@ -18,8 +18,10 @@ from app.core.logging import get_logger, setup_logging
 from app.core.middleware import (
     PrometheusMetricsMiddleware,
     RequestCorrelationMiddleware,
+    RequestSizeLimitMiddleware,
     SecurityHeadersMiddleware,
 )
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.core.sentry import init_sentry
 
 # Initialize structured logging
@@ -100,7 +102,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 def create_application() -> FastAPI:
     """Application factory for NEXUS FastAPI server."""
-    expose_docs = not (settings.is_production and not settings.DEBUG)
+    expose_docs = settings.effective_api_docs_enabled()
     app = FastAPI(
         title=settings.APP_TITLE,
         version=settings.APP_VERSION,
@@ -115,10 +117,20 @@ def create_application() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Request correlation, metrics, and security headers middleware
+    # Request correlation, metrics, size limit, and security headers middleware
     app.add_middleware(PrometheusMetricsMiddleware)
     app.add_middleware(RequestCorrelationMiddleware)
+    app.add_middleware(RequestSizeLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+
+    # TrustedHostMiddleware: fail closed in production if ALLOWED_HOSTS is missing or wildcarded.
+    allowed_hosts = settings.get_effective_allowed_hosts()
+    if settings.is_production and not allowed_hosts:
+        raise RuntimeError(
+            "Production startup failed: ALLOWED_HOSTS must list explicit non-wildcard hostnames when APP_ENV=production."
+        )
+    if allowed_hosts and allowed_hosts != ["*"]:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     # Cross-Origin Resource Sharing (strictly sanitized for production)
     allowed_origins = settings.get_sanitized_cors_origins()
@@ -127,8 +139,18 @@ def create_application() -> FastAPI:
             CORSMiddleware,
             allow_origins=allowed_origins,
             allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "Origin",
+                "X-API-Key",
+                "X-Business-ID",
+                "X-Request-ID",
+                "X-Correlation-ID",
+                "Idempotency-Key",
+            ],
         )
 
     # Global unhandled exception handler: shields internal tracebacks in production
@@ -162,14 +184,14 @@ def create_application() -> FastAPI:
     app.add_api_route("/health/live", get_liveness, methods=["GET"], include_in_schema=False)
 
     @app.get("/", summary="Root Index", tags=["system"])
-    def root_index() -> dict[str, str]:
+    def root_index() -> dict[str, str | None]:
         """Root landing endpoint providing system identification and navigation."""
         return {
             "name": settings.APP_NAME,
             "title": settings.APP_TITLE,
             "version": settings.APP_VERSION,
             "tagline": "Where Business Data Becomes Intelligence.",
-            "docs": "/docs",
+            "docs": "/docs" if expose_docs else None,
             "health": "/api/health",
             "liveness": "/api/health/live",
             "readiness": "/api/health/ready",

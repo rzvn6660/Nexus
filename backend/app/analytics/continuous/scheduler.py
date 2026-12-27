@@ -18,6 +18,7 @@ from app.analytics.continuous.service import ContinuousIntelligenceService
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
+from app.core.tenant_rls import tenant_rls_context
 from app.models.tenant import Business
 
 logger = get_logger("nexus.continuous.scheduler")
@@ -255,7 +256,7 @@ class ContinuousIntelligenceScheduler:
             raise ValueError("Either db or session_factory must be provided.")
 
         biz_query = (
-            select(Business.id)
+            select(Business.id, Business.organization_id)
             .where(
                 Business.deleted_at.is_(None),
                 Business.status != "archived",
@@ -264,34 +265,35 @@ class ContinuousIntelligenceScheduler:
             .limit(max_businesses)
         )
 
-        # 1. Fetch active (non-archived, non-soft-deleted) business IDs deterministically
+        # 1. Fetch active (non-archived, non-soft-deleted) business IDs and org IDs deterministically
         if session_factory is not None:
             discovery_db = session_factory()
             try:
-                business_ids = list(discovery_db.execute(biz_query).scalars().all())
+                business_rows = [(str(r[0]), str(r[1])) for r in discovery_db.execute(biz_query).all()]
             finally:
                 discovery_db.close()
         else:
             assert db is not None
-            business_ids = list(db.execute(biz_query).scalars().all())
+            business_rows = [(str(r[0]), str(r[1])) for r in db.execute(biz_query).all()]
 
         total_reconciled = 0
         businesses_scanned = 0
         errors: list[dict[str, str]] = []
 
-        for biz_id in business_ids:
+        for biz_id, org_id in business_rows:
             businesses_scanned += 1
-            # Reconcile pending scans for this business in an isolated session/transaction
+            # Reconcile pending scans for this business in an isolated session/transaction + RLS context
             if session_factory is not None:
                 biz_db = session_factory()
                 try:
-                    reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
-                        db=biz_db,
-                        business_id=biz_id,
-                        current_user=None,
-                        limit=batch_size,
-                    )
-                    total_reconciled += len(reconciled)
+                    with tenant_rls_context(biz_db, organization_id=org_id, business_id=biz_id):
+                        reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
+                            db=biz_db,
+                            business_id=biz_id,
+                            current_user=None,
+                            limit=batch_size,
+                        )
+                        total_reconciled += len(reconciled)
                 except Exception as biz_err:  # noqa: BLE001
                     biz_db.rollback()
                     logger.warning(
@@ -305,13 +307,14 @@ class ContinuousIntelligenceScheduler:
             else:
                 assert db is not None
                 try:
-                    reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
-                        db=db,
-                        business_id=biz_id,
-                        current_user=None,
-                        limit=batch_size,
-                    )
-                    total_reconciled += len(reconciled)
+                    with tenant_rls_context(db, organization_id=org_id, business_id=biz_id):
+                        reconciled = ContinuousIntelligenceService.reconcile_pending_ingestion_scans(
+                            db=db,
+                            business_id=biz_id,
+                            current_user=None,
+                            limit=batch_size,
+                        )
+                        total_reconciled += len(reconciled)
                 except Exception as biz_err:  # noqa: BLE001
                     db.rollback()
                     logger.warning(

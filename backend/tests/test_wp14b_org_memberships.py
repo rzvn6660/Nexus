@@ -250,7 +250,17 @@ def test_admin_policy_and_escalation_prevention(client: TestClient, env: dict[st
     )
 
 
-def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: dict[str, Any]) -> None:
+def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, db_session: Session, env: dict[str, Any]) -> None:
+    def _fresh_hdr(entry: dict[str, Any], org_id: str) -> dict[str, str]:
+        u = db_session.execute(select(UserIdentity).where(UserIdentity.id == entry["id"])).scalar_one()
+        tok = AuthService.create_access_token(
+            user_id=u.id,
+            email=u.email,
+            organization_id=org_id,
+            token_version=u.token_version,
+        )
+        return {"Authorization": f"Bearer {tok}"}
+
     # Viewer cannot list, add, update, or remove (403)
     assert client.get(f"/api/v1/organizations/{env['org_a']}/members", headers=_hdr(env["viewer_a"])).status_code == 403
     assert (
@@ -289,7 +299,6 @@ def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: 
     )
 
     # Last-owner protection (self-check returns 403, and second-owner demotion test)
-    # Add unassigned_2 as second owner, then verify last-owner protection if we demote owner_a vs single owner in org_b
     res_add_owner = client.post(
         f"/api/v1/organizations/{env['org_a']}/members",
         headers=_hdr(env["owner_a"]),
@@ -297,38 +306,41 @@ def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: 
     )
     assert res_add_owner.status_code == 201
     second_owner_mid = res_add_owner.json()["membership_id"]
+    # Refresh unassigned_2 JWT because prior test removed them (WP-48 rotates token_version)
+    second_owner_hdr = _fresh_hdr(env["unassigned_2"], env["org_a"])
 
-    # Now second_owner CAN demote owner_a because 2 owners exist; then owner_a cannot be demoted when only 1 remains
+    # Now second_owner CAN demote owner_a because 2 owners exist (WP-48 revokes owner_a's prior JWT)
     assert (
         client.patch(
             f"/api/v1/organizations/{env['org_a']}/members/{env['owner_a']['membership_id']}",
-            headers=_hdr(env["unassigned_2"]),
+            headers=second_owner_hdr,
             json={"role": "admin"},
         ).status_code
         == 200
     )
-    # Restore owner_a before cleanup; first test last-owner protection on org_a by having owner_a (now admin) fail,
-    # and test adding a 2nd owner to org_b? Instead, test unassigned_2 removing self -> 403, and restore owner_a!
+    assert client.get(f"/api/v1/organizations/{env['org_a']}/members", headers=_hdr(env["owner_a"])).status_code == 401
+    # Self-removal blocked while sole owner (403)
     assert (
         client.delete(
             f"/api/v1/organizations/{env['org_a']}/members/{second_owner_mid}",
-            headers=_hdr(env["unassigned_2"]),
+            headers=second_owner_hdr,
         ).status_code
         == 403
     )
-    # Promote owner_a back to owner via unassigned_2, then owner_a demotes & removes unassigned_2
+    # Promote owner_a back to owner via second_owner, then re-authenticate owner_a with fresh token_version
     assert (
         client.patch(
             f"/api/v1/organizations/{env['org_a']}/members/{env['owner_a']['membership_id']}",
-            headers=_hdr(env["unassigned_2"]),
+            headers=second_owner_hdr,
             json={"role": "owner"},
         ).status_code
         == 200
     )
+    owner_fresh_hdr = _fresh_hdr(env["owner_a"], env["org_a"])
     assert (
         client.delete(
             f"/api/v1/organizations/{env['org_a']}/members/{second_owner_mid}",
-            headers=_hdr(env["owner_a"]),
+            headers=owner_fresh_hdr,
         ).status_code
         == 200
     )
@@ -337,7 +349,7 @@ def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: 
     assert (
         client.post(
             f"/api/v1/organizations/{env['org_a']}/members",
-            headers=_hdr(env["owner_a"]),
+            headers=owner_fresh_hdr,
             json={"email": "missing@14b.test", "role": "viewer"},
         ).status_code
         == 404
@@ -345,7 +357,7 @@ def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: 
     assert (
         client.post(
             f"/api/v1/organizations/{env['org_a']}/members",
-            headers=_hdr(env["owner_a"]),
+            headers=owner_fresh_hdr,
             json={"email": env["inactive_u"]["email"], "role": "viewer"},
         ).status_code
         == 400
@@ -353,7 +365,7 @@ def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: 
     assert (
         client.post(
             f"/api/v1/organizations/{env['org_a']}/members",
-            headers=_hdr(env["owner_a"]),
+            headers=owner_fresh_hdr,
             json={"email": env["unassigned_2"]["email"], "role": "superadmin"},
         ).status_code
         == 422
@@ -361,19 +373,28 @@ def test_viewer_cross_tenant_and_last_owner_protection(client: TestClient, env: 
 
 
 def test_last_owner_demotion_and_removal_blocked_by_admin_or_co_owner(client: TestClient, db_session: Session, env: dict[str, Any]) -> None:
-    """Verify last-owner count check and immediate access revocation on membership removal."""
+    """Verify last-owner count check and immediate WP-48 token_version revocation on membership removal."""
     from app.api.v1.endpoints.organizations import _count_owners
     assert _count_owners(db_session, env["org_b"]) == 1
 
-    # Add unassigned_1 as admin, verify they can list members, remove them, and verify their existing JWT is immediately rejected (403)
+    owner_u = db_session.execute(select(UserIdentity).where(UserIdentity.id == env["owner_a"]["id"])).scalar_one()
+    owner_hdr = {
+        "Authorization": f"Bearer {AuthService.create_access_token(user_id=owner_u.id, email=owner_u.email, organization_id=env['org_a'], token_version=owner_u.token_version)}"
+    }
+
+    # Add unassigned_1 as admin, mint fresh JWT at current token_version, verify list 200, then remove -> immediate 401 revocation
     add_res = client.post(
         f"/api/v1/organizations/{env['org_a']}/members",
-        headers=_hdr(env["owner_a"]),
+        headers=owner_hdr,
         json={"email": env["unassigned_1"]["email"], "role": "admin"},
     )
     assert add_res.status_code == 201
     mid = add_res.json()["membership_id"]
-    assert client.get(f"/api/v1/organizations/{env['org_a']}/members", headers=_hdr(env["unassigned_1"])).status_code == 200
+    u1 = db_session.execute(select(UserIdentity).where(UserIdentity.id == env["unassigned_1"]["id"])).scalar_one()
+    u1_hdr = {
+        "Authorization": f"Bearer {AuthService.create_access_token(user_id=u1.id, email=u1.email, organization_id=env['org_a'], token_version=u1.token_version)}"
+    }
+    assert client.get(f"/api/v1/organizations/{env['org_a']}/members", headers=u1_hdr).status_code == 200
 
-    assert client.delete(f"/api/v1/organizations/{env['org_a']}/members/{mid}", headers=_hdr(env["owner_a"])).status_code == 200
-    assert client.get(f"/api/v1/organizations/{env['org_a']}/members", headers=_hdr(env["unassigned_1"])).status_code == 403
+    assert client.delete(f"/api/v1/organizations/{env['org_a']}/members/{mid}", headers=owner_hdr).status_code == 200
+    assert client.get(f"/api/v1/organizations/{env['org_a']}/members", headers=u1_hdr).status_code == 401

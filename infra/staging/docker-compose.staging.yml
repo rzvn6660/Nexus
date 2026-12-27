@@ -120,7 +120,9 @@ services:
       - LLM_ALLOW_EXTERNAL_CALLS=false
       - BACKEND_HOST=0.0.0.0
       - BACKEND_PORT=8000
-      - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS:-http://localhost:3001}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+      - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS:-http://localhost:3001,http://127.0.0.1:3001}
+      - API_DOCS_ENABLED=${API_DOCS_ENABLED:-false}
       - "SECRET_KEY=${SECRET_KEY:?Operational Error - SECRET_KEY must be provided in staging environment}"
       - "AUTH_JWT_SECRET=${AUTH_JWT_SECRET:?Operational Error - AUTH_JWT_SECRET must be provided in staging environment}"
       - API_KEY_ENABLED=${API_KEY_ENABLED:-false}

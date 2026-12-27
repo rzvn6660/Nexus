@@ -615,6 +615,10 @@ class EnvelopeEncryptionEngine:
 
         kms_key_id = envelope.get("kms_key_id")
         key_version = envelope.get("key_version") or kms_key_id
+        if not isinstance(key_version, str) or not key_version.strip():
+            raise CredentialDecryptionError(
+                "Malformed credential envelope: missing or invalid 'key_version'/'kms_key_id'."
+            )
 
         try:
             nonce = base64.b64decode(envelope["nonce"])
