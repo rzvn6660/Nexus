@@ -160,8 +160,13 @@ def get_bi_hr_summary(
     auth_ctx: FinanceAuthContext = Depends(require_finance_read),
     db: Session = Depends(get_db),
 ) -> HrBiSummaryOut:
-    """Return aggregated HR & payroll BI without exposing individual salaries or sensitive PII."""
-    return HrService.get_bi_summary(db, business_id=auth_ctx.business.id, as_of_date=as_of_date)
+    """Return aggregated HR & payroll BI with server-side payroll masking for non-owner/admin roles."""
+    return HrService.get_bi_summary(
+        db,
+        business_id=auth_ctx.business.id,
+        actor_role=auth_ctx.role,
+        as_of_date=as_of_date,
+    )
 
 
 @router.get(

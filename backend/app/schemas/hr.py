@@ -333,6 +333,7 @@ class HrBiSummaryOut(BaseModel):
     overtime_hours_total: str
     payroll_by_period: list[dict[str, Any]]
     payroll_by_department: list[dict[str, Any]]
+    payroll_restricted: bool = False
     note: str = (
         "Privacy-aware aggregated HR & payroll BI only. Individual compensation, emergency contacts, "
         "and payslip details are excluded. Payroll remains non-GL (gl_posted=false, payment_executed=false)."

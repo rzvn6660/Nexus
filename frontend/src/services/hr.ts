@@ -145,6 +145,7 @@ export interface HrBiSummary {
   overtime_hours_total: string;
   payroll_by_period: Array<{ period_code: string; run_number: string; status: string; currency: string; employee_count: number; total_gross: string; total_net: string; gl_posted: boolean; payment_executed: boolean }>;
   payroll_by_department: Array<{ department: string; currency: string; total_gross: string }>;
+  payroll_restricted?: boolean;
   note: string;
 }
 

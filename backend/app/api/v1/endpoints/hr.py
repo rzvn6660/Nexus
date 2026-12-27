@@ -158,7 +158,12 @@ def get_hr_bi_summary(
     ctx: FinanceAuthContext = Depends(require_finance_read),
     db: Session = Depends(get_db),
 ) -> HrBiSummaryOut:
-    return HrService.get_bi_summary(db, business_id=ctx.business.id, as_of_date=as_of_date)
+    return HrService.get_bi_summary(
+        db,
+        business_id=ctx.business.id,
+        actor_role=ctx.role,
+        as_of_date=as_of_date,
+    )
 
 
 # ----------------------------------------------------------------------

@@ -1349,10 +1349,23 @@ class HrService:
     # ------------------------------------------------------------------
     # Privacy-Aware BI Summary (aggregated only!)
     # ------------------------------------------------------------------
+    @staticmethod
+    def is_payroll_privileged_role(role: str | None) -> bool:
+        """Only owner/admin roles may access aggregated payroll BI (fail-closed)."""
+        return bool(role and role.strip().lower() in ("owner", "admin"))
+
     @classmethod
-    def get_bi_summary(cls, db: Session, *, business_id: str, as_of_date: date | None = None) -> HrBiSummaryOut:
+    def get_bi_summary(
+        cls,
+        db: Session,
+        *,
+        business_id: str,
+        actor_role: str | None = None,
+        as_of_date: date | None = None,
+    ) -> HrBiSummaryOut:
         ref = as_of_date or datetime.now(UTC).date()
         yr_start = date(ref.year, 1, 1)
+        is_payroll_allowed = cls.is_payroll_privileged_role(actor_role)
         emps = list(db.execute(select(Employee).where(Employee.business_id == business_id)).scalars().all())
         dept_map = {d.id: d for d in db.execute(select(Department).where(Department.business_id == business_id)).scalars()}
 
@@ -1378,13 +1391,35 @@ class HrService:
         abs_cnt = sum(1 for a in atts if a.status == AttendanceStatus.ABSENT.value)
         ot_tot = sum((_q2(a.overtime_hours) for a in atts), ZERO)
 
-        runs = list(db.execute(select(PayrollRun).where(and_(PayrollRun.business_id == business_id, PayrollRun.status != PayrollRunStatus.SUPERSEDED.value)).order_by(desc(PayrollRun.created_at))).scalars().all())
-        periods = {p.id: p.period_code for p in db.execute(select(PayrollPeriod).where(PayrollPeriod.business_id == business_id)).scalars()}
-        pay_by_dept: dict[tuple[str, str], Decimal] = {}
-        for r in runs:
-            for ps in r.payslips:
-                d_label = dept_map[ps.department_id].name if ps.department_id and ps.department_id in dept_map else "Unassigned"
-                pay_by_dept[(d_label, ps.currency)] = pay_by_dept.get((d_label, ps.currency), ZERO) + _q4(ps.gross_pay)
+        payroll_by_period: list[dict[str, Any]] = []
+        payroll_by_department: list[dict[str, Any]] = []
+        if is_payroll_allowed:
+            runs = list(db.execute(select(PayrollRun).where(and_(PayrollRun.business_id == business_id, PayrollRun.status != PayrollRunStatus.SUPERSEDED.value)).order_by(desc(PayrollRun.created_at))).scalars().all())
+            periods = {p.id: p.period_code for p in db.execute(select(PayrollPeriod).where(PayrollPeriod.business_id == business_id)).scalars()}
+            pay_by_dept: dict[tuple[str, str], Decimal] = {}
+            for r in runs:
+                for ps in r.payslips:
+                    d_label = dept_map[ps.department_id].name if ps.department_id and ps.department_id in dept_map else "Unassigned"
+                    pay_by_dept[(d_label, ps.currency)] = pay_by_dept.get((d_label, ps.currency), ZERO) + _q4(ps.gross_pay)
+            payroll_by_period = [
+                {
+                    "period_code": periods.get(r.payroll_period_id, r.payroll_period_id),
+                    "run_number": r.run_number,
+                    "status": r.status,
+                    "currency": r.currency,
+                    "employee_count": r.employee_count,
+                    "total_gross": str(_q4(r.total_gross)),
+                    "total_net": str(_q4(r.total_net)),
+                    "total_employer_cost": str(_q4(r.total_employer_cost)),
+                    "gl_posted": r.gl_posted,
+                    "payment_executed": r.payment_executed,
+                }
+                for r in runs
+            ]
+            payroll_by_department = [
+                {"department": d, "currency": c, "total_gross": str(_q4(v))}
+                for (d, c), v in sorted(pay_by_dept.items())
+            ]
 
         return HrBiSummaryOut(
             business_id=business_id,
@@ -1400,23 +1435,7 @@ class HrService:
             attendance_days_total=len(atts),
             absence_days_total=abs_cnt,
             overtime_hours_total=str(_q2(ot_tot)),
-            payroll_by_period=[
-                {
-                    "period_code": periods.get(r.payroll_period_id, r.payroll_period_id),
-                    "run_number": r.run_number,
-                    "status": r.status,
-                    "currency": r.currency,
-                    "employee_count": r.employee_count,
-                    "total_gross": str(_q4(r.total_gross)),
-                    "total_net": str(_q4(r.total_net)),
-                    "total_employer_cost": str(_q4(r.total_employer_cost)),
-                    "gl_posted": r.gl_posted,
-                    "payment_executed": r.payment_executed,
-                }
-                for r in runs
-            ],
-            payroll_by_department=[
-                {"department": d, "currency": c, "total_gross": str(_q4(v))}
-                for (d, c), v in sorted(pay_by_dept.items())
-            ],
+            payroll_by_period=payroll_by_period,
+            payroll_by_department=payroll_by_department,
+            payroll_restricted=not is_payroll_allowed,
         )

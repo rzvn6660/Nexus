@@ -106,7 +106,7 @@ class CrossModuleBIService:
 
     @staticmethod
     def _is_hr_role(role: str) -> bool:
-        return role.lower() in ("owner", "admin")
+        return HrService.is_payroll_privileged_role(role)
 
     @classmethod
     def _ar_ap_snapshot(
@@ -241,7 +241,7 @@ class CrossModuleBIService:
         crm = CrmService.get_bi_summary(db, business_id=business_id, as_of_date=end_d).model_dump(mode="json")
         proc = ProcurementService.get_bi_summary(db, business_id=business_id, as_of_date=end_d).model_dump(mode="json")
         inv = InventoryOpsService.get_bi_summary(db, business_id=business_id, as_of_date=end_d).model_dump(mode="json")
-        hr_sum = HrService.get_bi_summary(db, business_id=business_id, as_of_date=end_d).model_dump(mode="json")
+        hr_sum = HrService.get_bi_summary(db, business_id=business_id, actor_role=actor_role, as_of_date=end_d).model_dump(mode="json")
         prj = ProjectsService.get_bi_summary(db, business_id=business_id, as_of_date=end_d).model_dump(mode="json")
         apv = ApprovalEngineService.get_bi_summary(db, business_id=business_id)
 

@@ -179,7 +179,7 @@ export const HrPayrollPage: React.FC<Props> = ({ businessId: bizProp, activeRole
           </div>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="rounded-xl border border-surface-elevated bg-surface p-4"><h3 className="mb-2 text-sm font-semibold text-slate-100">Active Headcount by Department</h3><div className="space-y-1 text-xs text-slate-300">{bi.headcount_by_department.map((d) => <div key={d.department} className="flex justify-between"><span>{d.department}</span><span className="font-mono font-semibold">{d.active_headcount}</span></div>)}</div></div>
-            <div className="rounded-xl border border-surface-elevated bg-surface p-4"><h3 className="mb-2 text-sm font-semibold text-slate-100">Aggregated Payroll by Period (Non-GL)</h3><div className="space-y-1 text-xs text-slate-300">{bi.payroll_by_period.map((p) => <div key={p.run_number} className="flex justify-between"><span className="font-mono">{p.period_code} ({p.status})</span><span>{formatHrMoney(p.total_gross, p.currency)} gross</span></div>)}</div></div>
+            <div className="rounded-xl border border-surface-elevated bg-surface p-4"><h3 className="mb-2 text-sm font-semibold text-slate-100">Aggregated Payroll by Period (Non-GL)</h3><div className="space-y-1 text-xs text-slate-300">{bi.payroll_restricted ? <p className="text-slate-400">Restricted: aggregated payroll figures require Owner or Admin role.</p> : bi.payroll_by_period.map((p) => <div key={p.run_number} className="flex justify-between"><span className="font-mono">{p.period_code} ({p.status})</span><span>{formatHrMoney(p.total_gross, p.currency)} gross</span></div>)}</div></div>
           </div>
         </div>
       )}
