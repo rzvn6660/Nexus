@@ -223,6 +223,20 @@ def create_project_from_contract(business_id: str, contract_id: str, payload: Pr
         raise _err(exc) from exc
 
 
+@router.get("/{business_id}/timesheets")
+def list_timesheets(business_id: str, project_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_finance_read), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    filters = [TimesheetEntry.business_id == ctx.business.id]
+    if project_id:
+        filters.append(TimesheetEntry.project_id == project_id)
+    if ctx.role.lower() not in ("owner", "admin"):
+        emp = db.execute(select(Employee).where(and_(Employee.business_id == ctx.business.id, Employee.user_id == ctx.user.id))).scalar_one_or_none()
+        if not emp:
+            return []
+        filters.append(TimesheetEntry.employee_id == emp.id)
+    rows = db.execute(select(TimesheetEntry).where(and_(*filters)).order_by(desc(TimesheetEntry.work_date))).scalars().all()
+    return [_ser_ts(t) for t in rows]
+
+
 @router.get("/{business_id}/{project_id}")
 def get_project_detail(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_finance_read), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
@@ -459,20 +473,6 @@ def create_allocation(business_id: str, project_id: str, payload: AllocationCrea
 # ----------------------------------------------------------------------
 # Timesheets
 # ----------------------------------------------------------------------
-@router.get("/{business_id}/timesheets")
-def list_timesheets(business_id: str, project_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_finance_read), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    filters = [TimesheetEntry.business_id == ctx.business.id]
-    if project_id:
-        filters.append(TimesheetEntry.project_id == project_id)
-    if ctx.role.lower() not in ("owner", "admin"):
-        emp = db.execute(select(Employee).where(and_(Employee.business_id == ctx.business.id, Employee.user_id == ctx.user.id))).scalar_one_or_none()
-        if not emp:
-            return []
-        filters.append(TimesheetEntry.employee_id == emp.id)
-    rows = db.execute(select(TimesheetEntry).where(and_(*filters)).order_by(desc(TimesheetEntry.work_date))).scalars().all()
-    return [_ser_ts(t) for t in rows]
-
-
 @router.post("/{business_id}/timesheets", status_code=status.HTTP_201_CREATED)
 def create_timesheet(business_id: str, payload: TimesheetCreateIn, ctx: FinanceAuthContext = Depends(require_finance_read), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
