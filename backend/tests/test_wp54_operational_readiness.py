@@ -63,8 +63,37 @@ def test_54_summarize_local_backup_ops_empty_and_populated(tmp_path: Path) -> No
     assert res["retention_locked_count"] == 1
     assert res["offsite_verified"] is False
     assert res["worm_verified"] is False
+    assert res["restore_verified"] is False
     assert "_path" not in res
     assert str(tmp_path) not in json.dumps(res)
+
+
+def test_54f2_backup_ops_empty_inaccessible_and_infra_wiring(tmp_path: Path, monkeypatch) -> None:
+    empty_dir = tmp_path / "empty_backups"
+    empty_dir.mkdir()
+    empty_res = summarize_local_backup_ops(empty_dir)
+    assert empty_res["local_status"] == "EMPTY"
+    assert empty_res["backup_count"] == 0
+    assert empty_res["restore_verified"] is False
+
+    def _raise_perm(self, pattern):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "rglob", _raise_perm)
+    inacc = summarize_local_backup_ops(empty_dir)
+    assert inacc["local_status"] == "INACCESSIBLE"
+    assert inacc["backup_count"] == 0
+    assert inacc["offsite_verified"] is False
+    assert inacc["worm_verified"] is False
+    assert inacc["restore_verified"] is False
+
+    root = Path(__file__).resolve().parents[2]
+    nginx_cfg = (root / "infra" / "docker" / "nginx.conf").read_text(encoding="utf-8")
+    for loc in ("location /docs", "location /redoc", "location /openapi.json"):
+        assert loc in nginx_cfg, f"Missing nginx proxy location: {loc}"
+    compose_cfg = (root / "infra" / "staging" / "docker-compose.staging.yml").read_text(encoding="utf-8")
+    assert "BACKUP_ROOT=/app/backups" in compose_cfg
+    assert "../../backups:/app/backups:ro" in compose_cfg
 
 
 def test_54b_health_operations_backup_destination_truthful(db_session: Session) -> None:

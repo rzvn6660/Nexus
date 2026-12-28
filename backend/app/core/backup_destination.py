@@ -297,21 +297,32 @@ class S3WormBackupDestinationStub(UnconfiguredRemoteBackupDestination):
 
 
 def summarize_local_backup_ops(backup_root: Path | None = None) -> dict[str, Any]:
-    """Read-only operational summary of local backup manifests (never reads keys/dumps)."""
-    root = (backup_root or Path(os.getenv("BACKUP_ROOT", "backups"))).resolve()
-    if not root.exists():
-        return {
-            "local_status": "NOT_CONFIGURED",
-            "backup_count": 0,
-            "last_backup_id": None,
-            "last_backup_at": None,
-            "source_revision": None,
-            "retention_locked_count": 0,
-            "offsite_verified": False,
-            "worm_verified": False,
-        }
+    """Read-only operational summary of local backup manifests (never reads keys/dumps).
+
+    Visibility of local manifest metadata NEVER implies verified restore capability,
+    offsite replication, or immutable WORM retention.
+    """
+    base = {
+        "backup_count": 0,
+        "last_backup_id": None,
+        "last_backup_at": None,
+        "source_revision": None,
+        "retention_locked_count": 0,
+        "offsite_verified": False,
+        "worm_verified": False,
+        "restore_verified": False,
+    }
+    try:
+        root = (backup_root or Path(os.getenv("BACKUP_ROOT", "backups"))).resolve()
+        if not root.exists():
+            return {"local_status": "NOT_CONFIGURED", **base}
+        manifest_paths = list(root.rglob("*.manifest.json"))
+    except OSError as exc:
+        logger.warning("Local backup root is inaccessible: %s", type(exc).__name__)
+        return {"local_status": "INACCESSIBLE", **base}
+
     manifests: list[dict[str, Any]] = []
-    for p in root.rglob("*.manifest.json"):
+    for p in manifest_paths:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -320,16 +331,7 @@ def summarize_local_backup_ops(backup_root: Path | None = None) -> dict[str, Any
             logger.warning("Skipping unreadable backup manifest %s: %s", p.name, type(exc).__name__)
             continue
     if not manifests:
-        return {
-            "local_status": "NOT_CONFIGURED",
-            "backup_count": 0,
-            "last_backup_id": None,
-            "last_backup_at": None,
-            "source_revision": None,
-            "retention_locked_count": 0,
-            "offsite_verified": False,
-            "worm_verified": False,
-        }
+        return {"local_status": "EMPTY", **base}
     manifests.sort(
         key=lambda m: (
             str(m.get("created_at_utc") or m.get("created_at") or ""),
@@ -347,6 +349,7 @@ def summarize_local_backup_ops(backup_root: Path | None = None) -> dict[str, Any
         "retention_locked_count": locked,
         "offsite_verified": False,
         "worm_verified": False,
+        "restore_verified": False,
     }
 
 

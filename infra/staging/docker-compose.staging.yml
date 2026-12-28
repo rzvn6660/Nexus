@@ -129,6 +129,7 @@ services:
       - API_KEY=${API_KEY:-}
       - CONTINUOUS_SCHEDULER_ENABLED=false
       - CONTINUOUS_SCHEDULER_AUTOSTART=false
+      - BACKUP_ROOT=/app/backups
       - SMTP_HOST=nexus_mailpit_local
       - SMTP_PORT=1025
       - USE_MAILPIT=true
@@ -149,6 +150,7 @@ services:
       start_period: 15s
     volumes:
       - nexus_backend_staging_data:/app/data
+      - ../../backups:/app/backups:ro
     networks:
       - nexus-staging-network
 
