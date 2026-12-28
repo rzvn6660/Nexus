@@ -101,23 +101,25 @@ export const HrPayrollPage: React.FC<Props> = ({ businessId: bizProp, activeRole
         setContracts(cRes); setLeaveReqs(lrRes); setAttendance(aRes); setPeriods(pRes); setRuns(rRes);
         if (pRes[0] && !runPeriodId) setRunPeriodId(pRes[0].id);
       }
-      // Best-effort self-service load (404 when user has no linked Employee row)
-      const meP = await HrApi.getMyProfile(businessId).catch(() => null);
-      setMyProfile(meP);
-      if (meP) {
-        const [mb, ml, mps] = await Promise.all([
-          HrApi.getMyLeaveBalances(businessId).catch(() => []),
-          HrApi.getMyLeaveRequests(businessId).catch(() => []),
-          HrApi.getMyPayslips(businessId).catch(() => []),
-        ]);
-        setMyBalances(mb); setMyLeaves(ml); setMyPayslips(mps);
+      if (tab === 'self') {
+        // Best-effort self-service load (404 when user has no linked Employee row)
+        const meP = await HrApi.getMyProfile(businessId).catch(() => null);
+        setMyProfile(meP);
+        if (meP) {
+          const [mb, ml, mps] = await Promise.all([
+            HrApi.getMyLeaveBalances(businessId).catch(() => []),
+            HrApi.getMyLeaveRequests(businessId).catch(() => []),
+            HrApi.getMyPayslips(businessId).catch(() => []),
+          ]);
+          setMyBalances(mb); setMyLeaves(ml); setMyPayslips(mps);
+        }
       }
     } catch (err: any) {
       setError(err?.data?.detail || err?.message || 'Failed to load HR workspace.');
     } finally {
       setLoading(false);
     }
-  }, [businessId, canOperate, search, runPeriodId]);
+  }, [businessId, canOperate, search, runPeriodId, tab]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
