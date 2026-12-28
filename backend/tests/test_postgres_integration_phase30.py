@@ -226,11 +226,20 @@ def test_pg_01_migration_and_pgvector_compatibility(pg_engine):
         ext_res = conn.execute(text("SELECT extname FROM pg_extension WHERE extname = 'vector'")).scalar()
         assert ext_res == "vector", "pgvector extension must be active in PostgreSQL."
 
-        # Verify Alembic head migration revision (current application head)
+        # Verify Alembic database revision matches the single repository head
+        from pathlib import Path
+
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        alembic_cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+        heads = ScriptDirectory.from_config(alembic_cfg).get_heads()
+        assert len(heads) == 1, f"Expected a single Alembic head, got {heads}"
         alembic_rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
         assert alembic_rev is not None
-        assert alembic_rev == "044_account_recovery", (
-            f"Expected current application head to be '044_account_recovery', got '{alembic_rev}'"
+        assert alembic_rev == heads[0], (
+            f"Expected database revision to match repository head '{heads[0]}', got '{alembic_rev}'"
         )
 
 
