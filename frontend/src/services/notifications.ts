@@ -35,6 +35,19 @@ export interface NotificationOutboxItem {
   created_at: string | null;
 }
 
+export interface NotificationOutboxSummary {
+  counts: {
+    QUEUED: number;
+    PROCESSING: number;
+    SENT: number;
+    FAILED: number;
+    DEAD_LETTER: number;
+    NOT_CONFIGURED: number;
+  };
+  total: number;
+  attention_required: number;
+}
+
 export interface NotificationProviderStatus {
   in_app: { status: string; mode: string };
   email: {
@@ -76,6 +89,9 @@ export const NotificationsApi = {
 
   markAllRead: (bizId: string): Promise<{ updated_count: number }> =>
     apiRequest(`/api/v1/notifications/${bizId}/inbox/mark-all-read`, { method: 'POST' }),
+
+  getOutboxSummary: (bizId: string): Promise<NotificationOutboxSummary> =>
+    apiRequest(`/api/v1/notifications/${bizId}/outbox/summary`),
 
   getOutbox: (
     bizId: string,

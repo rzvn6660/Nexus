@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,6 +22,7 @@ from app.core.file_security import FileSecurityError, resolve_safe_tenant_path
 from app.core.security_events import SEC_BACKUP_FAILURE, emit_security_event
 
 REMOTE_BACKUP_NOT_CONFIGURED = "REMOTE_BACKUP_NOT_CONFIGURED"
+logger = logging.getLogger(__name__)
 
 
 class BackupDestinationError(RuntimeError):
@@ -292,6 +294,60 @@ class S3WormBackupDestinationStub(UnconfiguredRemoteBackupDestination):
     @property
     def destination_type(self) -> str:
         return "S3_WORM_NOT_CONFIGURED" if not self._bucket_uri else "S3_WORM_UNVERIFIED"
+
+
+def summarize_local_backup_ops(backup_root: Path | None = None) -> dict[str, Any]:
+    """Read-only operational summary of local backup manifests (never reads keys/dumps)."""
+    root = (backup_root or Path(os.getenv("BACKUP_ROOT", "backups"))).resolve()
+    if not root.exists():
+        return {
+            "local_status": "NOT_CONFIGURED",
+            "backup_count": 0,
+            "last_backup_id": None,
+            "last_backup_at": None,
+            "source_revision": None,
+            "retention_locked_count": 0,
+            "offsite_verified": False,
+            "worm_verified": False,
+        }
+    manifests: list[dict[str, Any]] = []
+    for p in root.rglob("*.manifest.json"):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                manifests.append(data)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Skipping unreadable backup manifest %s: %s", p.name, type(exc).__name__)
+            continue
+    if not manifests:
+        return {
+            "local_status": "NOT_CONFIGURED",
+            "backup_count": 0,
+            "last_backup_id": None,
+            "last_backup_at": None,
+            "source_revision": None,
+            "retention_locked_count": 0,
+            "offsite_verified": False,
+            "worm_verified": False,
+        }
+    manifests.sort(
+        key=lambda m: (
+            str(m.get("created_at_utc") or m.get("created_at") or ""),
+            str(m.get("backup_id") or ""),
+        )
+    )
+    latest = manifests[-1]
+    locked = sum(1 for m in manifests if m.get("retention_locked"))
+    return {
+        "local_status": "HEALTHY",
+        "backup_count": len(manifests),
+        "last_backup_id": latest.get("backup_id"),
+        "last_backup_at": latest.get("created_at_utc") or latest.get("created_at"),
+        "source_revision": latest.get("source_revision") or latest.get("schema_revision"),
+        "retention_locked_count": locked,
+        "offsite_verified": False,
+        "worm_verified": False,
+    }
 
 
 def get_backup_destination_status() -> dict[str, Any]:

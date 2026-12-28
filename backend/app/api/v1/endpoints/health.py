@@ -195,7 +195,10 @@ def get_operational_health(
         else ("UNAVAILABLE" if redis_data.get("required") else "NOT_CONFIGURED")
     )
     sched_enabled = bool(getattr(settings, "CONTINUOUS_SCHEDULER_ENABLED", False))
-    from app.core.backup_destination import get_backup_destination_status
+    from app.core.backup_destination import (
+        get_backup_destination_status,
+        summarize_local_backup_ops,
+    )
     from app.core.field_encryption import get_field_encryption_status
     from app.core.key_provider import serialize_key_provider_status
     from app.core.tenant_rls import ALL_RLS_TENANT_TABLES
@@ -204,6 +207,7 @@ def get_operational_health(
     notif_status = NotificationService.get_provider_status()
     key_status = serialize_key_provider_status()
     dest_status = get_backup_destination_status()
+    local_backup_ops = summarize_local_backup_ops()
     field_enc_status = get_field_encryption_status()
     llm_enabled = bool(os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY"))
     app_role_non_bypass: bool | None = None
@@ -255,6 +259,12 @@ def get_operational_health(
                 "worm_verified": dest_status["worm_verified"],
                 "overwrite_protected": dest_status.get("overwrite_protected", False),
                 "public_access_blocked": dest_status.get("public_access_blocked", False),
+                "local_status": local_backup_ops["local_status"],
+                "backup_count": local_backup_ops["backup_count"],
+                "last_backup_id": local_backup_ops["last_backup_id"],
+                "last_backup_at": local_backup_ops["last_backup_at"],
+                "source_revision": local_backup_ops["source_revision"],
+                "retention_locked_count": local_backup_ops["retention_locked_count"],
             },
             "field_encryption": field_enc_status,
             "rls_policy_layer": {

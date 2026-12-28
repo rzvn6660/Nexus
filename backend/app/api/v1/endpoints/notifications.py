@@ -173,6 +173,37 @@ def mark_all_notifications_read(
     return {"updated_count": updated}
 
 
+@router.get("/{business_id}/outbox/summary", summary="Notification Outbox Status Summary (Owner/Admin)")
+def get_outbox_summary(
+    business_id: str,
+    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from sqlalchemy import func, select
+
+    rows = db.execute(
+        select(NotificationOutbox.status, func.count(NotificationOutbox.id))
+        .where(NotificationOutbox.business_id == ctx.business.id)
+        .group_by(NotificationOutbox.status)
+    ).all()
+    counts = {
+        "QUEUED": 0,
+        "PROCESSING": 0,
+        "SENT": 0,
+        "FAILED": 0,
+        "DEAD_LETTER": 0,
+        "NOT_CONFIGURED": 0,
+    }
+    for st, cnt in rows:
+        counts[str(st)] = int(cnt)
+    total = sum(counts.values())
+    return {
+        "counts": counts,
+        "total": total,
+        "attention_required": counts["FAILED"] + counts["DEAD_LETTER"],
+    }
+
+
 @router.get("/{business_id}/outbox", summary="Notification Delivery Outbox (Owner/Admin)")
 def list_outbox(
     business_id: str,

@@ -4,6 +4,7 @@ import {
   isNotificationAdmin,
   NotificationInboxItem,
   NotificationOutboxItem,
+  NotificationOutboxSummary,
   NotificationProviderStatus,
   NotificationsApi,
   notificationStatusBadgeClass,
@@ -28,6 +29,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ businessId
   const [inboxTotal, setInboxTotal] = useState(0);
   const [outboxItems, setOutboxItems] = useState<NotificationOutboxItem[]>([]);
   const [outboxTotal, setOutboxTotal] = useState(0);
+  const [outboxSummary, setOutboxSummary] = useState<NotificationOutboxSummary | null>(null);
   const [status, setStatus] = useState<NotificationProviderStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,8 +50,9 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ businessId
         setInboxItems(res.items);
         setInboxTotal(res.total);
       } else if (isAdmin) {
-        const [stRes, obRes] = await Promise.all([
+        const [stRes, sumRes, obRes] = await Promise.all([
           NotificationsApi.getStatus(businessId),
+          NotificationsApi.getOutboxSummary(businessId),
           NotificationsApi.getOutbox(businessId, {
             status: outboxStatus || undefined,
             channel: outboxChannel || undefined,
@@ -58,6 +61,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ businessId
           }),
         ]);
         setStatus(stRes);
+        setOutboxSummary(sumRes);
         setOutboxItems(obRes.items);
         setOutboxTotal(obRes.total);
       }
@@ -187,13 +191,13 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ businessId
       </div>
 
       {error && (
-        <div className="px-3 py-2 rounded-lg border border-rose-700/60 bg-rose-950/50 text-xs text-rose-200 flex items-center justify-between">
+        <div role="alert" className="px-3 py-2 rounded-lg border border-rose-700/60 bg-rose-950/50 text-xs text-rose-200 flex items-center justify-between">
           <span>{error}</span>
           <button type="button" onClick={() => setError(null)} aria-label="Dismiss error"><X className="w-3.5 h-3.5" /></button>
         </div>
       )}
       {notice && (
-        <div className="px-3 py-2 rounded-lg border border-emerald-700/50 bg-emerald-950/40 text-xs text-emerald-200 flex items-center justify-between">
+        <div role="status" className="px-3 py-2 rounded-lg border border-emerald-700/50 bg-emerald-950/40 text-xs text-emerald-200 flex items-center justify-between">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss notice"><X className="w-3.5 h-3.5" /></button>
         </div>
@@ -280,14 +284,26 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ businessId
               {!status.email.configured && ' Emails remain marked NOT_CONFIGURED and are never claimed sent.'}
             </div>
           )}
+          {outboxSummary && (
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
+              {(['QUEUED', 'PROCESSING', 'SENT', 'FAILED', 'DEAD_LETTER', 'NOT_CONFIGURED'] as const).map((k) => (
+                <div key={k} className="px-2.5 py-2 rounded-lg bg-void border border-surface-elevated">
+                  <div className="font-mono text-[10px] text-slate-400">{k}</div>
+                  <div className={`text-sm font-semibold tabular-nums ${k === 'DEAD_LETTER' || k === 'FAILED' ? (outboxSummary.counts[k] > 0 ? 'text-rose-300' : 'text-slate-200') : 'text-slate-100'}`}>
+                    {outboxSummary.counts[k]}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-w-md text-xs">
-            <select value={outboxStatus} onChange={(e) => { setOutboxStatus(e.target.value); setPage(1); }} className="px-3 py-1.5 rounded-lg bg-void border border-surface-elevated text-slate-100">
+            <select aria-label="Filter outbox by status" value={outboxStatus} onChange={(e) => { setOutboxStatus(e.target.value); setPage(1); }} className="px-3 py-1.5 rounded-lg bg-void border border-surface-elevated text-slate-100">
               <option value="">All Statuses</option>
               {['QUEUED', 'PROCESSING', 'SENT', 'FAILED', 'DEAD_LETTER', 'NOT_CONFIGURED'].map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
-            <select value={outboxChannel} onChange={(e) => { setOutboxChannel(e.target.value); setPage(1); }} className="px-3 py-1.5 rounded-lg bg-void border border-surface-elevated text-slate-100">
+            <select aria-label="Filter outbox by channel" value={outboxChannel} onChange={(e) => { setOutboxChannel(e.target.value); setPage(1); }} className="px-3 py-1.5 rounded-lg bg-void border border-surface-elevated text-slate-100">
               <option value="">All Channels</option>
               <option value="IN_APP">IN_APP</option>
               <option value="EMAIL">EMAIL</option>
