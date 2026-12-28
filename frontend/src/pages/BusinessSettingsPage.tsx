@@ -56,6 +56,7 @@ const MONTH_NAMES = [
 
 const POPULAR_CURRENCIES = [
   { code: 'USD', label: 'USD — US Dollar ($)' },
+  { code: 'AED', label: 'AED — UAE Dirham (AED)' },
   { code: 'EUR', label: 'EUR — Euro (€)' },
   { code: 'GBP', label: 'GBP — British Pound (£)' },
   { code: 'CAD', label: 'CAD — Canadian Dollar (CA$)' },
@@ -68,6 +69,7 @@ const POPULAR_CURRENCIES = [
 
 const POPULAR_TIMEZONES = [
   'UTC',
+  'Asia/Dubai',
   'America/New_York',
   'America/Chicago',
   'America/Denver',

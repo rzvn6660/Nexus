@@ -418,6 +418,24 @@ export const CrmContractsPage: React.FC<CrmContractsPageProps> = ({
                     <td className="py-2 font-mono text-[11px]">{c.finance_customer_id ? `#${c.finance_customer_id}` : 'unlinked'}</td>
                     <td className="py-2 text-right space-x-1">
                       <button type="button" onClick={() => openCustomer(c)} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px]">Details</button>
+                      {canOperate && !c.is_archived && c.lifecycle_status === 'PROSPECT' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setError(null);
+                            try {
+                              await CrmApi.updateCustomer(businessId, c.id, { lifecycle_status: 'ACTIVE' });
+                              setNotice(`Qualified ${c.customer_code} as ACTIVE customer.`);
+                              await loadAll();
+                            } catch (err: any) {
+                              setError(err?.data?.detail || err?.message || 'Failed to activate customer.');
+                            }
+                          }}
+                          className="rounded bg-emerald-700/80 px-2 py-0.5 text-[11px] text-white"
+                        >
+                          Activate
+                        </button>
+                      )}
                       {canOperate && !c.is_archived && (
                         <button type="button" onClick={async () => { setError(null); try { await CrmApi.archiveCustomer(businessId, c.id); setNotice(`Archived ${c.customer_code}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to archive customer.'); } }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>
                       )}

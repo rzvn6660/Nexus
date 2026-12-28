@@ -176,8 +176,11 @@ def test_51_withdraw_expire_and_payroll_review_clearing(
         headers=env["h_maker"],
     ).json()
     assert client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr_w['id']}/submit", headers=env["h_maker"]).status_code == 200
-    inst_w = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_w["id"]}, headers=env["h_maker"]).json()
-    w_res = client.post(f"/api/v1/approvals/{b}/instances/{inst_w['id']}/withdraw", json={"comment": "Updating specs"}, headers=env["h_maker"])
+    # WP-58N: PR submit now auto-creates the single PENDING ApprovalInstance; duplicate submit returns 409.
+    dup_w = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_w["id"]}, headers=env["h_maker"])
+    assert dup_w.status_code == 409, dup_w.text
+    inst_w_row = db.execute(select(ApprovalInstance).where(ApprovalInstance.business_id == b, ApprovalInstance.entity_type == "PURCHASE_REQUEST", ApprovalInstance.entity_id == pr_w["id"], ApprovalInstance.status == "PENDING")).scalar_one()
+    w_res = client.post(f"/api/v1/approvals/{b}/instances/{inst_w_row.id}/withdraw", json={"comment": "Updating specs"}, headers=env["h_maker"])
     assert w_res.status_code == 200, w_res.text
     assert w_res.json()["status"] == "WITHDRAWN"
     db.expire_all()
@@ -202,8 +205,11 @@ def test_51_withdraw_expire_and_payroll_review_clearing(
         headers=env["h_maker"],
     ).json()
     assert client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr_e['id']}/submit", headers=env["h_maker"]).status_code == 200
-    inst_e = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_e["id"]}, headers=env["h_maker"]).json()
-    row_e = db.get(ApprovalInstance, inst_e["id"])
+    # WP-58N: PR submit now auto-creates the single PENDING ApprovalInstance; duplicate submit returns 409.
+    dup_e = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_e["id"]}, headers=env["h_maker"])
+    assert dup_e.status_code == 409, dup_e.text
+    row_e = db.execute(select(ApprovalInstance).where(ApprovalInstance.business_id == b, ApprovalInstance.entity_type == "PURCHASE_REQUEST", ApprovalInstance.entity_id == pr_e["id"], ApprovalInstance.status == "PENDING")).scalar_one()
+    inst_e = {"id": row_e.id}
     row_e.due_at = datetime.now(UTC) - timedelta(hours=2)
     db.commit()
 

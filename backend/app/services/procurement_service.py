@@ -429,11 +429,53 @@ class ProcurementService:
     ) -> PurchaseRequest:
         pr = cls.get_pr(db, business_id, pr_id, for_update=True)
         now = datetime.now(UTC)
+        created_apv_id: str | None = None
         if action == "submit":
             if pr.status not in (PurchaseRequestStatus.DRAFT.value, PurchaseRequestStatus.RETURNED.value):
                 raise ProcurementError(f"Cannot submit PR from status '{pr.status}'.")
             pr.status = PurchaseRequestStatus.SUBMITTED.value
             pr.submitted_at = now
+            db.flush()
+            from app.models.approvals import ApprovalInstance
+            from app.services.approval_engine_service import ApprovalEngineService
+            from app.services.approval_module_bridge import submit_module_record
+
+            existing_apv = db.execute(
+                select(ApprovalInstance.id).where(
+                    and_(
+                        ApprovalInstance.business_id == business_id,
+                        ApprovalInstance.entity_type == "PURCHASE_REQUEST",
+                        ApprovalInstance.entity_id == pr.id,
+                        ApprovalInstance.status == "PENDING",
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_apv:
+                created_apv_id = existing_apv
+            else:
+                wf_match = ApprovalEngineService.resolve_matching_workflow(
+                    db,
+                    business_id=business_id,
+                    module="PROCUREMENT",
+                    entity_type="PURCHASE_REQUEST",
+                    amount=pr.estimated_total,
+                    currency=pr.currency,
+                    department=pr.department,
+                )
+                if wf_match is not None:
+                    wf, _ = wf_match
+                    apv_inst = submit_module_record(
+                        db,
+                        organization_id=pr.organization_id or wf.organization_id,
+                        business_id=business_id,
+                        actor_id=actor_id,
+                        actor_role=actor_role,
+                        entity_type="PURCHASE_REQUEST",
+                        entity_id=pr.id,
+                        workflow_id=wf.id,
+                        comment=reason or f"Submitted PR {pr.request_number} for approval.",
+                    )
+                    created_apv_id = apv_inst.id
         elif action == "review":
             if pr.status != PurchaseRequestStatus.SUBMITTED.value:
                 raise ProcurementError(f"Only SUBMITTED PRs can move to UNDER_REVIEW (got {pr.status}).")
@@ -516,10 +558,13 @@ class ProcurementService:
         else:
             raise ProcurementError(f"Unsupported PR action '{action}'.")
 
+        change_summary: dict[str, Any] = {"request_number": pr.request_number, "status": pr.status}
+        if action == "submit":
+            change_summary["approval_instance_id"] = created_apv_id
         record_financial_audit_event(
             db, business_id=business_id, actor_id=actor_id, actor_role=actor_role,
             event_category=f"PR_{action.upper()}", target_entity="PurchaseRequest", target_id=pr.id,
-            change_summary={"request_number": pr.request_number, "status": pr.status},
+            change_summary=change_summary,
             rationale=reason,
         )
         db.flush()
@@ -826,7 +871,7 @@ class ProcurementService:
             supplier_id=resolved_supplier,
             purchase_request_id=pr.id,
             quotation_id=quotation_id,
-            order_date=order_date or date.today(),
+            order_date=order_date or datetime.now(UTC).date(),
             expected_date=expected_date or pr.required_by_date,
             currency=pr.currency,
             payment_terms=payment_terms,

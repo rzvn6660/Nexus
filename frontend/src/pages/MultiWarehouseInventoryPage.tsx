@@ -55,6 +55,7 @@ export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizPr
   const [locForm, setLocForm] = useState({ whId: '', code: '', name: '', zone: '', aisle: '', rack: '', bin: '', isQuarantine: false });
   const [uomForm, setUomForm] = useState({ code: '', name: '', allowFrac: true, precision: 3 });
   const [opForm, setOpForm] = useState({ whId: '', locId: '', productId: '', uomId: '', type: 'OPENING_STOCK', qty: '', unitCost: '', currency: 'AED', ref: '' });
+  const [prodForm, setProdForm] = useState({ sku: '', name: '', category: '', subcategory: '', unitCost: '', sellingPrice: '0', costApplicability: 'APPLICABLE' });
   const [trForm, setTrForm] = useState({ num: '', srcWh: '', dstWh: '', productId: '', qty: '' });
   const [recvModal, setRecvModal] = useState<{ transfer: InvTransfer; lineId: string; outstanding: string; ref: string; recv: string; dmg: string; miss: string } | null>(null);
   const [resForm, setResForm] = useState({ num: '', whId: '', productId: '', qty: '', sourceRef: '' });
@@ -361,6 +362,40 @@ export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizPr
 
       {tab === 'balances' && (
         <div className="space-y-4">
+          {canOperate && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault(); setError(null);
+                try {
+                  const created = await InventoryOpsApi.createProduct(businessId, {
+                    sku: prodForm.sku.trim(),
+                    name: prodForm.name.trim(),
+                    category: prodForm.category.trim(),
+                    subcategory: prodForm.subcategory.trim() || 'General',
+                    unit_cost: prodForm.unitCost.trim() === '' ? null : prodForm.unitCost.trim(),
+                    selling_price: prodForm.sellingPrice.trim() || '0',
+                    cost_applicability: prodForm.costApplicability,
+                  });
+                  setNotice(`Registered product ${created.sku} (zero stock movements created).`);
+                  setProdForm({ sku: '', name: '', category: '', subcategory: '', unitCost: '', sellingPrice: '0', costApplicability: 'APPLICABLE' });
+                  await loadAll();
+                } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to create product.'); }
+              }}
+              className="grid grid-cols-2 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 lg:grid-cols-8"
+            >
+              <input required placeholder="SKU (SKU-001)" value={prodForm.sku} onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <input required placeholder="Product name" value={prodForm.name} onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <input required placeholder="Category" value={prodForm.category} onChange={(e) => setProdForm({ ...prodForm, category: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <input placeholder="Subcategory" value={prodForm.subcategory} onChange={(e) => setProdForm({ ...prodForm, subcategory: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <input type="number" step="0.01" min="0" placeholder="Unit Cost (opt)" value={prodForm.unitCost} onChange={(e) => setProdForm({ ...prodForm, unitCost: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <input required type="number" step="0.01" min="0" placeholder="Selling Price" value={prodForm.sellingPrice} onChange={(e) => setProdForm({ ...prodForm, sellingPrice: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <select value={prodForm.costApplicability} onChange={(e) => setProdForm({ ...prodForm, costApplicability: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100">
+                <option value="APPLICABLE">Costed Item</option>
+                <option value="NOT_APPLICABLE">Non-Stock / Virtual</option>
+              </select>
+              <button type="submit" className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white">Add Product</button>
+            </form>
+          )}
           {canOperate && (
             <form
               onSubmit={async (e) => {

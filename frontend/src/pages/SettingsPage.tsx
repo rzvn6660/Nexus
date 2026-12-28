@@ -37,7 +37,7 @@ import {
   updatePulseRecipientOpt,
   verifyPulseDestination,
 } from '../services/pulse';
-import { getHealthStatus } from '../services/api';
+import { getBusiness, getHealthStatus } from '../services/api';
 import { listConnectorCredentials, ConnectorCredentialSummary } from '../services/connectors';
 import {
   PulseRecipientItem,
@@ -82,6 +82,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [userProfile, setUserProfile] = useState<UserProfileResponse | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [connectors, setConnectors] = useState<ConnectorCredentialSummary[]>([]);
+  const [activeBusiness, setActiveBusiness] = useState<{ name?: string; currency?: string; timezone?: string } | null>(null);
   const [loadingData, setLoadingData] = useState<boolean>(true);
 
   // Recipients State
@@ -128,8 +129,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       const activeBizId = localStorage.getItem('nexus_business_id');
       if (activeBizId) {
-        const connList = await listConnectorCredentials(activeBizId).catch(() => []);
+        const [connList, bizInfo] = await Promise.all([
+          listConnectorCredentials(activeBizId).catch(() => []),
+          getBusiness(activeBizId).catch(() => null),
+        ]);
         setConnectors(connList);
+        setActiveBusiness(bizInfo);
       }
     } catch (err: any) {
       console.warn('Settings load warning:', err);
@@ -846,13 +851,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="p-3 rounded-lg bg-surface-elevated border border-surface-border">
                     <span className="text-slate-500">Operating Currency</span>
                     <p className="font-semibold text-slate-900 dark:text-white mt-1">
-                      USD ($) — US Dollar
+                      {activeBusiness?.currency || 'Not Configured'}
                     </p>
                   </div>
                   <div className="p-3 rounded-lg bg-surface-elevated border border-surface-border">
                     <span className="text-slate-500">Primary Timezone</span>
                     <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">
-                      UTC (Universal Time)
+                      {activeBusiness?.timezone || 'UTC'}
                     </p>
                   </div>
                 </div>

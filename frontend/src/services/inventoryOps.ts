@@ -204,6 +204,8 @@ export interface InvBiSummary {
 export const InventoryOpsApi = {
   getBiSummary: (bizId: string): Promise<InvBiSummary> => apiRequest(`/api/v1/inventory/${bizId}/bi/summary`),
   listProducts: (bizId: string): Promise<InvProduct[]> => apiRequest(`/api/v1/inventory/${bizId}/products`),
+  createProduct: (bizId: string, payload: Record<string, unknown>): Promise<InvProduct> =>
+    apiRequest(`/api/v1/inventory/${bizId}/products`, { method: 'POST', body: JSON.stringify(payload) }),
   listUoms: (bizId: string): Promise<InvUom[]> => apiRequest(`/api/v1/inventory/${bizId}/uoms`),
   createUom: (bizId: string, payload: Record<string, unknown>): Promise<InvUom> =>
     apiRequest(`/api/v1/inventory/${bizId}/uoms`, { method: 'POST', body: JSON.stringify(payload) }),

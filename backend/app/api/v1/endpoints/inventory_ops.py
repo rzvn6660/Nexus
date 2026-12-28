@@ -271,6 +271,99 @@ def list_inventory_products(
     ]
 
 
+@router.post("/{business_id}/products", status_code=status.HTTP_201_CREATED)
+def create_inventory_product(
+    business_id: str,
+    payload: dict[str, Any] = Body(...),
+    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Create a tenant-scoped catalog product from the Inventory module (zero stock created)."""
+    from decimal import Decimal, InvalidOperation
+
+    from app.analytics.inventory.cost_semantics import classify_unit_cost
+
+    sku = str(payload.get("sku") or "").strip()
+    name = str(payload.get("name") or "").strip()
+    category = str(payload.get("category") or "").strip()
+    subcategory = str(payload.get("subcategory") or "General").strip() or "General"
+    if not sku or not name or not category:
+        raise HTTPException(status_code=400, detail="sku, name, and category are required.")
+    if len(sku) > 64 or len(name) > 255 or len(category) > 128 or len(subcategory) > 128:
+        raise HTTPException(status_code=400, detail="Product field exceeds maximum allowed length.")
+
+    raw_app = str(payload.get("cost_applicability") or "APPLICABLE").strip().upper()
+    if raw_app not in ("APPLICABLE", "NOT_APPLICABLE"):
+        raise HTTPException(status_code=400, detail="cost_applicability must be APPLICABLE or NOT_APPLICABLE.")
+
+    unit_cost: Decimal | None = None
+    raw_cost = payload.get("unit_cost")
+    if raw_cost is not None and str(raw_cost).strip() != "":
+        try:
+            unit_cost = Decimal(str(raw_cost))
+        except (InvalidOperation, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid unit_cost.") from exc
+        if unit_cost < 0:
+            raise HTTPException(status_code=400, detail="unit_cost must be non-negative.")
+
+    raw_price = payload.get("selling_price", 0)
+    try:
+        selling_price = Decimal(str(raw_price if raw_price not in (None, "") else 0))
+    except (InvalidOperation, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid selling_price.") from exc
+    if selling_price < 0:
+        raise HTTPException(status_code=400, detail="selling_price must be non-negative.")
+
+    dup = db.execute(
+        select(Product.id).where(and_(Product.business_id == ctx.business.id, Product.sku == sku))
+    ).scalar_one_or_none()
+    if dup is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"A product with SKU '{sku}' already exists in this business.",
+        )
+
+    product = Product(
+        business_id=ctx.business.id,
+        sku=sku,
+        name=name,
+        category=category,
+        subcategory=subcategory,
+        unit_cost=unit_cost,
+        cost_applicability=raw_app,
+        selling_price=selling_price,
+        active=bool(payload.get("active", True)),
+    )
+    db.add(product)
+    db.flush()
+    record_financial_audit_event(
+        db,
+        business_id=ctx.business.id,
+        actor_id=ctx.user.id,
+        actor_role=ctx.role,
+        event_category="PRODUCT_CREATED",
+        target_entity="Product",
+        target_id=str(product.id),
+        change_summary={"sku": product.sku, "category": product.category, "cost_applicability": raw_app},
+    )
+    db.commit()
+    db.refresh(product)
+    return {
+        "id": product.id,
+        "sku": product.sku,
+        "name": product.name,
+        "category": product.category,
+        "subcategory": product.subcategory,
+        "unit_cost": str(product.unit_cost) if product.unit_cost is not None else None,
+        "cost_applicability": product.cost_applicability,
+        "cost_status": classify_unit_cost(
+            product.unit_cost, product.cost_applicability, product_name=product.name
+        ).value,
+        "selling_price": str(product.selling_price),
+        "active": product.active,
+    }
+
+
 # ----------------------------------------------------------------------
 # Units of Measure
 # ----------------------------------------------------------------------

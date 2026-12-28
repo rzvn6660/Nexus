@@ -3544,7 +3544,9 @@ def create_product(
     if not sku or not name or not category:
         raise HTTPException(status_code=400, detail="sku, name, and category are required.")
 
-    dup = db.execute(select(Product).where(Product.sku == sku)).scalar_one_or_none()
+    dup = db.execute(
+        select(Product).where(Product.business_id == business_id, Product.sku == sku)
+    ).scalar_one_or_none()
     if dup:
         raise HTTPException(status_code=409, detail="A product with this SKU already exists.")
 
@@ -3594,7 +3596,11 @@ def update_product(
         if not new_sku:
             raise HTTPException(status_code=400, detail="SKU cannot be empty.")
         dup = db.execute(
-            select(Product).where(Product.sku == new_sku, Product.id != product_id)
+            select(Product).where(
+                Product.business_id == business_id,
+                Product.sku == new_sku,
+                Product.id != product_id,
+            )
         ).scalar_one_or_none()
         if dup:
             raise HTTPException(

@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import String, Boolean, Numeric, CheckConstraint, Index
+from sqlalchemy import Boolean, CheckConstraint, Index, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin
 
@@ -26,7 +26,7 @@ class Product(Base, TimestampMixin):
         String(36), index=True, nullable=True, doc="Tenant business ownership"
     )
     sku: Mapped[str] = mapped_column(
-        String(64), unique=True, index=True, nullable=False, doc="Stock Keeping Unit code"
+        String(64), index=True, nullable=False, doc="Stock Keeping Unit code (unique per business)"
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
@@ -61,6 +61,7 @@ class Product(Base, TimestampMixin):
             "cost_applicability IN ('APPLICABLE', 'NOT_APPLICABLE')",
             name="chk_product_cost_applicability",
         ),
+        UniqueConstraint("business_id", "sku", name="uq_products_business_sku"),
         Index("ix_products_category_active", "category", "active"),
     )
 
