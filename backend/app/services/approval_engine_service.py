@@ -234,7 +234,13 @@ def _record_decision(
     return dec
 
 
-def _validate_version_payload(version_data: dict[str, Any], *, require_stages: bool = True) -> None:
+def _validate_version_payload(
+    version_data: dict[str, Any],
+    *,
+    require_stages: bool = True,
+    db: Session | None = None,
+    organization_id: str | None = None,
+) -> None:
     sod = str(version_data.get("sod_policy", SodPolicy.STRICT_DUAL_CONTROL.value)).upper()
     if sod not in VALID_SOD:
         raise ApprovalError(f"Invalid sod_policy '{sod}'.")
@@ -277,6 +283,35 @@ def _validate_version_payload(version_data: dict[str, Any], *, require_stages: b
         for r in roles:
             if r not in VALID_ROLES:
                 raise ApprovalError(f"Invalid approver role '{r}' on stage {ord_n}.")
+        if db is not None and organization_id:
+            esc_uid = (st.get("escalation_user_id") or "").strip()
+            ids_to_check = sorted({*users, *([esc_uid] if esc_uid else [])})
+            if ids_to_check:
+                from app.models.tenant import OrganizationMembership, UserIdentity
+
+                valid_ids = set(
+                    db.execute(
+                        select(OrganizationMembership.user_id)
+                        .join(UserIdentity, UserIdentity.id == OrganizationMembership.user_id)
+                        .where(
+                            and_(
+                                OrganizationMembership.organization_id == organization_id,
+                                OrganizationMembership.user_id.in_(ids_to_check),
+                                OrganizationMembership.role.in_(
+                                    ("owner", "admin", "member", "viewer", "compliance_officer")
+                                ),
+                                UserIdentity.is_active.is_(True),
+                            )
+                        )
+                    ).scalars().all()
+                )
+                invalid = [uid for uid in ids_to_check if uid not in valid_ids]
+                if invalid:
+                    raise ApprovalError(
+                        f"Stage {ord_n} contains approver or escalation user ID(s) that are "
+                        f"inactive, unknown, or not members of this organization: "
+                        f"{', '.join(invalid)}."
+                    )
         if int(st.get("required_approvals", 1)) < 1:
             raise ApprovalError(f"required_approvals must be >= 1 on stage {ord_n}.")
         s_min = st.get("min_amount")
@@ -333,7 +368,9 @@ class ApprovalEngineService:
         version_data: dict[str, Any],
         publish_immediately: bool = False,
     ) -> ApprovalWorkflow:
-        _validate_version_payload(version_data, require_stages=True)
+        _validate_version_payload(
+            version_data, require_stages=True, db=db, organization_id=organization_id
+        )
         norm_code = code.strip().upper()
         existing = db.execute(
             select(ApprovalWorkflow.id).where(
@@ -452,6 +489,7 @@ class ApprovalEngineService:
         actor_id: str,
         actor_role: str,
         version_data: dict[str, Any],
+        provided_fields: set[str] | None = None,
     ) -> ApprovalWorkflowVersion:
         wf = db.execute(
             select(ApprovalWorkflow).where(
@@ -460,16 +498,45 @@ class ApprovalEngineService:
         ).scalar_one_or_none()
         if not wf:
             raise ApprovalNotFoundError(f"Workflow '{workflow_id}' not found.")
-        _validate_version_payload(version_data, require_stages=True)
-        max_ver = int(
-            db.execute(
-                select(func.coalesce(func.max(ApprovalWorkflowVersion.version_number), 0)).where(
-                    ApprovalWorkflowVersion.workflow_id == wf.id
-                )
-            ).scalar_one()
+
+        effective_data = dict(version_data)
+        latest_ver = db.execute(
+            select(ApprovalWorkflowVersion)
+            .where(ApprovalWorkflowVersion.workflow_id == wf.id)
+            .order_by(desc(ApprovalWorkflowVersion.version_number))
+            .limit(1)
+        ).scalar_one_or_none()
+        if provided_fields is not None and latest_ver is not None:
+            inheritable_fields = (
+                "effective_from",
+                "effective_to",
+                "min_amount",
+                "max_amount",
+                "currency",
+                "department_scope",
+                "trigger_conditions_json",
+                "sod_policy",
+                "require_evidence",
+                "allow_self_approval_sole_prop",
+                "allow_withdrawal",
+                "allow_return_for_correction",
+                "allow_cancellation",
+                "escalation_hours",
+            )
+            for field in inheritable_fields:
+                if field not in provided_fields:
+                    val = getattr(latest_ver, field)
+                    if field == "trigger_conditions_json":
+                        effective_data[field] = dict(val) if val else {}
+                    else:
+                        effective_data[field] = val
+
+        _validate_version_payload(
+            effective_data, require_stages=True, db=db, organization_id=wf.organization_id
         )
+        max_ver = latest_ver.version_number if latest_ver is not None else 0
         ver = cls._create_version_row(
-            db, wf=wf, version_number=max_ver + 1, actor_id=actor_id, version_data=version_data
+            db, wf=wf, version_number=max_ver + 1, actor_id=actor_id, version_data=effective_data
         )
         record_financial_audit_event(
             db,

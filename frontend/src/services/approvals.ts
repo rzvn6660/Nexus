@@ -20,7 +20,13 @@ export interface ApprovalStage {
   approver_roles?: string[];
   approver_user_ids?: string[];
   assigned_to_user_id?: string | null;
+  min_amount?: string | null;
+  max_amount?: string | null;
   due_at?: string | null;
+  due_hours?: number | null;
+  escalation_role?: string | null;
+  escalation_user_id?: string | null;
+  require_comment_on_reject?: boolean;
   escalated_at?: string | null;
   require_evidence?: boolean;
 }
@@ -35,6 +41,7 @@ export interface ApprovalWorkflowVersion {
   max_amount: string | null;
   currency: string | null;
   department_scope: string | null;
+  trigger_conditions_json?: Record<string, unknown>;
   sod_policy: string;
   require_evidence: boolean;
   allow_self_approval_sole_prop: boolean;
@@ -263,6 +270,26 @@ export const ApprovalsApi = {
   createWorkflow: (bizId: string, payload: Record<string, unknown>): Promise<ApprovalWorkflow> =>
     apiRequest(`/api/v1/approvals/${bizId}/workflows`, { method: 'POST', body: JSON.stringify(payload) }),
 
+  addWorkflowVersion: (
+    bizId: string,
+    workflowId: string,
+    payload: Record<string, unknown>
+  ): Promise<ApprovalWorkflowVersion> =>
+    apiRequest(`/api/v1/approvals/${bizId}/workflows/${encodeURIComponent(workflowId)}/versions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  publishWorkflowVersion: (
+    bizId: string,
+    workflowId: string,
+    versionId: string
+  ): Promise<ApprovalWorkflowVersion> =>
+    apiRequest(
+      `/api/v1/approvals/${bizId}/workflows/${encodeURIComponent(workflowId)}/versions/${encodeURIComponent(versionId)}/publish`,
+      { method: 'POST' }
+    ),
+
   toggleWorkflow: (bizId: string, workflowId: string, status: 'ACTIVE' | 'INACTIVE'): Promise<ApprovalWorkflow> =>
     apiRequest(`/api/v1/approvals/${bizId}/workflows/${encodeURIComponent(workflowId)}/toggle`, {
       method: 'POST',
@@ -304,6 +331,144 @@ export const ApprovalsApi = {
   listNotifications: (bizId: string): Promise<ApprovalNotificationEvent[]> =>
     apiRequest(`/api/v1/approvals/${bizId}/notifications`),
 };
+
+export function hasStageApprover(stage: {
+  approver_roles?: string[];
+  approver_user_ids?: string[];
+}): boolean {
+  return (stage.approver_roles?.length ?? 0) > 0 || (stage.approver_user_ids?.length ?? 0) > 0;
+}
+
+export interface DraftApprovalStage {
+  stage_key: string;
+  name: string;
+  mode: 'SEQUENTIAL' | 'PARALLEL';
+  required_approvals: number;
+  approver_roles: string[];
+  approver_user_ids: string[];
+  min_amount: string;
+  max_amount: string;
+  due_hours: string;
+  escalation_role: string;
+  escalation_user_id: string;
+  require_comment_on_reject: boolean;
+  require_evidence: boolean;
+}
+
+export interface DraftWorkflowVersion {
+  effective_from: string;
+  effective_to: string;
+  min_amount: string;
+  max_amount: string;
+  currency: string;
+  department_scope: string;
+  trigger_conditions_json: Record<string, unknown>;
+  sod_policy: string;
+  require_evidence: boolean;
+  allow_self_approval_sole_prop: boolean;
+  allow_withdrawal: boolean;
+  allow_return_for_correction: boolean;
+  allow_cancellation: boolean;
+  escalation_hours: string;
+  stages: DraftApprovalStage[];
+}
+
+export function getLatestWorkflowVersion(
+  versions?: ApprovalWorkflowVersion[] | null
+): ApprovalWorkflowVersion | null {
+  if (!versions || versions.length === 0) return null;
+  return versions.reduce((best, curr) =>
+    curr.version_number > best.version_number ? curr : best
+  );
+}
+
+function cloneJsonObject(value?: Record<string, unknown> | null): Record<string, unknown> {
+  if (!value || typeof value !== 'object') return {};
+  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
+export function buildVersionDraftFromLatest(
+  latest: ApprovalWorkflowVersion | null
+): DraftWorkflowVersion {
+  const orderedStages = [...(latest?.stages || [])].sort(
+    (a, b) => a.stage_order - b.stage_order
+  );
+  return {
+    effective_from: latest?.effective_from ?? '',
+    effective_to: latest?.effective_to ?? '',
+    min_amount: latest?.min_amount ?? '',
+    max_amount: latest?.max_amount ?? '',
+    currency: latest?.currency ?? '',
+    department_scope: latest?.department_scope ?? '',
+    trigger_conditions_json: cloneJsonObject(latest?.trigger_conditions_json),
+    sod_policy: latest?.sod_policy || 'STRICT_DUAL_CONTROL',
+    require_evidence: Boolean(latest?.require_evidence),
+    allow_self_approval_sole_prop: Boolean(latest?.allow_self_approval_sole_prop),
+    allow_withdrawal: latest ? Boolean(latest.allow_withdrawal) : true,
+    allow_return_for_correction: latest ? Boolean(latest.allow_return_for_correction) : true,
+    allow_cancellation: latest ? Boolean(latest.allow_cancellation) : true,
+    escalation_hours:
+      latest?.escalation_hours !== null && latest?.escalation_hours !== undefined
+        ? String(latest.escalation_hours)
+        : '',
+    stages: orderedStages.map((s) => ({
+      stage_key: s.stage_key,
+      name: s.name,
+      mode: s.mode === 'PARALLEL' ? 'PARALLEL' : 'SEQUENTIAL',
+      required_approvals: Math.max(1, Number(s.required_approvals || 1)),
+      approver_roles: [...(s.approver_roles || [])],
+      approver_user_ids: [...(s.approver_user_ids || [])],
+      min_amount: s.min_amount ?? '',
+      max_amount: s.max_amount ?? '',
+      due_hours:
+        s.due_hours !== null && s.due_hours !== undefined ? String(s.due_hours) : '',
+      escalation_role: s.escalation_role ?? '',
+      escalation_user_id: s.escalation_user_id ?? '',
+      require_comment_on_reject:
+        s.require_comment_on_reject !== undefined ? Boolean(s.require_comment_on_reject) : true,
+      require_evidence: Boolean(s.require_evidence),
+    })),
+  };
+}
+
+export function buildVersionPayload(draft: DraftWorkflowVersion): Record<string, unknown> {
+  const escHours = draft.escalation_hours.trim();
+  return {
+    effective_from: draft.effective_from.trim() || null,
+    effective_to: draft.effective_to.trim() || null,
+    min_amount: draft.min_amount.trim() || null,
+    max_amount: draft.max_amount.trim() || null,
+    currency: draft.currency.trim().toUpperCase() || null,
+    department_scope: draft.department_scope.trim() || null,
+    trigger_conditions_json: cloneJsonObject(draft.trigger_conditions_json),
+    sod_policy: draft.sod_policy,
+    require_evidence: draft.require_evidence,
+    allow_self_approval_sole_prop: draft.allow_self_approval_sole_prop,
+    allow_withdrawal: draft.allow_withdrawal,
+    allow_return_for_correction: draft.allow_return_for_correction,
+    allow_cancellation: draft.allow_cancellation,
+    escalation_hours: escHours ? Number(escHours) : null,
+    stages: draft.stages.map((s, idx) => {
+      const stageDue = s.due_hours.trim();
+      return {
+        stage_order: idx + 1,
+        stage_key: s.stage_key.trim().toUpperCase(),
+        name: s.name.trim() || `Stage ${idx + 1}`,
+        mode: s.mode,
+        required_approvals: Math.max(1, Number(s.required_approvals || 1)),
+        approver_roles: [...s.approver_roles],
+        approver_user_ids: [...s.approver_user_ids],
+        min_amount: s.min_amount.trim() || null,
+        max_amount: s.max_amount.trim() || null,
+        due_hours: stageDue ? Number(stageDue) : null,
+        escalation_role: s.escalation_role.trim().toLowerCase() || null,
+        escalation_user_id: s.escalation_user_id.trim() || null,
+        require_comment_on_reject: s.require_comment_on_reject,
+        require_evidence: s.require_evidence,
+      };
+    }),
+  };
+}
 
 export function canAdminWorkflows(role?: string | null): boolean {
   const norm = (role || '').trim().toLowerCase();

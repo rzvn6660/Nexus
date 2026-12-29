@@ -20,11 +20,19 @@ import {
   ApprovalNotificationEvent,
   ApprovalsApi,
   ApprovalWorkflow,
-  canAdminWorkflows,
+  ApprovalWorkflowVersion,
+  buildVersionDraftFromLatest,
+  buildVersionPayload,
+  DraftWorkflowVersion,
   formatApprovalAmount,
+  getLatestWorkflowVersion,
+  hasStageApprover,
   isApprovalOverdue,
   shortHash,
 } from '../services/approvals';
+import { AuthService } from '../services/auth';
+import { OrganizationMember, OrganizationService } from '../services/organizations';
+import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
 
 interface ApprovalsPageProps {
   businessId?: string;
@@ -104,6 +112,7 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
     mode: 'SEQUENTIAL' | 'PARALLEL';
     required_approvals: number;
     approver_roles: string[];
+    approver_user_ids: string[];
     due_hours: string;
     require_evidence: boolean;
   };
@@ -119,8 +128,13 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
   const [wfDueHours, setWfDueHours] = useState('24');
   const [wfPublishNow, setWfPublishNow] = useState(true);
   const [wfStages, setWfStages] = useState<DraftStage[]>([
-    { stage_key: 'STAGE_1', name: 'Primary Review', mode: 'SEQUENTIAL', required_approvals: 1, approver_roles: ['admin'], due_hours: '24', require_evidence: false },
+    { stage_key: 'STAGE_1', name: 'Primary Review', mode: 'SEQUENTIAL', required_approvals: 1, approver_roles: ['admin'], approver_user_ids: [], due_hours: '24', require_evidence: false },
   ]);
+  const [orgMembers, setOrgMembers] = useState<OrganizationMember[]>([]);
+  const [versionTargetWf, setVersionTargetWf] = useState<ApprovalWorkflow | null>(null);
+  const [versionDraft, setVersionDraft] = useState<DraftWorkflowVersion | null>(null);
+  const [versionSourceNumber, setVersionSourceNumber] = useState<number | null>(null);
+  const [confirmPublish, setConfirmPublish] = useState<{ wf: ApprovalWorkflow; ver: ApprovalWorkflowVersion } | null>(null);
   const [previewData, setPreviewData] = useState<{
     matched: boolean;
     reason?: string;
@@ -139,7 +153,9 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
   const [delEndDays, setDelEndDays] = useState('7');
   const [delReason, setDelReason] = useState('');
 
-  const isAdmin = canAdminWorkflows(activeRole);
+  const activeOrgId = AuthService.getActiveOrgId();
+  const { hasPermission } = useEffectivePermissions(activeOrgId);
+  const isAdmin = hasPermission('iam.roles.manage');
   const isReadOnly = (activeRole || '').toLowerCase() === 'viewer';
 
   const loadData = useCallback(async () => {
@@ -167,7 +183,13 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
         setItems(res.items);
         setTotal(res.total);
       } else if (tab === 'workflows') {
-        setWorkflows(await ApprovalsApi.listWorkflows(businessId));
+        const wfList = await ApprovalsApi.listWorkflows(businessId);
+        setWorkflows(wfList);
+        if (activeOrgId && isAdmin) {
+          OrganizationService.listMembers(activeOrgId)
+            .then(setOrgMembers)
+            .catch(() => setOrgMembers([]));
+        }
       } else if (tab === 'delegations') {
         setDelegations(await ApprovalsApi.listDelegations(businessId));
       } else if (tab === 'notifications') {
@@ -178,7 +200,7 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
     } finally {
       setLoading(false);
     }
-  }, [businessId, tab, moduleFilter, priorityFilter, search, sortBy, sortDir, page]);
+  }, [businessId, tab, moduleFilter, priorityFilter, search, sortBy, sortDir, page, activeOrgId, isAdmin]);
 
   useEffect(() => {
     loadData();
@@ -281,8 +303,8 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
         return;
       }
       keys.add(k);
-      if (st.approver_roles.length === 0) {
-        setError(`Stage ${i + 1} ('${st.name}') requires at least one approver role.`);
+      if (!hasStageApprover(st)) {
+        setError(`Stage ${i + 1} ('${st.name}') requires at least one approver role or organization member.`);
         return;
       }
     }
@@ -314,6 +336,7 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
             mode: s.mode,
             required_approvals: Math.max(1, Number(s.required_approvals || 1)),
             approver_roles: s.approver_roles,
+            approver_user_ids: s.approver_user_ids,
             due_hours: s.due_hours ? Number(s.due_hours) : null,
             require_evidence: s.require_evidence,
           })),
@@ -764,6 +787,7 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
                           mode: 'SEQUENTIAL',
                           required_approvals: 1,
                           approver_roles: ['owner'],
+                          approver_user_ids: [],
                           due_hours: wfDueHours || '24',
                           require_evidence: false,
                         },
@@ -842,6 +866,35 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
                         />
                         evid
                       </label>
+                      {orgMembers.length > 0 && (
+                        <div className="w-full pt-1 flex flex-wrap gap-2 border-t border-surface-elevated/60 mt-1">
+                          <span className="text-[10px] text-slate-500 w-full">Specific Approver Members (optional):</span>
+                          {orgMembers.map((m) => (
+                            <label key={m.user_id} className="inline-flex items-center gap-1 text-[11px] text-cyan-200">
+                              <input
+                                type="checkbox"
+                                aria-label={`Stage ${idx + 1} member ${m.email}`}
+                                checked={st.approver_user_ids.includes(m.user_id)}
+                                onChange={() =>
+                                  setWfStages((p) =>
+                                    p.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            approver_user_ids: x.approver_user_ids.includes(m.user_id)
+                                              ? x.approver_user_ids.filter((u) => u !== m.user_id)
+                                              : [...x.approver_user_ids, m.user_id],
+                                          }
+                                        : x
+                                    )
+                                  )
+                                }
+                              />
+                              <span className="font-mono">{m.email}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="lg:col-span-2 flex items-center justify-end gap-1">
                       <button
@@ -904,29 +957,413 @@ export const ApprovalsPage: React.FC<ApprovalsPageProps> = ({ businessId, active
               <div className="p-6 text-center text-xs text-slate-400">No workflows configured for this business yet.</div>
             ) : (
               workflows.map((wf) => (
-                <div key={wf.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-semibold text-slate-100">
-                      <span className="font-mono text-cyan-300 mr-2">{wf.code}</span>
-                      {wf.name}
+                <div key={wf.id} className="p-4 space-y-2 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        <span className="font-mono text-cyan-300 mr-2">{wf.code}</span>
+                        {wf.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                        {wf.module} / {wf.entity_type} · {wf.version_count} version(s) · Status: {wf.status}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                      {wf.module} / {wf.entity_type} · {wf.version_count} version(s) · Status: {wf.status}
-                    </div>
+                    {isAdmin && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const latest = getLatestWorkflowVersion(wf.versions);
+                            setVersionDraft(buildVersionDraftFromLatest(latest));
+                            setVersionSourceNumber(latest?.version_number ?? null);
+                            setVersionTargetWf(wf);
+                          }}
+                          className="px-2.5 py-1 rounded border border-cyan-700/60 text-cyan-300 hover:bg-cyan-950/40"
+                        >
+                          Add Version
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmToggleWf(wf)}
+                          className="px-2.5 py-1 rounded border border-surface-elevated text-slate-200 hover:bg-surface-elevated"
+                        >
+                          {wf.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmToggleWf(wf)}
-                      className="px-2.5 py-1 rounded border border-surface-elevated text-slate-200 hover:bg-surface-elevated"
-                    >
-                      {wf.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                    </button>
+                  {wf.versions && wf.versions.length > 0 && (
+                    <div className="space-y-1 pl-2 border-l border-surface-elevated">
+                      {wf.versions.map((ver) => (
+                        <div key={ver.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+                          <div className="font-mono">
+                            v{ver.version_number} · <span className={ver.status === 'ACTIVE' ? 'text-emerald-300' : 'text-slate-400'}>{ver.status}</span>
+                            {ver.stages?.map((s) => {
+                              const users = s.approver_user_ids?.length ? ` users:[${s.approver_user_ids.map((uid) => orgMembers.find((m) => m.user_id === uid)?.email || uid.slice(0, 8)).join(', ')}]` : '';
+                              return ` · ${s.stage_key}(roles:[${(s.approver_roles || []).join(',')}]${users})`;
+                            })}
+                          </div>
+                          {isAdmin && ver.status === 'DRAFT' && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmPublish({ wf, ver })}
+                              className="px-2 py-0.5 rounded bg-emerald-800/80 text-emerald-100 hover:bg-emerald-700"
+                            >
+                              Publish v{ver.version_number}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               ))
             )}
           </div>
+          {versionTargetWf && versionDraft && (
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+              <div className="w-full max-w-2xl rounded-lg bg-void border border-surface-elevated p-4 space-y-3 text-xs max-h-[85vh] overflow-y-auto">
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Add Draft Version for <span className="font-mono text-cyan-300">{versionTargetWf.code}</span>
+                </h3>
+                <p className="text-slate-400">
+                  Initialized from {versionSourceNumber ? `latest v${versionSourceNumber}` : 'defaults'}. Saves a new DRAFT version without affecting active v{versionTargetWf.versions?.find((v) => v.status === 'ACTIVE')?.version_number ?? 1} or pending approvals.
+                </p>
+
+                <div className="p-2.5 rounded border border-surface-elevated bg-surface space-y-2.5">
+                  <div className="font-semibold text-slate-200">Workflow-Level Configuration</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      SoD Policy
+                      <select
+                        aria-label="Draft version SoD policy"
+                        value={versionDraft.sod_policy}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, sod_policy: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100"
+                      >
+                        {['STRICT_DUAL_CONTROL', 'CREATOR_NE_APPROVER', 'REQUESTER_NE_APPROVER', 'PREPARER_NE_FINAL', 'EDITOR_NE_APPROVER'].map((s) => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Currency
+                      <input
+                        type="text"
+                        maxLength={3}
+                        aria-label="Draft version currency"
+                        placeholder="Any"
+                        value={versionDraft.currency}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, currency: e.target.value.toUpperCase() } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100 font-mono"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Department Scope
+                      <input
+                        type="text"
+                        aria-label="Draft version department scope"
+                        placeholder="All departments"
+                        value={versionDraft.department_scope}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, department_scope: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Min Amount
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        aria-label="Draft version min amount"
+                        placeholder="No min"
+                        value={versionDraft.min_amount}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, min_amount: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100 tabular-nums"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Max Amount
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        aria-label="Draft version max amount"
+                        placeholder="No max"
+                        value={versionDraft.max_amount}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, max_amount: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100 tabular-nums"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Escalation Hours
+                      <input
+                        type="number"
+                        min="1"
+                        aria-label="Draft version escalation hours"
+                        placeholder="None"
+                        value={versionDraft.escalation_hours}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, escalation_hours: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100 tabular-nums"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Effective From
+                      <input
+                        type="date"
+                        aria-label="Draft version effective from"
+                        value={versionDraft.effective_from}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, effective_from: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-slate-400">
+                      Effective To
+                      <input
+                        type="date"
+                        aria-label="Draft version effective to"
+                        value={versionDraft.effective_to}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, effective_to: e.target.value } : d))}
+                        className="px-2 py-1 rounded bg-void border border-surface-elevated text-slate-100"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-3 pt-1 text-[11px] text-slate-300">
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={versionDraft.require_evidence}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, require_evidence: e.target.checked } : d))}
+                      />
+                      Require evidence
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={versionDraft.allow_withdrawal}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, allow_withdrawal: e.target.checked } : d))}
+                      />
+                      Allow withdrawal
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={versionDraft.allow_return_for_correction}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, allow_return_for_correction: e.target.checked } : d))}
+                      />
+                      Allow return
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={versionDraft.allow_cancellation}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, allow_cancellation: e.target.checked } : d))}
+                      />
+                      Allow cancellation
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={versionDraft.allow_self_approval_sole_prop}
+                        onChange={(e) => setVersionDraft((d) => (d ? { ...d, allow_self_approval_sole_prop: e.target.checked } : d))}
+                      />
+                      Sole-prop self-approval
+                    </label>
+                  </div>
+                  {Object.keys(versionDraft.trigger_conditions_json).length > 0 && (
+                    <div className="text-[10px] font-mono text-slate-400">
+                      Preserved trigger conditions: {JSON.stringify(versionDraft.trigger_conditions_json)}
+                    </div>
+                  )}
+                </div>
+
+                {versionDraft.stages.map((st, idx) => (
+                  <div key={idx} className="p-2.5 rounded border border-surface-elevated bg-surface space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-mono text-slate-200">Stage #{idx + 1}: {st.stage_key} — {st.name}</div>
+                      <div className="font-mono text-[10px] text-slate-400">
+                        {st.mode} · {st.required_approvals}×
+                        {st.due_hours ? ` · SLA ${st.due_hours}h` : ''}
+                        {st.escalation_role ? ` · esc:${st.escalation_role}` : ''}
+                        {st.escalation_user_id ? ` · escUser:${st.escalation_user_id.slice(0, 8)}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {['owner', 'admin', 'checker'].map((role) => (
+                        <label key={role} className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={st.approver_roles.includes(role)}
+                            onChange={() =>
+                              setVersionDraft((d) =>
+                                d
+                                  ? {
+                                      ...d,
+                                      stages: d.stages.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              approver_roles: x.approver_roles.includes(role)
+                                                ? x.approver_roles.filter((r) => r !== role)
+                                                : [...x.approver_roles, role],
+                                            }
+                                          : x
+                                      ),
+                                    }
+                                  : d
+                              )
+                            }
+                          />
+                          {role}
+                        </label>
+                      ))}
+                    </div>
+                    {orgMembers.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-1 border-t border-surface-elevated/60">
+                        {orgMembers.map((m) => (
+                          <label key={m.user_id} className="inline-flex items-center gap-1 text-[11px] text-cyan-200">
+                            <input
+                              type="checkbox"
+                              checked={st.approver_user_ids.includes(m.user_id)}
+                              onChange={() =>
+                                setVersionDraft((d) =>
+                                  d
+                                    ? {
+                                        ...d,
+                                        stages: d.stages.map((x, i) =>
+                                          i === idx
+                                            ? {
+                                                ...x,
+                                                approver_user_ids: x.approver_user_ids.includes(m.user_id)
+                                                  ? x.approver_user_ids.filter((u) => u !== m.user_id)
+                                                  : [...x.approver_user_ids, m.user_id],
+                                              }
+                                            : x
+                                        ),
+                                      }
+                                    : d
+                                )
+                              }
+                            />
+                            <span className="font-mono">{m.email}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVersionTargetWf(null);
+                      setVersionDraft(null);
+                      setVersionSourceNumber(null);
+                    }}
+                    className="px-3 py-1.5 rounded border border-surface-elevated text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!businessId || !versionTargetWf || !versionDraft) return;
+                      if (versionDraft.stages.length === 0) {
+                        setError('Define at least one approval stage before saving.');
+                        return;
+                      }
+                      if (
+                        versionDraft.min_amount.trim() &&
+                        versionDraft.max_amount.trim() &&
+                        Number(versionDraft.max_amount) < Number(versionDraft.min_amount)
+                      ) {
+                        setError('Max amount must be greater than or equal to min amount.');
+                        return;
+                      }
+                      if (
+                        versionDraft.effective_from.trim() &&
+                        versionDraft.effective_to.trim() &&
+                        versionDraft.effective_to < versionDraft.effective_from
+                      ) {
+                        setError('Effective to date must be on or after effective from date.');
+                        return;
+                      }
+                      if (
+                        versionDraft.escalation_hours.trim() &&
+                        (!Number.isFinite(Number(versionDraft.escalation_hours)) || Number(versionDraft.escalation_hours) < 1)
+                      ) {
+                        setError('Escalation hours must be a positive number.');
+                        return;
+                      }
+                      for (let i = 0; i < versionDraft.stages.length; i += 1) {
+                        if (!hasStageApprover(versionDraft.stages[i])) {
+                          setError(`Stage ${i + 1} requires at least one approver role or member.`);
+                          return;
+                        }
+                      }
+                      setBusy(true);
+                      setError(null);
+                      try {
+                        const created = await ApprovalsApi.addWorkflowVersion(
+                          businessId,
+                          versionTargetWf.id,
+                          buildVersionPayload(versionDraft)
+                        );
+                        setNotice(`Created DRAFT version v${created.version_number} for ${versionTargetWf.code}.`);
+                        setVersionTargetWf(null);
+                        setVersionDraft(null);
+                        setVersionSourceNumber(null);
+                        await loadData();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Failed to create workflow version.');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded bg-cyan-950 border border-cyan-600/60 text-cyan-200 hover:bg-cyan-900"
+                  >
+                    Save Draft Version
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {confirmPublish && (
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+              <div className="w-full max-w-md rounded-lg bg-void border border-surface-elevated p-4 space-y-3 text-xs">
+                <h3 className="text-sm font-semibold text-slate-100">Confirm Publish v{confirmPublish.ver.version_number}</h3>
+                <p className="text-slate-300">
+                  Publish <span className="font-mono text-cyan-300">{confirmPublish.wf.code}</span> <strong>v{confirmPublish.ver.version_number}</strong>? The previously active version will be marked <strong>RETIRED</strong>; existing pending approvals remain pinned to their original version.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setConfirmPublish(null)} className="px-3 py-1.5 rounded border border-surface-elevated text-slate-200">Cancel</button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      const target = confirmPublish;
+                      setConfirmPublish(null);
+                      setBusy(true);
+                      setError(null);
+                      try {
+                        await ApprovalsApi.publishWorkflowVersion(businessId, target.wf.id, target.ver.id);
+                        setNotice(`Published ${target.wf.code} v${target.ver.version_number}.`);
+                        await loadData();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Publish failed.');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded bg-emerald-800 border border-emerald-600/60 text-emerald-100 hover:bg-emerald-700"
+                  >
+                    Confirm Publish
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {confirmToggleWf && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
               <div className="w-full max-w-md rounded-lg bg-void border border-surface-elevated p-4 space-y-3 text-xs">

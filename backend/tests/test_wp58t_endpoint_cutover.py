@@ -43,7 +43,21 @@ def test_zero_coarse_operator_or_approver_gates_remain() -> None:
         for code in codes:
             assert code in ALL_PERMISSION_CODES, f"Unknown permission '{code}' in {fp}"
         total_granular += len(codes)
-    assert total_granular == 147, f"Expected 147 cut-over endpoints, got {total_granular}"
+    assert total_granular == 150, f"Expected 150 cut-over endpoints, got {total_granular}"
+    apv_txt = pathlib.Path("backend/app/api/v1/endpoints/approvals.py").read_text(encoding="utf-8")
+    for fn_name, perm in (
+        ("approve_instance", "approvals.approve"),
+        ("reject_instance", "approvals.reject"),
+        ("return_instance", "approvals.reject"),
+    ):
+        m = re.search(rf"def {fn_name}\((.*?)\)\s*->", apv_txt, flags=re.DOTALL)
+        assert m, f"Missing {fn_name}"
+        assert f'Depends(require_permission("{perm}"))' in m.group(1), (
+            f"{fn_name} must require {perm}"
+        )
+        assert "require_finance_read" not in m.group(1), (
+            f"{fn_name} must not use require_finance_read"
+        )
 
 
 engine = create_engine(

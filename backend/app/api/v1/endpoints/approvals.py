@@ -75,6 +75,7 @@ def _ser_version(ver: ApprovalWorkflowVersion) -> dict[str, Any]:
         "max_amount": str(ver.max_amount) if ver.max_amount is not None else None,
         "currency": ver.currency,
         "department_scope": ver.department_scope,
+        "trigger_conditions_json": ver.trigger_conditions_json or {},
         "sod_policy": ver.sod_policy,
         "require_evidence": ver.require_evidence,
         "allow_self_approval_sole_prop": ver.allow_self_approval_sole_prop,
@@ -282,6 +283,7 @@ def add_workflow_version(
             actor_id=ctx.user.id,
             actor_role=ctx.role,
             version_data=payload.model_dump(),
+            provided_fields=set(payload.model_fields_set),
         )
         db.commit()
         return _ser_version(ver)
@@ -559,7 +561,7 @@ def approve_instance(
     business_id: str,
     instance_id: str,
     payload: ApprovalActionIn,
-    ctx: FinanceAuthContext = Depends(require_finance_read),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -584,7 +586,7 @@ def reject_instance(
     business_id: str,
     instance_id: str,
     payload: ApprovalActionIn,
-    ctx: FinanceAuthContext = Depends(require_finance_read),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -607,7 +609,7 @@ def return_instance(
     business_id: str,
     instance_id: str,
     payload: ApprovalActionIn,
-    ctx: FinanceAuthContext = Depends(require_finance_read),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
