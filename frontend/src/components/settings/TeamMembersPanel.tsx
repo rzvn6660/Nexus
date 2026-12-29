@@ -10,6 +10,7 @@ import {
   MAKER_CHECKER_GUIDANCE,
   ROLE_GUIDANCE,
 } from '../../utils/roleGuidance';
+import { RbacPermissionsPanel } from './RbacPermissionsPanel';
 
 interface TeamMembersPanelProps {
   organizationId: string;
@@ -481,6 +482,13 @@ export const TeamMembersPanel: React.FC<TeamMembersPanelProps> = ({
           </table>
         )}
       </div>
+
+      <RbacPermissionsPanel
+        organizationId={organizationId}
+        currentUserId={currentUserId}
+        currentUserRole={currentUserRole}
+        members={members}
+      />
     </div>
   );
 };

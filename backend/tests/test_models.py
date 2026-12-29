@@ -136,9 +136,12 @@ def test_sale_and_sale_items_relationship(db_session: Session) -> None:
 
 
 def test_unique_constraints(db_session: Session) -> None:
-    """Validate that uniqueness constraints on customer_code and sku are enforced."""
+    """Validate business-scoped SKU uniqueness (WP-58O migration 057):
+    duplicate SKU within one business is rejected; same SKU across businesses is allowed.
+    """
     now = datetime.now(timezone.utc)
     p1 = Product(
+        business_id="biz-uq-a",
         sku="SKU-DUP-1",
         name="Item 1",
         category="Office",
@@ -148,9 +151,21 @@ def test_unique_constraints(db_session: Session) -> None:
         created_at=now,
         updated_at=now,
     )
-    p2 = Product(
-        sku="SKU-DUP-1",  # Duplicate SKU
+    p2_same_biz = Product(
+        business_id="biz-uq-a",
+        sku="SKU-DUP-1",  # Duplicate SKU in same business -> rejected
         name="Item 2",
+        category="Office",
+        subcategory="Paper",
+        unit_cost=Decimal("1.00"),
+        selling_price=Decimal("2.00"),
+        created_at=now,
+        updated_at=now,
+    )
+    p3_other_biz = Product(
+        business_id="biz-uq-b",
+        sku="SKU-DUP-1",  # Same SKU in different business -> allowed
+        name="Item 3",
         category="Office",
         subcategory="Paper",
         unit_cost=Decimal("1.00"),
@@ -161,10 +176,14 @@ def test_unique_constraints(db_session: Session) -> None:
     db_session.add(p1)
     db_session.commit()
 
-    db_session.add(p2)
+    db_session.add(p2_same_biz)
     with pytest.raises(IntegrityError):
         db_session.commit()
     db_session.rollback()
+
+    db_session.add(p3_other_biz)
+    db_session.commit()
+    assert p3_other_biz.id != p1.id
 
 
 def test_expense_model(db_session: Session) -> None:

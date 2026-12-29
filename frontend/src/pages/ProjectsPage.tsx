@@ -13,7 +13,8 @@ import {
   formatPrjMoney,
 } from '../services/projects';
 import { getActiveBusinessId } from '../utils/activeBusiness';
-import { getFinanceOverviewCapabilities } from '../utils/financePermissions';
+import { AuthService } from '../services/auth';
+import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
 
 interface Props {
   businessId?: string;
@@ -27,9 +28,10 @@ type PrjTab = 'portfolio' | 'register' | 'tasks' | 'allocations' | 'timesheets' 
  * Designed per Phase 17 enterprise standard: restrained palette, tabular numerals,
  * no decorative gradients/glows, real backend state, explicit non-GL & governance boundaries.
  */
-export const ProjectsPage: React.FC<Props> = ({ businessId: bizProp, activeRole }) => {
+export const ProjectsPage: React.FC<Props> = ({ businessId: bizProp, activeRole: _activeRole }) => {
   const businessId = getActiveBusinessId(bizProp);
-  const canOperate = getFinanceOverviewCapabilities(activeRole).canOperateFinance;
+  const { hasAnyPermission } = useEffectivePermissions(AuthService.getActiveOrgId());
+  const canOperate = hasAnyPermission('projects.manage', 'projects.timesheets.submit', 'projects.timesheets.approve');
 
   const [tab, setTab] = useState<PrjTab>('portfolio');
   const [loading, setLoading] = useState(false);

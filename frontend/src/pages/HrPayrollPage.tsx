@@ -27,7 +27,8 @@ import {
   formatHrMoney,
 } from '../services/hr';
 import { getActiveBusinessId } from '../utils/activeBusiness';
-import { getFinanceOverviewCapabilities } from '../utils/financePermissions';
+import { AuthService } from '../services/auth';
+import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
 
 interface Props {
   businessId?: string;
@@ -36,10 +37,11 @@ interface Props {
 
 type HrTab = 'dashboard' | 'employees' | 'org' | 'contracts' | 'leave' | 'attendance' | 'payroll' | 'self';
 
-export const HrPayrollPage: React.FC<Props> = ({ businessId: bizProp, activeRole }) => {
+export const HrPayrollPage: React.FC<Props> = ({ businessId: bizProp, activeRole: _activeRole }) => {
   const businessId = getActiveBusinessId(bizProp);
-  const canOperate = getFinanceOverviewCapabilities(activeRole).canOperateFinance;
-  const isOwner = (activeRole || '').toLowerCase() === 'owner';
+  const { hasPermission, hasAnyPermission } = useEffectivePermissions(AuthService.getActiveOrgId());
+  const canOperate = hasAnyPermission('hr.employees.manage', 'hr.payroll.calculate');
+  const isOwner = hasPermission('hr.payroll.approve');
 
   const [tab, setTab] = useState<HrTab>('dashboard');
   const [loading, setLoading] = useState(false);

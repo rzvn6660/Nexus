@@ -306,9 +306,10 @@ def test_p1_1_bidirectional_approval_sync_and_rollback(
         assert pr_r.status_code == 201, pr_r.text
         pr_id = pr_r.json()["id"]
         assert client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr_id}/submit", headers=env["h_maker"]).status_code == 200
-        sub_r = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_id}, headers=env["h_maker"])
-        assert sub_r.status_code == 201, sub_r.text
-        inst_id = sub_r.json()["id"]
+        # WP-58N: PR submit auto-creates the single PENDING ApprovalInstance; duplicate submit returns 409.
+        dup_r = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_id}, headers=env["h_maker"])
+        assert dup_r.status_code == 409, dup_r.text
+        inst_id = db.execute(select(ApprovalInstance.id).where(ApprovalInstance.business_id == b, ApprovalInstance.entity_type == "PURCHASE_REQUEST", ApprovalInstance.entity_id == pr_id, ApprovalInstance.status == "PENDING")).scalar_one()
         neg_r = client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr_id}/{act}", json={"reason": f"Test {act} sync"}, headers=env["h_owner"])
         assert neg_r.status_code == 200, neg_r.text
         db.expire_all()
@@ -331,7 +332,11 @@ def test_p1_1_bidirectional_approval_sync_and_rollback(
     )
     pr_dir_id = pr_dir_r.json()["id"]
     assert client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr_dir_id}/submit", headers=env["h_maker"]).status_code == 200
-    i_dir = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_dir_id}, headers=env["h_maker"]).json()
+    # WP-58N: PR submit auto-creates the single PENDING ApprovalInstance; duplicate submit returns 409.
+    dup_dir = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr_dir_id}, headers=env["h_maker"])
+    assert dup_dir.status_code == 409, dup_dir.text
+    i_dir_row = db.execute(select(ApprovalInstance).where(ApprovalInstance.business_id == b, ApprovalInstance.entity_type == "PURCHASE_REQUEST", ApprovalInstance.entity_id == pr_dir_id, ApprovalInstance.status == "PENDING")).scalar_one()
+    i_dir = {"id": i_dir_row.id, "snapshot_hash": i_dir_row.snapshot_hash}
     # Cross-tenant denied (403)
     assert client.post(f"/api/v1/approvals/{b}/instances/{i_dir['id']}/approve", json={"comment": "cross"}, headers=env["h_other"]).status_code == 403
     # Self-approval SoD denied (403)
@@ -802,7 +807,11 @@ def test_wp50r_all_eight_complete_cross_module_journeys(
         headers=env["h_maker"],
     ).json()
     assert client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr['id']}/submit", headers=env["h_maker"]).status_code == 200
-    i_pr = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr["id"]}, headers=env["h_maker"]).json()
+    # WP-58N: PR submit auto-creates the single PENDING ApprovalInstance; duplicate submit returns 409.
+    dup_pr = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_REQUEST", "entity_id": pr["id"]}, headers=env["h_maker"])
+    assert dup_pr.status_code == 409, dup_pr.text
+    i_pr_row = db.execute(select(ApprovalInstance).where(ApprovalInstance.business_id == b, ApprovalInstance.entity_type == "PURCHASE_REQUEST", ApprovalInstance.entity_id == pr["id"], ApprovalInstance.status == "PENDING")).scalar_one()
+    i_pr = {"id": i_pr_row.id}
     # Stage 1 approval (admin) keeps PR UNDER_REVIEW and instance PENDING at stage 2
     s1_r = client.post(f"/api/v1/approvals/{b}/instances/{i_pr['id']}/approve", json={"comment": "Stage 1 OK"}, headers=env["h_admin"])
     assert s1_r.status_code == 200, s1_r.text

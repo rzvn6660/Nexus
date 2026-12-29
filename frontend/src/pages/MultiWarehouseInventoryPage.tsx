@@ -25,7 +25,8 @@ import {
   validateUomQty,
 } from '../services/inventoryOps';
 import { getActiveBusinessId } from '../utils/activeBusiness';
-import { getFinanceOverviewCapabilities } from '../utils/financePermissions';
+import { AuthService } from '../services/auth';
+import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
 
 interface Props {
   businessId?: string;
@@ -34,7 +35,7 @@ interface Props {
 
 type TabKey = 'bi' | 'warehouses' | 'balances' | 'transfers' | 'reservations' | 'counts' | 'ledger';
 
-export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizProp, activeRole }) => {
+export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizProp, activeRole: _activeRole }) => {
   const businessId = getActiveBusinessId(bizProp);
   const [tab, setTab] = useState<TabKey>('bi');
   const [loading, setLoading] = useState(false);
@@ -62,7 +63,8 @@ export const MultiWarehouseInventoryPage: React.FC<Props> = ({ businessId: bizPr
   const [cntForm, setCntForm] = useState({ num: '', whId: '', productId: '', countedQty: '', type: 'CYCLE' });
   const [reasonModal, setReasonModal] = useState<{ label: string; reason: string; onConfirm: (r: string) => Promise<void> } | null>(null);
 
-  const canOperate = getFinanceOverviewCapabilities(activeRole).canOperateFinance;
+  const { hasAnyPermission } = useEffectivePermissions(AuthService.getActiveOrgId());
+  const canOperate = hasAnyPermission('inventory.products.create', 'inventory.products.update', 'inventory.stock.manage');
   const today = new Date().toISOString().slice(0, 10);
 
   const loadAll = useCallback(async () => {

@@ -16,8 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.endpoints.gateway import _sanitize_csv_cell
 from app.core.auth import (
     FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
+    require_permission,
     require_finance_read,
 )
 from app.core.config import settings
@@ -202,7 +201,7 @@ def list_projects(
 
 
 @router.post("/{business_id}", status_code=status.HTTP_201_CREATED)
-def create_project(business_id: str, payload: ProjectCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_project(business_id: str, payload: ProjectCreateIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.create_project(db, organization_id=ctx.organization_id, business_id=ctx.business.id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -213,7 +212,7 @@ def create_project(business_id: str, payload: ProjectCreateIn, ctx: FinanceAuthC
 
 
 @router.post("/{business_id}/from-contract/{contract_id}", status_code=status.HTTP_201_CREATED)
-def create_project_from_contract(business_id: str, contract_id: str, payload: ProjectFromContractIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_project_from_contract(business_id: str, contract_id: str, payload: ProjectFromContractIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.create_from_contract(db, organization_id=ctx.organization_id, business_id=ctx.business.id, contract_id=contract_id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -247,7 +246,7 @@ def get_project_detail(business_id: str, project_id: str, ctx: FinanceAuthContex
 
 
 @router.patch("/{business_id}/{project_id}")
-def update_project(business_id: str, project_id: str, payload: ProjectUpdateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_project(business_id: str, project_id: str, payload: ProjectUpdateIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.update_project(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -258,7 +257,7 @@ def update_project(business_id: str, project_id: str, payload: ProjectUpdateIn, 
 
 
 @router.post("/{business_id}/{project_id}/plan")
-def plan_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def plan_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="plan", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -269,7 +268,7 @@ def plan_project(business_id: str, project_id: str, ctx: FinanceAuthContext = De
 
 
 @router.post("/{business_id}/{project_id}/approve")
-def approve_project(business_id: str, project_id: str, payload: ApprovalIn = Body(default_factory=ApprovalIn), ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve_project(business_id: str, project_id: str, payload: ApprovalIn = Body(default_factory=ApprovalIn), ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="approve", actor_id=ctx.user.id, actor_role=ctx.role, emergency_override=payload.emergency_override, emergency_reason=payload.emergency_reason)
         db.commit()
@@ -280,7 +279,7 @@ def approve_project(business_id: str, project_id: str, payload: ApprovalIn = Bod
 
 
 @router.post("/{business_id}/{project_id}/activate")
-def activate_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def activate_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="activate", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -291,7 +290,7 @@ def activate_project(business_id: str, project_id: str, ctx: FinanceAuthContext 
 
 
 @router.post("/{business_id}/{project_id}/hold")
-def hold_project(business_id: str, project_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def hold_project(business_id: str, project_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="hold", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -302,7 +301,7 @@ def hold_project(business_id: str, project_id: str, payload: ReasonIn, ctx: Fina
 
 
 @router.post("/{business_id}/{project_id}/complete")
-def complete_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def complete_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="complete", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -313,7 +312,7 @@ def complete_project(business_id: str, project_id: str, ctx: FinanceAuthContext 
 
 
 @router.post("/{business_id}/{project_id}/cancel")
-def cancel_project(business_id: str, project_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def cancel_project(business_id: str, project_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="cancel", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -324,7 +323,7 @@ def cancel_project(business_id: str, project_id: str, payload: ReasonIn, ctx: Fi
 
 
 @router.post("/{business_id}/{project_id}/archive")
-def archive_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def archive_project(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = ProjectsService.transition_project(db, business_id=ctx.business.id, project_id=project_id, action="archive", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -344,7 +343,7 @@ def list_budget_revisions(business_id: str, project_id: str, ctx: FinanceAuthCon
 
 
 @router.post("/{business_id}/{project_id}/budget-revisions", status_code=status.HTTP_201_CREATED)
-def submit_budget_revision(business_id: str, project_id: str, payload: BudgetRevisionIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def submit_budget_revision(business_id: str, project_id: str, payload: BudgetRevisionIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         r = ProjectsService.request_budget_revision(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -355,7 +354,7 @@ def submit_budget_revision(business_id: str, project_id: str, payload: BudgetRev
 
 
 @router.post("/{business_id}/budget-revisions/{revision_id}/approve")
-def approve_budget_revision(business_id: str, revision_id: str, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve_budget_revision(business_id: str, revision_id: str, ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         r = ProjectsService.approve_budget_revision(db, business_id=ctx.business.id, revision_id=revision_id, actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -375,7 +374,7 @@ def list_milestones(business_id: str, project_id: str, ctx: FinanceAuthContext =
 
 
 @router.post("/{business_id}/{project_id}/milestones", status_code=status.HTTP_201_CREATED)
-def create_milestone(business_id: str, project_id: str, payload: MilestoneCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_milestone(business_id: str, project_id: str, payload: MilestoneCreateIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         m = ProjectsService.create_milestone(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -386,7 +385,7 @@ def create_milestone(business_id: str, project_id: str, payload: MilestoneCreate
 
 
 @router.patch("/{business_id}/milestones/{milestone_id}")
-def update_milestone_status(business_id: str, milestone_id: str, payload: MilestoneStatusIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_milestone_status(business_id: str, milestone_id: str, payload: MilestoneStatusIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     m = db.execute(select(ProjectMilestone).where(and_(ProjectMilestone.id == milestone_id, ProjectMilestone.business_id == ctx.business.id))).scalar_one_or_none()
     if not m:
         raise HTTPException(status_code=404, detail="Milestone not found.")
@@ -404,7 +403,7 @@ def list_tasks(business_id: str, project_id: str, ctx: FinanceAuthContext = Depe
 
 
 @router.post("/{business_id}/{project_id}/tasks", status_code=status.HTTP_201_CREATED)
-def create_task(business_id: str, project_id: str, payload: TaskCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_task(business_id: str, project_id: str, payload: TaskCreateIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         t = ProjectsService.create_task(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -415,7 +414,7 @@ def create_task(business_id: str, project_id: str, payload: TaskCreateIn, ctx: F
 
 
 @router.patch("/{business_id}/tasks/{task_id}")
-def update_task(business_id: str, task_id: str, payload: TaskUpdateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_task(business_id: str, task_id: str, payload: TaskUpdateIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         t = ProjectsService.update_task(db, business_id=ctx.business.id, task_id=task_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -426,7 +425,7 @@ def update_task(business_id: str, task_id: str, payload: TaskUpdateIn, ctx: Fina
 
 
 @router.post("/{business_id}/{project_id}/tasks/{task_id}/dependencies", status_code=status.HTTP_201_CREATED)
-def add_dependency(business_id: str, project_id: str, task_id: str, payload: TaskDependencyIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def add_dependency(business_id: str, project_id: str, task_id: str, payload: TaskDependencyIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         dep = ProjectsService.add_task_dependency(db, business_id=ctx.business.id, project_id=project_id, task_id=task_id, depends_on_task_id=payload.depends_on_task_id)
         db.commit()
@@ -460,7 +459,7 @@ def list_allocations(business_id: str, project_id: str, ctx: FinanceAuthContext 
 
 
 @router.post("/{business_id}/{project_id}/allocations", status_code=status.HTTP_201_CREATED)
-def create_allocation(business_id: str, project_id: str, payload: AllocationCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_allocation(business_id: str, project_id: str, payload: AllocationCreateIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProjectsService.create_allocation(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -502,7 +501,7 @@ def submit_timesheet(business_id: str, ts_id: str, ctx: FinanceAuthContext = Dep
 
 
 @router.post("/{business_id}/timesheets/{ts_id}/approve")
-def approve_timesheet(business_id: str, ts_id: str, payload: TimesheetApproveIn = Body(default_factory=TimesheetApproveIn), ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve_timesheet(business_id: str, ts_id: str, payload: TimesheetApproveIn = Body(default_factory=TimesheetApproveIn), ctx: FinanceAuthContext = Depends(require_permission("projects.timesheets.approve")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         ts = ProjectsService.transition_timesheet(db, business_id=ctx.business.id, ts_id=ts_id, action="approve", actor_id=ctx.user.id, actor_role=ctx.role, hourly_cost_rate=payload.hourly_cost_rate, emergency_override=payload.emergency_override, emergency_reason=payload.emergency_reason)
         db.commit()
@@ -513,7 +512,7 @@ def approve_timesheet(business_id: str, ts_id: str, payload: TimesheetApproveIn 
 
 
 @router.post("/{business_id}/timesheets/{ts_id}/reject")
-def reject_timesheet(business_id: str, ts_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def reject_timesheet(business_id: str, ts_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("projects.timesheets.approve")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         ts = ProjectsService.transition_timesheet(db, business_id=ctx.business.id, ts_id=ts_id, action="reject", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -524,7 +523,7 @@ def reject_timesheet(business_id: str, ts_id: str, payload: ReasonIn, ctx: Finan
 
 
 @router.post("/{business_id}/timesheets/{ts_id}/lock")
-def lock_timesheet(business_id: str, ts_id: str, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def lock_timesheet(business_id: str, ts_id: str, ctx: FinanceAuthContext = Depends(require_permission("projects.timesheets.submit")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         ts = ProjectsService.transition_timesheet(db, business_id=ctx.business.id, ts_id=ts_id, action="lock", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -563,7 +562,7 @@ def list_cost_entries(business_id: str, project_id: str, ctx: FinanceAuthContext
 
 
 @router.post("/{business_id}/{project_id}/costs", status_code=status.HTTP_201_CREATED)
-def add_manual_cost(business_id: str, project_id: str, payload: ManualCostIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def add_manual_cost(business_id: str, project_id: str, payload: ManualCostIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         e = ProjectsService.add_manual_cost(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -574,7 +573,7 @@ def add_manual_cost(business_id: str, project_id: str, payload: ManualCostIn, ct
 
 
 @router.post("/{business_id}/{project_id}/costs/sync-procurement")
-def sync_procurement_costs(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def sync_procurement_costs(business_id: str, project_id: str, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProjectsService.sync_procurement_costs(db, business_id=ctx.business.id, project_id=project_id, actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -585,7 +584,7 @@ def sync_procurement_costs(business_id: str, project_id: str, ctx: FinanceAuthCo
 
 
 @router.post("/{business_id}/{project_id}/costs/link-inventory", status_code=status.HTTP_201_CREATED)
-def link_inventory_cost(business_id: str, project_id: str, payload: LinkInventoryCostIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def link_inventory_cost(business_id: str, project_id: str, payload: LinkInventoryCostIn, ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         e = ProjectsService.link_inventory_cost(db, business_id=ctx.business.id, project_id=project_id, movement_id=payload.inventory_movement_id, task_id=payload.task_id, description=payload.description, actor_id=ctx.user.id)
         db.commit()
@@ -596,7 +595,7 @@ def link_inventory_cost(business_id: str, project_id: str, payload: LinkInventor
 
 
 @router.post("/{business_id}/{project_id}/documents", status_code=status.HTTP_201_CREATED)
-async def upload_project_document(business_id: str, project_id: str, file: UploadFile = File(...), ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+async def upload_project_document(business_id: str, project_id: str, file: UploadFile = File(...), ctx: FinanceAuthContext = Depends(require_permission("projects.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         doc = ProjectsService.save_document(db, business_id=ctx.business.id, project_id=project_id, filename=file.filename or "doc.pdf", content_type=file.content_type or "application/octet-stream", data=await file.read(), actor_id=ctx.user.id)
         db.commit()

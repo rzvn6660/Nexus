@@ -33,6 +33,7 @@ from app.api.v1.endpoints import (
     procurement,
     projects,
     pulse,
+    rbac,
     semantic,
 )
 from app.core.security import verify_api_key
@@ -67,6 +68,7 @@ api_v1_router.include_router(inventory_ops.router, prefix="/inventory", tags=["i
 api_v1_router.include_router(hr.router, prefix="/hr", tags=["hr-payroll"])
 api_v1_router.include_router(projects.router, prefix="/projects", tags=["projects-timesheets"])
 api_v1_router.include_router(approvals.router, prefix="/approvals", tags=["approvals"])
+api_v1_router.include_router(rbac.router, prefix="/rbac", tags=["rbac"])
 api_v1_router.include_router(notifications.router, prefix="/notifications", tags=["notifications"])
 api_v1_router.include_router(finance_intelligence.router, prefix="/finance/intelligence", tags=["finance-intelligence"])
 api_v1_router.include_router(bi.router, prefix="/bi", tags=["bi"])

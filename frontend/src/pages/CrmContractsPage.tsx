@@ -29,7 +29,8 @@ import {
   validateContractDates,
 } from '../services/crm';
 import { getActiveBusinessId } from '../utils/activeBusiness';
-import { getFinanceOverviewCapabilities } from '../utils/financePermissions';
+import { AuthService } from '../services/auth';
+import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
 
 interface CrmContractsPageProps {
   businessId?: string;
@@ -40,10 +41,11 @@ type CrmTab = 'dashboard' | 'customers' | 'leads' | 'pipeline' | 'contracts';
 
 export const CrmContractsPage: React.FC<CrmContractsPageProps> = ({
   businessId: bizProp,
-  activeRole,
+  activeRole: _activeRole,
 }) => {
   const businessId = getActiveBusinessId(bizProp);
-  const canOperate = getFinanceOverviewCapabilities(activeRole).canOperateFinance;
+  const { hasAnyPermission } = useEffectivePermissions(AuthService.getActiveOrgId());
+  const canOperate = hasAnyPermission('crm.customers.create', 'crm.customers.update', 'crm.opportunities.manage');
 
   const [tab, setTab] = useState<CrmTab>('dashboard');
   const [loading, setLoading] = useState(false);

@@ -567,6 +567,114 @@ def require_finance_owner(
     )
 
 
+def require_permission(permission_code: str):
+    """WP-58S: Centralized granular RBAC dependency for business-scoped endpoints.
+
+    Fails closed when tenant, user, membership, or permission code is missing/denied.
+    Records a redacted `PERMISSION_DENIED` audit event without exposing private payloads.
+    """
+    from app.services.rbac_service import ALL_PERMISSION_CODES, RbacService
+
+    if permission_code not in ALL_PERMISSION_CODES:
+        raise ValueError(f"Unknown RBAC permission code: '{permission_code}'.")
+
+    def _dependency(
+        business_id: str,
+        current_user: UserIdentity = Depends(get_current_user),
+        db: Session = Depends(get_db_session),
+    ) -> FinanceAuthContext:
+        ctx = verify_user_business_role(
+            db=db,
+            user=current_user,
+            business_id=business_id,
+            allowed_roles=FINANCE_READ_ROLES,
+            action=f"access '{permission_code}' for",
+        )
+        allowed = RbacService.has_permission(
+            db,
+            organization_id=ctx.organization_id,
+            user_id=ctx.user.id,
+            base_role=ctx.role,
+            permission_code=permission_code,
+        )
+        if not allowed:
+            try:
+                RbacService.record_audit(
+                    db,
+                    organization_id=ctx.organization_id,
+                    business_id=ctx.business.id,
+                    actor_id=ctx.user.id,
+                    event_type="PERMISSION_DENIED",
+                    permission_code=permission_code,
+                    detail_json={"base_role": ctx.role},
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required permission: '{permission_code}'.",
+            )
+        return ctx
+
+    return _dependency
+
+
+def require_org_permission(permission_code: str):
+    """WP-58S: Centralized granular RBAC dependency for organization-scoped IAM endpoints."""
+    from app.services.rbac_service import ALL_PERMISSION_CODES, RbacService
+
+    if permission_code not in ALL_PERMISSION_CODES:
+        raise ValueError(f"Unknown RBAC permission code: '{permission_code}'.")
+
+    def _dependency(
+        org_id: str,
+        current_user: UserIdentity = Depends(get_current_user),
+        db: Session = Depends(get_db_session),
+    ) -> tuple[UserIdentity, Organization, str]:
+        org = db.execute(select(Organization).where(Organization.id == org_id)).scalar_one_or_none()
+        if not org:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found.")
+        mem = db.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == org_id,
+                OrganizationMembership.user_id == current_user.id,
+            )
+        ).scalar_one_or_none()
+        if not mem or mem.role not in VALID_MEMBERSHIP_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied for this organization.",
+            )
+        role_norm = mem.role.strip().lower()
+        if not RbacService.has_permission(
+            db,
+            organization_id=org_id,
+            user_id=current_user.id,
+            base_role=role_norm,
+            permission_code=permission_code,
+        ):
+            try:
+                RbacService.record_audit(
+                    db,
+                    organization_id=org_id,
+                    actor_id=current_user.id,
+                    event_type="PERMISSION_DENIED",
+                    permission_code=permission_code,
+                    detail_json={"base_role": role_norm},
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required permission: '{permission_code}'.",
+            )
+        return current_user, org, role_norm
+
+    return _dependency
+
+
 def verify_user_document_access(
     db: Session,
     user: UserIdentity | None,

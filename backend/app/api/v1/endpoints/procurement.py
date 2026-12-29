@@ -16,8 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.endpoints.gateway import _sanitize_csv_cell
 from app.core.auth import (
     FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
+    require_permission,
     require_finance_read,
 )
 from app.core.config import settings
@@ -256,7 +255,7 @@ def list_suppliers(
 def create_supplier(
     business_id: str,
     payload: SupplierCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -276,7 +275,7 @@ def update_supplier(
     business_id: str,
     supplier_id: str,
     payload: SupplierUpdateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -295,7 +294,7 @@ def update_supplier(
 def archive_supplier(
     business_id: str,
     supplier_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -315,7 +314,7 @@ def add_supplier_contact(
     business_id: str,
     supplier_id: str,
     payload: SupplierContactIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -371,7 +370,7 @@ def list_prs(
 def create_pr(
     business_id: str,
     payload: PurchaseRequestCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.requests.create")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -392,7 +391,7 @@ def update_pr(
     business_id: str,
     pr_id: str,
     payload: PurchaseRequestUpdateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.requests.create")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -406,7 +405,7 @@ def update_pr(
 
 
 @router.post("/{business_id}/purchase-requests/{pr_id}/submit")
-def submit_pr(business_id: str, pr_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def submit_pr(business_id: str, pr_id: str, ctx: FinanceAuthContext = Depends(require_permission("procurement.requests.submit")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         pr = ProcurementService.transition_pr(db, business_id=ctx.business.id, pr_id=pr_id, action="submit", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -417,7 +416,7 @@ def submit_pr(business_id: str, pr_id: str, ctx: FinanceAuthContext = Depends(re
 
 
 @router.post("/{business_id}/purchase-requests/{pr_id}/review")
-def review_pr(business_id: str, pr_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def review_pr(business_id: str, pr_id: str, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         pr = ProcurementService.transition_pr(db, business_id=ctx.business.id, pr_id=pr_id, action="review", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -432,7 +431,7 @@ def approve_pr(
     business_id: str,
     pr_id: str,
     payload: ApprovalIn = Body(default_factory=ApprovalIn),
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -449,7 +448,7 @@ def approve_pr(
 
 
 @router.post("/{business_id}/purchase-requests/{pr_id}/reject")
-def reject_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def reject_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         pr = ProcurementService.transition_pr(db, business_id=ctx.business.id, pr_id=pr_id, action="reject", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -460,7 +459,7 @@ def reject_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthC
 
 
 @router.post("/{business_id}/purchase-requests/{pr_id}/return")
-def return_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def return_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         pr = ProcurementService.transition_pr(db, business_id=ctx.business.id, pr_id=pr_id, action="return", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -471,7 +470,7 @@ def return_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthC
 
 
 @router.post("/{business_id}/purchase-requests/{pr_id}/cancel")
-def cancel_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def cancel_pr(business_id: str, pr_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         pr = ProcurementService.transition_pr(db, business_id=ctx.business.id, pr_id=pr_id, action="cancel", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -486,7 +485,7 @@ def convert_pr_to_po(
     business_id: str,
     pr_id: str,
     payload: PrConvertToPoIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -544,7 +543,7 @@ def list_quotations(
 def create_quotation(
     business_id: str,
     payload: QuotationCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -565,7 +564,7 @@ def select_quotation(
     business_id: str,
     quotation_id: str,
     payload: SelectQuotationIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -618,7 +617,7 @@ def list_pos(
 def create_po(
     business_id: str,
     payload: PoCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -634,7 +633,7 @@ def create_po(
 
 
 @router.post("/{business_id}/purchase-orders/{po_id}/submit")
-def submit_po(business_id: str, po_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def submit_po(business_id: str, po_id: str, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProcurementService.po_action(db, business_id=ctx.business.id, po_id=po_id, action="submit", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -649,7 +648,7 @@ def approve_po(
     business_id: str,
     po_id: str,
     payload: ApprovalIn = Body(default_factory=ApprovalIn),
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -666,7 +665,7 @@ def approve_po(
 
 
 @router.post("/{business_id}/purchase-orders/{po_id}/reject")
-def reject_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def reject_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProcurementService.po_action(db, business_id=ctx.business.id, po_id=po_id, action="reject", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -677,7 +676,7 @@ def reject_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthC
 
 
 @router.post("/{business_id}/purchase-orders/{po_id}/issue")
-def issue_po(business_id: str, po_id: str, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def issue_po(business_id: str, po_id: str, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProcurementService.po_action(db, business_id=ctx.business.id, po_id=po_id, action="issue", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -688,7 +687,7 @@ def issue_po(business_id: str, po_id: str, ctx: FinanceAuthContext = Depends(req
 
 
 @router.post("/{business_id}/purchase-orders/{po_id}/cancel")
-def cancel_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def cancel_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProcurementService.po_action(db, business_id=ctx.business.id, po_id=po_id, action="cancel", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -699,7 +698,7 @@ def cancel_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthC
 
 
 @router.post("/{business_id}/purchase-orders/{po_id}/revise")
-def revise_po(business_id: str, po_id: str, payload: PoReviseIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def revise_po(business_id: str, po_id: str, payload: PoReviseIn, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         res = ProcurementService.revise_po(db, business_id=ctx.business.id, po_id=po_id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -714,7 +713,7 @@ def receive_po_goods(
     business_id: str,
     po_id: str,
     payload: ProcurementGrnIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -734,7 +733,7 @@ def link_po_vendor_bill(
     business_id: str,
     po_id: str,
     payload: LinkBillIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -772,7 +771,7 @@ async def upload_doc(
     entity_type: str,
     entity_id: str,
     file: UploadFile = File(...),
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:

@@ -16,8 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.endpoints.gateway import _sanitize_csv_cell
 from app.core.auth import (
     FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
+    require_permission,
     require_finance_owner,
     require_finance_read,
 )
@@ -176,7 +175,7 @@ def list_departments(business_id: str, ctx: FinanceAuthContext = Depends(require
 
 
 @router.post("/{business_id}/departments", status_code=status.HTTP_201_CREATED)
-def create_department(business_id: str, payload: DepartmentCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_department(business_id: str, payload: DepartmentCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         d = HrService.create_department(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -193,7 +192,7 @@ def list_teams(business_id: str, ctx: FinanceAuthContext = Depends(require_finan
 
 
 @router.post("/{business_id}/teams", status_code=status.HTTP_201_CREATED)
-def create_team(business_id: str, payload: TeamCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_team(business_id: str, payload: TeamCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         t = HrService.create_team(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -210,7 +209,7 @@ def list_positions(business_id: str, ctx: FinanceAuthContext = Depends(require_f
 
 
 @router.post("/{business_id}/positions", status_code=status.HTTP_201_CREATED)
-def create_position(business_id: str, payload: PositionCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_position(business_id: str, payload: PositionCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = HrService.create_position(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -227,7 +226,7 @@ def list_work_locations(business_id: str, ctx: FinanceAuthContext = Depends(requ
 
 
 @router.post("/{business_id}/work-locations", status_code=status.HTTP_201_CREATED)
-def create_work_location(business_id: str, payload: WorkLocationCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_work_location(business_id: str, payload: WorkLocationCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         lo = HrService.create_work_location(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -244,7 +243,7 @@ def list_work_schedules(business_id: str, ctx: FinanceAuthContext = Depends(requ
 
 
 @router.post("/{business_id}/work-schedules", status_code=status.HTTP_201_CREATED)
-def create_work_schedule(business_id: str, payload: WorkScheduleCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_work_schedule(business_id: str, payload: WorkScheduleCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         s = HrService.create_work_schedule(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -289,7 +288,7 @@ def list_employees(
 
 
 @router.post("/{business_id}/employees", status_code=status.HTTP_201_CREATED)
-def create_employee(business_id: str, payload: EmployeeCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_employee(business_id: str, payload: EmployeeCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         emp = HrService.create_employee(db, organization_id=ctx.organization_id, business_id=ctx.business.id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -300,7 +299,7 @@ def create_employee(business_id: str, payload: EmployeeCreateIn, ctx: FinanceAut
 
 
 @router.patch("/{business_id}/employees/{employee_id}")
-def update_employee(business_id: str, employee_id: str, payload: EmployeeUpdateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_employee(business_id: str, employee_id: str, payload: EmployeeUpdateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         emp = HrService.update_employee(db, business_id=ctx.business.id, emp_id=employee_id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -327,7 +326,7 @@ def get_employee_sensitive(business_id: str, employee_id: str, ctx: FinanceAuthC
 
 
 @router.get("/{business_id}/employees/{employee_id}/history")
-def get_employee_history(business_id: str, employee_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def get_employee_history(business_id: str, employee_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(
         select(EmployeeHistoryEvent)
         .where(and_(EmployeeHistoryEvent.business_id == ctx.business.id, EmployeeHistoryEvent.employee_id == employee_id))
@@ -346,7 +345,7 @@ async def upload_hr_document(
     entity_type: str = Query(default="EMPLOYEE"),
     entity_id: str | None = Query(default=None),
     file: UploadFile = File(...),
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -385,7 +384,7 @@ def download_hr_document(business_id: str, doc_id: str, ctx: FinanceAuthContext 
 # Employment Contracts & Compensation (HR/Admin/Owner ONLY!)
 # ----------------------------------------------------------------------
 @router.get("/{business_id}/contracts")
-def list_contracts(business_id: str, employee_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_contracts(business_id: str, employee_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     filters = [EmploymentContract.business_id == ctx.business.id]
     if employee_id:
         filters.append(EmploymentContract.employee_id == employee_id)
@@ -394,7 +393,7 @@ def list_contracts(business_id: str, employee_id: str | None = Query(default=Non
 
 
 @router.post("/{business_id}/contracts", status_code=status.HTTP_201_CREATED)
-def create_contract(business_id: str, payload: ContractCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_contract(business_id: str, payload: ContractCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         c = HrService.create_contract(db, organization_id=ctx.organization_id, business_id=ctx.business.id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -405,7 +404,7 @@ def create_contract(business_id: str, payload: ContractCreateIn, ctx: FinanceAut
 
 
 @router.post("/{business_id}/contracts/{contract_id}/amend")
-def amend_contract(business_id: str, contract_id: str, payload: ContractAmendIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def amend_contract(business_id: str, contract_id: str, payload: ContractAmendIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         c = HrService.amend_contract(db, business_id=ctx.business.id, contract_id=contract_id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -416,7 +415,7 @@ def amend_contract(business_id: str, contract_id: str, payload: ContractAmendIn,
 
 
 @router.post("/{business_id}/contracts/{contract_id}/approve")
-def approve_contract(business_id: str, contract_id: str, payload: ApprovalIn = Body(default_factory=ApprovalIn), ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve_contract(business_id: str, contract_id: str, payload: ApprovalIn = Body(default_factory=ApprovalIn), ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         c = HrService.approve_contract(db, business_id=ctx.business.id, contract_id=contract_id, actor_id=ctx.user.id, actor_role=ctx.role, emergency_override=payload.emergency_override, emergency_reason=payload.emergency_reason)
         db.commit()
@@ -436,7 +435,7 @@ def list_holiday_calendars(business_id: str, ctx: FinanceAuthContext = Depends(r
 
 
 @router.post("/{business_id}/holiday-calendars", status_code=status.HTTP_201_CREATED)
-def create_holiday_calendar(business_id: str, payload: HolidayCalendarIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_holiday_calendar(business_id: str, payload: HolidayCalendarIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         h = HrService.create_holiday_calendar(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -453,7 +452,7 @@ def list_leave_types(business_id: str, ctx: FinanceAuthContext = Depends(require
 
 
 @router.post("/{business_id}/leave-types", status_code=status.HTTP_201_CREATED)
-def create_leave_type(business_id: str, payload: LeaveTypeCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_leave_type(business_id: str, payload: LeaveTypeCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         t = HrService.create_leave_type(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -464,7 +463,7 @@ def create_leave_type(business_id: str, payload: LeaveTypeCreateIn, ctx: Finance
 
 
 @router.post("/{business_id}/leave-balances", status_code=status.HTTP_201_CREATED)
-def init_leave_balance(business_id: str, payload: LeaveBalanceInitIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def init_leave_balance(business_id: str, payload: LeaveBalanceInitIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         b = HrService.init_leave_balance(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -475,7 +474,7 @@ def init_leave_balance(business_id: str, payload: LeaveBalanceInitIn, ctx: Finan
 
 
 @router.get("/{business_id}/leave-balances")
-def list_leave_balances(business_id: str, employee_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_leave_balances(business_id: str, employee_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     filters = [LeaveBalance.business_id == ctx.business.id]
     if employee_id:
         filters.append(LeaveBalance.employee_id == employee_id)
@@ -484,7 +483,7 @@ def list_leave_balances(business_id: str, employee_id: str | None = Query(defaul
 
 
 @router.get("/{business_id}/leave-requests")
-def list_leave_requests(business_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_leave_requests(business_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(select(LeaveRequest).where(LeaveRequest.business_id == ctx.business.id).order_by(desc(LeaveRequest.created_at))).scalars().all()
     return [_ser_leave(r) for r in rows]
 
@@ -533,7 +532,7 @@ def approve_leave_request(business_id: str, leave_id: str, payload: ApprovalIn =
 
 
 @router.post("/{business_id}/leave-requests/{leave_id}/reject")
-def reject_leave_request(business_id: str, leave_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def reject_leave_request(business_id: str, leave_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         lr = HrService.transition_leave(db, business_id=ctx.business.id, leave_id=leave_id, action="reject", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -564,7 +563,7 @@ def cancel_leave_request(business_id: str, leave_id: str, payload: ReasonIn, ctx
 # Attendance & Corrections
 # ----------------------------------------------------------------------
 @router.get("/{business_id}/attendance")
-def list_attendance(business_id: str, employee_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_attendance(business_id: str, employee_id: str | None = Query(default=None), ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     filters = [AttendanceRecord.business_id == ctx.business.id]
     if employee_id:
         filters.append(AttendanceRecord.employee_id == employee_id)
@@ -573,7 +572,7 @@ def list_attendance(business_id: str, employee_id: str | None = Query(default=No
 
 
 @router.post("/{business_id}/attendance", status_code=status.HTTP_201_CREATED)
-def record_attendance(business_id: str, payload: AttendanceRecordIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def record_attendance(business_id: str, payload: AttendanceRecordIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         a = HrService.record_attendance(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -584,7 +583,7 @@ def record_attendance(business_id: str, payload: AttendanceRecordIn, ctx: Financ
 
 
 @router.post("/{business_id}/attendance/{attendance_id}/corrections", status_code=status.HTTP_201_CREATED)
-def request_correction(business_id: str, attendance_id: str, payload: AttendanceCorrectionIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def request_correction(business_id: str, attendance_id: str, payload: AttendanceCorrectionIn, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         corr = HrService.request_attendance_correction(db, organization_id=ctx.organization_id, business_id=ctx.business.id, attendance_id=attendance_id, actor_id=ctx.user.id, payload=payload)
         db.commit()
@@ -595,7 +594,7 @@ def request_correction(business_id: str, attendance_id: str, payload: Attendance
 
 
 @router.post("/{business_id}/attendance/corrections/{correction_id}/review")
-def review_correction(business_id: str, correction_id: str, approve: bool = Query(...), ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def review_correction(business_id: str, correction_id: str, approve: bool = Query(...), ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         corr = HrService.review_attendance_correction(db, business_id=ctx.business.id, correction_id=correction_id, approve=approve, actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -606,7 +605,7 @@ def review_correction(business_id: str, correction_id: str, approve: bool = Quer
 
 
 @router.get("/{business_id}/attendance/{attendance_id}/corrections")
-def list_corrections(business_id: str, attendance_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_corrections(business_id: str, attendance_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(select(AttendanceCorrection).where(and_(AttendanceCorrection.business_id == ctx.business.id, AttendanceCorrection.attendance_record_id == attendance_id))).scalars().all()
     return [{"id": c.id, "orig_status": c.orig_status, "new_status": c.new_status, "reason": c.reason, "status": c.status, "reviewed_by": c.reviewed_by} for c in rows]
 
@@ -615,13 +614,13 @@ def list_corrections(business_id: str, attendance_id: str, ctx: FinanceAuthConte
 # Payroll (HR/Admin/Owner ONLY; ZERO GL postings or bank payments!)
 # ----------------------------------------------------------------------
 @router.get("/{business_id}/payroll/periods")
-def list_payroll_periods(business_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_payroll_periods(business_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(select(PayrollPeriod).where(PayrollPeriod.business_id == ctx.business.id).order_by(desc(PayrollPeriod.start_date))).scalars().all()
     return [{"id": p.id, "period_code": p.period_code, "name": p.name, "start_date": p.start_date.isoformat(), "end_date": p.end_date.isoformat(), "pay_date": p.pay_date.isoformat(), "currency": p.currency, "status": p.status} for p in rows]
 
 
 @router.post("/{business_id}/payroll/periods", status_code=status.HTTP_201_CREATED)
-def create_payroll_period(business_id: str, payload: PayrollPeriodCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_payroll_period(business_id: str, payload: PayrollPeriodCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         p = HrService.create_payroll_period(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -632,13 +631,13 @@ def create_payroll_period(business_id: str, payload: PayrollPeriodCreateIn, ctx:
 
 
 @router.get("/{business_id}/payroll/components")
-def list_payroll_components(business_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_payroll_components(business_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(select(PayrollComponent).where(PayrollComponent.business_id == ctx.business.id).order_by(asc(PayrollComponent.code))).scalars().all()
     return [{"id": c.id, "code": c.code, "name": c.name, "component_type": c.component_type, "calc_method": c.calc_method, "default_value": str(c.default_value), "rule_version": c.rule_version} for c in rows]
 
 
 @router.post("/{business_id}/payroll/components", status_code=status.HTTP_201_CREATED)
-def create_payroll_component(business_id: str, payload: PayrollComponentCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_payroll_component(business_id: str, payload: PayrollComponentCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         c = HrService.create_payroll_component(db, organization_id=ctx.organization_id, business_id=ctx.business.id, payload=payload)
         db.commit()
@@ -649,13 +648,13 @@ def create_payroll_component(business_id: str, payload: PayrollComponentCreateIn
 
 
 @router.get("/{business_id}/payroll/runs")
-def list_payroll_runs(business_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_payroll_runs(business_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(select(PayrollRun).where(PayrollRun.business_id == ctx.business.id).order_by(desc(PayrollRun.created_at))).scalars().all()
     return [HrService.serialize_run(r) for r in rows]
 
 
 @router.post("/{business_id}/payroll/runs", status_code=status.HTTP_201_CREATED)
-def calculate_payroll_run(business_id: str, payload: PayrollRunCreateIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def calculate_payroll_run(business_id: str, payload: PayrollRunCreateIn, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         r = HrService.calculate_payroll_run(db, organization_id=ctx.organization_id, business_id=ctx.business.id, actor_id=ctx.user.id, actor_role=ctx.role, payload=payload)
         db.commit()
@@ -666,7 +665,7 @@ def calculate_payroll_run(business_id: str, payload: PayrollRunCreateIn, ctx: Fi
 
 
 @router.post("/{business_id}/payroll/runs/{run_id}/review")
-def review_payroll_run(business_id: str, run_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def review_payroll_run(business_id: str, run_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         r = HrService.transition_payroll_run(db, business_id=ctx.business.id, run_id=run_id, action="review", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -677,7 +676,7 @@ def review_payroll_run(business_id: str, run_id: str, ctx: FinanceAuthContext = 
 
 
 @router.post("/{business_id}/payroll/runs/{run_id}/approve")
-def approve_payroll_run(business_id: str, run_id: str, payload: ApprovalIn = Body(default_factory=ApprovalIn), ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def approve_payroll_run(business_id: str, run_id: str, payload: ApprovalIn = Body(default_factory=ApprovalIn), ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.approve")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         r = HrService.transition_payroll_run(db, business_id=ctx.business.id, run_id=run_id, action="approve", actor_id=ctx.user.id, actor_role=ctx.role, emergency_override=payload.emergency_override, emergency_reason=payload.emergency_reason)
         db.commit()
@@ -699,7 +698,7 @@ def confirm_payroll_paid(business_id: str, run_id: str, payload: PaymentEvidence
 
 
 @router.get("/{business_id}/payroll/runs/{run_id}/finance-summary")
-def get_payroll_finance_summary(business_id: str, run_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_payroll_finance_summary(business_id: str, run_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.payroll.calculate")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         return HrService.get_payroll_finance_summary(db, business_id=ctx.business.id, run_id=run_id)
     except Exception as exc:
@@ -707,7 +706,7 @@ def get_payroll_finance_summary(business_id: str, run_id: str, ctx: FinanceAuthC
 
 
 @router.get("/{business_id}/payroll/runs/{run_id}/payslips")
-def list_run_payslips(business_id: str, run_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_run_payslips(business_id: str, run_id: str, ctx: FinanceAuthContext = Depends(require_permission("hr.employees.manage")), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = db.execute(select(Payslip).where(and_(Payslip.business_id == ctx.business.id, Payslip.payroll_run_id == run_id))).scalars().all()
     return [HrService.serialize_payslip(p) for p in rows]
 

@@ -14,8 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.endpoints.gateway import _sanitize_csv_cell
 from app.core.auth import (
     FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
+    require_permission,
     require_finance_read,
 )
 from app.core.file_security import sanitize_download_filename
@@ -229,7 +228,7 @@ def list_customers(
 def create_customer(
     business_id: str,
     payload: CrmCustomerCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.customers.create")),
     db: Session = Depends(get_db),
 ) -> CrmCustomerOut:
     try:
@@ -263,7 +262,7 @@ def update_customer(
     business_id: str,
     customer_id: str,
     payload: CrmCustomerUpdate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.customers.update")),
     db: Session = Depends(get_db),
 ) -> CrmCustomerOut:
     try:
@@ -283,7 +282,7 @@ def update_customer(
 def archive_customer(
     business_id: str,
     customer_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.customers.update")),
     db: Session = Depends(get_db),
 ) -> CrmCustomerOut:
     try:
@@ -304,7 +303,7 @@ def link_finance_customer(
     business_id: str,
     customer_id: str,
     payload: LinkFinanceCustomerIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.customers.update")),
     db: Session = Depends(get_db),
 ) -> CrmCustomerOut:
     try:
@@ -326,7 +325,7 @@ def add_contact(
     business_id: str,
     customer_id: str,
     payload: CrmContactCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.customers.update")),
     db: Session = Depends(get_db),
 ) -> CrmContactOut:
     try:
@@ -359,7 +358,7 @@ def list_leads(
 def create_lead(
     business_id: str,
     payload: CrmLeadCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> CrmLeadOut:
     try:
@@ -380,7 +379,7 @@ def update_lead_status(
     business_id: str,
     lead_id: str,
     payload: CrmLeadStatusIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> CrmLeadOut:
     try:
@@ -402,7 +401,7 @@ def convert_lead(
     business_id: str,
     lead_id: str,
     payload: CrmLeadConvertIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     try:
@@ -455,7 +454,7 @@ def list_opportunities(
 def create_opportunity(
     business_id: str,
     payload: CrmOpportunityCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> CrmOpportunityOut:
     try:
@@ -476,7 +475,7 @@ def transition_opportunity_stage(
     business_id: str,
     opp_id: str,
     payload: CrmOpportunityStageIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> CrmOpportunityOut:
     try:
@@ -511,7 +510,7 @@ def list_activities(
 def create_activity(
     business_id: str,
     payload: CrmActivityCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> CrmActivityOut:
     try:
@@ -543,7 +542,7 @@ def list_contract_types(
 def create_contract_type(
     business_id: str,
     payload: ContractTypeCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractTypeOut:
     try:
@@ -583,7 +582,7 @@ def export_contracts_csv(
 def mark_expired_contracts(
     business_id: str,
     as_of_date: date | None = Query(default=None),
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     ids = CrmService.mark_expired_contracts(
@@ -607,7 +606,7 @@ def list_contracts(
 def create_contract(
     business_id: str,
     payload: ContractCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -641,7 +640,7 @@ def update_contract(
     business_id: str,
     contract_id: str,
     payload: ContractUpdate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -662,7 +661,7 @@ def revise_contract(
     business_id: str,
     contract_id: str,
     payload: ContractUpdate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -682,7 +681,7 @@ def revise_contract(
 def send_contract_to_review(
     business_id: str,
     contract_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -702,7 +701,7 @@ def send_contract_to_review(
 def submit_contract(
     business_id: str,
     contract_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -723,7 +722,7 @@ def approve_contract(
     business_id: str,
     contract_id: str,
     payload: ContractApproveIn = Body(default_factory=ContractApproveIn),
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -746,7 +745,7 @@ def reject_contract(
     business_id: str,
     contract_id: str,
     payload: ContractReasonIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -766,7 +765,7 @@ def reject_contract(
 def activate_contract(
     business_id: str,
     contract_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -787,7 +786,7 @@ def cancel_or_terminate_contract(
     business_id: str,
     contract_id: str,
     payload: ContractReasonIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -808,7 +807,7 @@ def renew_contract(
     business_id: str,
     contract_id: str,
     payload: ContractRenewIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> ContractDetailOut:
     try:
@@ -832,7 +831,7 @@ async def upload_contract_document(
     business_id: str,
     contract_id: str,
     file: UploadFile = File(...),
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     try:
@@ -887,7 +886,7 @@ def add_milestone(
     business_id: str,
     contract_id: str,
     payload: MilestoneCreate,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> MilestoneOut:
     try:
@@ -909,7 +908,7 @@ def link_milestone_invoice(
     contract_id: str,
     milestone_id: str,
     payload: LinkInvoiceIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("crm.opportunities.manage")),
     db: Session = Depends(get_db),
 ) -> MilestoneOut:
     try:

@@ -10,9 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import (
     FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
     require_finance_read,
+    require_permission,
 )
 from app.core.database import get_db
 from app.models.approvals import (
@@ -223,7 +222,7 @@ def list_workflows(
 def create_workflow(
     business_id: str,
     payload: WorkflowCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("iam.roles.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -272,7 +271,7 @@ def add_workflow_version(
     business_id: str,
     workflow_id: str,
     payload: WorkflowVersionIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("iam.roles.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -296,7 +295,7 @@ def publish_workflow_version(
     business_id: str,
     workflow_id: str,
     version_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("iam.roles.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -320,7 +319,7 @@ def toggle_workflow(
     business_id: str,
     workflow_id: str,
     payload: WorkflowToggleIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("iam.roles.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -691,7 +690,7 @@ def reassign_stage(
     business_id: str,
     instance_id: str,
     payload: ReassignIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -712,7 +711,7 @@ def escalate_instance(
     business_id: str,
     instance_id: str,
     payload: ApprovalActionIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -732,7 +731,7 @@ def record_material_change(
     business_id: str,
     instance_id: str,
     payload: MaterialChangeIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -753,7 +752,7 @@ def add_evidence(
     business_id: str,
     instance_id: str,
     payload: EvidenceRefIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -892,7 +891,7 @@ def list_notification_events(
 @router.post("/{business_id}/escalate-overdue", summary="Manual Overdue Escalation Sweep (No Scheduler)")
 def escalate_overdue(
     business_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -909,7 +908,7 @@ def escalate_overdue(
 @router.post("/{business_id}/expire-overdue", summary="Manual Overdue Expiry Sweep (No Scheduler)")
 def expire_overdue(
     business_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:

@@ -15,8 +15,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.endpoints.gateway import _sanitize_csv_cell
 from app.core.auth import (
     FinanceAuthContext,
-    require_finance_approver,
-    require_finance_operator,
+    require_permission,
     require_finance_read,
 )
 from app.core.database import get_db
@@ -275,7 +274,7 @@ def list_inventory_products(
 def create_inventory_product(
     business_id: str,
     payload: dict[str, Any] = Body(...),
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.products.create")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Create a tenant-scoped catalog product from the Inventory module (zero stock created)."""
@@ -390,7 +389,7 @@ def list_uoms(
 def create_uom(
     business_id: str,
     payload: UomCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -409,7 +408,7 @@ def create_uom(
 def create_uom_conversion(
     business_id: str,
     payload: UomConversionIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -460,7 +459,7 @@ def list_warehouses(
 def create_warehouse(
     business_id: str,
     payload: WarehouseCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -480,7 +479,7 @@ def update_warehouse(
     business_id: str,
     warehouse_id: str,
     payload: WarehouseUpdateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -500,7 +499,7 @@ def create_location(
     business_id: str,
     warehouse_id: str,
     payload: StorageLocationCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -521,7 +520,7 @@ def update_location(
     warehouse_id: str,
     location_id: str,
     payload: StorageLocationUpdateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -540,7 +539,7 @@ def update_location(
 def list_warehouse_access(
     business_id: str,
     warehouse_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     rows = db.execute(
@@ -559,7 +558,7 @@ def set_warehouse_access(
     business_id: str,
     warehouse_id: str,
     payload: WarehouseAccessGrantIn,
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -655,7 +654,7 @@ def update_thresholds(
     business_id: str,
     balance_id: str,
     payload: BalanceThresholdIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -671,7 +670,7 @@ def update_thresholds(
 def record_stock_operation(
     business_id: str,
     payload: StockOperationIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -837,7 +836,7 @@ def list_transfers(
 def create_transfer(
     business_id: str,
     payload: TransferCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -853,7 +852,7 @@ def create_transfer(
 
 
 @router.post("/{business_id}/transfers/{transfer_id}/submit")
-def submit_transfer(business_id: str, transfer_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def submit_transfer(business_id: str, transfer_id: str, ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         tr = InventoryOpsService.transition_transfer(db, business_id=ctx.business.id, transfer_id=transfer_id, action="submit", actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -868,7 +867,7 @@ def approve_transfer(
     business_id: str,
     transfer_id: str,
     payload: ApprovalIn = Body(default_factory=ApprovalIn),
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -885,7 +884,7 @@ def approve_transfer(
 
 
 @router.post("/{business_id}/transfers/{transfer_id}/reject")
-def reject_transfer(business_id: str, transfer_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def reject_transfer(business_id: str, transfer_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         tr = InventoryOpsService.transition_transfer(db, business_id=ctx.business.id, transfer_id=transfer_id, action="reject", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -896,7 +895,7 @@ def reject_transfer(business_id: str, transfer_id: str, payload: ReasonIn, ctx: 
 
 
 @router.post("/{business_id}/transfers/{transfer_id}/cancel")
-def cancel_transfer(business_id: str, transfer_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def cancel_transfer(business_id: str, transfer_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         tr = InventoryOpsService.transition_transfer(db, business_id=ctx.business.id, transfer_id=transfer_id, action="cancel", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()
@@ -911,7 +910,7 @@ def dispatch_transfer(
     business_id: str,
     transfer_id: str,
     payload: TransferDispatchIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -931,7 +930,7 @@ def receive_transfer(
     business_id: str,
     transfer_id: str,
     payload: TransferReceiveIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -965,7 +964,7 @@ def list_reservations(
 def create_reservation(
     business_id: str,
     payload: ReservationCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -985,7 +984,7 @@ def update_reservation(
     business_id: str,
     reservation_id: str,
     payload: ReservationUpdateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -1004,7 +1003,7 @@ def update_reservation(
 def release_reservation(
     business_id: str,
     reservation_id: str,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -1021,7 +1020,7 @@ def consume_reservation(
     business_id: str,
     reservation_id: str,
     payload: ReservationConsumeIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -1056,7 +1055,7 @@ def list_stock_counts(
 def create_stock_count(
     business_id: str,
     payload: StockCountCreateIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -1076,7 +1075,7 @@ def record_stock_count(
     business_id: str,
     count_id: str,
     payload: StockCountRecordIn,
-    ctx: FinanceAuthContext = Depends(require_finance_operator),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -1089,7 +1088,7 @@ def record_stock_count(
 
 
 @router.post("/{business_id}/stock-counts/{count_id}/submit")
-def submit_stock_count(business_id: str, count_id: str, ctx: FinanceAuthContext = Depends(require_finance_operator), db: Session = Depends(get_db)) -> dict[str, Any]:
+def submit_stock_count(business_id: str, count_id: str, ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         sc = InventoryOpsService.submit_stock_count(db, business_id=ctx.business.id, count_id=count_id, actor_id=ctx.user.id, actor_role=ctx.role)
         db.commit()
@@ -1104,7 +1103,7 @@ def approve_stock_count(
     business_id: str,
     count_id: str,
     payload: ApprovalIn = Body(default_factory=ApprovalIn),
-    ctx: FinanceAuthContext = Depends(require_finance_approver),
+    ctx: FinanceAuthContext = Depends(require_permission("approvals.approve")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -1121,7 +1120,7 @@ def approve_stock_count(
 
 
 @router.post("/{business_id}/stock-counts/{count_id}/reject")
-def reject_stock_count(business_id: str, count_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_finance_approver), db: Session = Depends(get_db)) -> dict[str, Any]:
+def reject_stock_count(business_id: str, count_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         sc = InventoryOpsService.reject_stock_count(db, business_id=ctx.business.id, count_id=count_id, actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
         db.commit()

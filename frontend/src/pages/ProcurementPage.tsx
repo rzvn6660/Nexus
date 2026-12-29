@@ -25,7 +25,8 @@ import {
 } from '../services/procurement';
 import { InventoryOpsApi, InvWarehouse } from '../services/inventoryOps';
 import { getActiveBusinessId } from '../utils/activeBusiness';
-import { getFinanceOverviewCapabilities } from '../utils/financePermissions';
+import { AuthService } from '../services/auth';
+import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
 
 interface ProcurementPageProps {
   businessId?: string;
@@ -34,9 +35,10 @@ interface ProcurementPageProps {
 
 type ProcTab = 'dashboard' | 'suppliers' | 'requests' | 'quotations' | 'orders';
 
-export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bizProp, activeRole }) => {
+export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bizProp, activeRole: _activeRole }) => {
   const businessId = getActiveBusinessId(bizProp);
-  const canOperate = getFinanceOverviewCapabilities(activeRole).canOperateFinance;
+  const { hasAnyPermission } = useEffectivePermissions(AuthService.getActiveOrgId());
+  const canOperate = hasAnyPermission('procurement.requests.create', 'procurement.requests.submit', 'procurement.orders.manage');
 
   const [tab, setTab] = useState<ProcTab>('dashboard');
   const [loading, setLoading] = useState(false);
