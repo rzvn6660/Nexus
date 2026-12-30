@@ -1,4 +1,5 @@
 import { apiRequest } from './api';
+import { evaluateEffectivePermission } from '../hooks/useEffectivePermissions';
 import { downloadProtectedFile } from './crm';
 
 export interface ProcSupplier {
@@ -145,4 +146,36 @@ export function validateReceiptQty(receivedQty: string, remainingQty: string): s
 
 export function maskBankDisplay(last4?: string | null): string {
   return last4 ? `•••• ${last4}` : '—';
+}
+
+export interface ProcurementCapabilities {
+  canCreatePr: boolean;
+  canSubmitPr: boolean;
+  canManageOrders: boolean;
+  canApprove: boolean;
+  canReject: boolean;
+  isReadOnly: boolean;
+}
+
+/**
+ * Pure fail-closed capability mapper mirroring backend `procurement.py` permissions.
+ * PR/PO approval requires `approvals.approve`; reject & return require `approvals.reject`.
+ */
+export function getProcurementCapabilities(
+  effective: ReadonlySet<string> | null | undefined,
+  options?: { loading?: boolean; error?: string | null; explicitDeny?: ReadonlySet<string> },
+): ProcurementCapabilities {
+  const canCreatePr = evaluateEffectivePermission(effective, 'procurement.requests.create', options);
+  const canSubmitPr = evaluateEffectivePermission(effective, 'procurement.requests.submit', options);
+  const canManageOrders = evaluateEffectivePermission(effective, 'procurement.orders.manage', options);
+  const canApprove = evaluateEffectivePermission(effective, 'approvals.approve', options);
+  const canReject = evaluateEffectivePermission(effective, 'approvals.reject', options);
+  return {
+    canCreatePr,
+    canSubmitPr,
+    canManageOrders,
+    canApprove,
+    canReject,
+    isReadOnly: !(canCreatePr || canSubmitPr || canManageOrders || canApprove || canReject),
+  };
 }

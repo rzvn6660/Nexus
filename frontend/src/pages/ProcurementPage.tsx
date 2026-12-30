@@ -20,6 +20,7 @@ import {
   ProcQuotation,
   ProcSupplier,
   formatProcMoney,
+  getProcurementCapabilities,
   maskBankDisplay,
   validateReceiptQty,
 } from '../services/procurement';
@@ -37,8 +38,15 @@ type ProcTab = 'dashboard' | 'suppliers' | 'requests' | 'quotations' | 'orders';
 
 export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bizProp, activeRole: _activeRole }) => {
   const businessId = getActiveBusinessId(bizProp);
-  const { hasAnyPermission } = useEffectivePermissions(AuthService.getActiveOrgId());
-  const canOperate = hasAnyPermission('procurement.requests.create', 'procurement.requests.submit', 'procurement.orders.manage');
+  const { permissions, loading: permsLoading, error: permsError } = useEffectivePermissions(AuthService.getActiveOrgId());
+  const {
+    canCreatePr,
+    canSubmitPr,
+    canManageOrders,
+    canApprove,
+    canReject,
+    isReadOnly,
+  } = getProcurementCapabilities(permissions, { loading: permsLoading, error: permsError });
 
   const [tab, setTab] = useState<ProcTab>('dashboard');
   const [loading, setLoading] = useState(false);
@@ -111,6 +119,15 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
     if (!reasonModal) return;
     setError(null);
     try {
+      if (reasonModal.kind === 'pr_reject' || reasonModal.kind === 'pr_return' || reasonModal.kind === 'po_reject') {
+        if (!canReject) {
+          setError("Missing required permission: 'approvals.reject'.");
+          return;
+        }
+      } else if (!canManageOrders) {
+        setError("Missing required permission: 'procurement.orders.manage'.");
+        return;
+      }
       if (reasonModal.kind === 'pr_reject') await ProcApi.prAction(businessId, reasonModal.id, 'reject', { reason: reasonModal.reason });
       else if (reasonModal.kind === 'pr_return') await ProcApi.prAction(businessId, reasonModal.id, 'return', { reason: reasonModal.reason });
       else if (reasonModal.kind === 'pr_cancel') await ProcApi.prAction(businessId, reasonModal.id, 'cancel', { reason: reasonModal.reason });
@@ -150,9 +167,15 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
         Draft purchase requests are NOT committed spend. No automatic GL postings, payable postings, or supplier payments occur. Finance activation remains NO-GO pending WP24-01..03.
       </div>
 
-      {!canOperate && (
+      {permsError && (
+        <div role="alert" className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-950/30 px-3.5 py-2 text-xs text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" /> {permsError}
+        </div>
+      )}
+
+      {!permsLoading && !permsError && isReadOnly && (
         <div className="flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2 text-xs text-cyan-200">
-          <ShieldCheck className="h-4 w-4 shrink-0" /> Read-only access: mutations and approvals require Owner or Admin permissions.
+          <ShieldCheck className="h-4 w-4 shrink-0" /> Read-only access: mutations require procurement permissions and decisions require approval permissions.
         </div>
       )}
 
@@ -217,7 +240,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
       {/* SUPPLIERS */}
       {tab === 'suppliers' && (
         <div className="space-y-4">
-          {canOperate && (
+          {canManageOrders && (
             <form onSubmit={async (e) => {
               e.preventDefault(); setError(null);
               try {
@@ -254,7 +277,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2">{s.category}</td>
                     <td className="py-2 font-mono">{maskBankDisplay(s.bank_account_last4)}</td>
                     <td className="py-2 font-mono text-[11px]">{s.lifecycle_status}</td>
-                    <td className="py-2 text-right">{canOperate && !s.is_archived && <button type="button" onClick={async () => { setError(null); try { await ProcApi.archiveSupplier(businessId, s.id); setNotice(`Archived ${s.supplier_code}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to archive supplier.'); } }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>}</td>
+                    <td className="py-2 text-right">{canManageOrders && !s.is_archived && <button type="button" onClick={async () => { setError(null); try { await ProcApi.archiveSupplier(businessId, s.id); setNotice(`Archived ${s.supplier_code}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to archive supplier.'); } }} className="rounded bg-rose-700/80 px-2 py-0.5 text-[11px] text-white">Archive</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -266,7 +289,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
       {/* PURCHASE REQUESTS */}
       {tab === 'requests' && (
         <div className="space-y-4">
-          {canOperate && (
+          {canCreatePr && (
             <form onSubmit={async (e) => {
               e.preventDefault(); setError(null);
               try {
@@ -301,8 +324,8 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2 text-right">{formatProcMoney(p.estimated_total, p.currency)}</td>
                     <td className="py-2 font-mono text-[11px]">{p.status}</td>
                     <td className="py-2 text-right space-x-1">
-                      {canOperate && (p.status === 'DRAFT' || p.status === 'RETURNED') && <button type="button" onClick={async () => { setError(null); try { await ProcApi.prAction(businessId, p.id, 'submit'); setNotice(`Submitted ${p.request_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PR.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
-                      {canOperate && p.status === 'APPROVED' && (
+                      {canSubmitPr && (p.status === 'DRAFT' || p.status === 'RETURNED') && <button type="button" onClick={async () => { setError(null); try { await ProcApi.prAction(businessId, p.id, 'submit'); setNotice(`Submitted ${p.request_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PR.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canManageOrders && p.status === 'APPROVED' && (
                         <button
                           type="button"
                           onClick={() => setConvertModal({ prId: p.id, prNum: p.request_number, poNum: `PO-${p.request_number}`, supplierId: p.suggested_supplier_id || suppliers[0]?.id || '' })}
@@ -311,11 +334,15 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                           Convert to PO
                         </button>
                       )}
-                      {canOperate && (p.status === 'SUBMITTED' || p.status === 'UNDER_REVIEW') && (
+                      {(p.status === 'SUBMITTED' || p.status === 'UNDER_REVIEW') && (
                         <>
-                          <button type="button" onClick={async () => { setError(null); try { await ProcApi.prAction(businessId, p.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>
-                          <button type="button" onClick={() => setReasonModal({ kind: 'pr_return', id: p.id, label: p.request_number, reason: '' })} className="rounded border border-amber-500/40 px-2 py-0.5 text-[11px] text-amber-200">Return</button>
-                          <button type="button" onClick={() => setReasonModal({ kind: 'pr_reject', id: p.id, label: p.request_number, reason: '' })} className="rounded bg-rose-700 px-2 py-0.5 text-[11px] text-white">Reject</button>
+                          {canApprove && <button type="button" onClick={async () => { setError(null); try { await ProcApi.prAction(businessId, p.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>}
+                          {canReject && (
+                            <>
+                              <button type="button" onClick={() => setReasonModal({ kind: 'pr_return', id: p.id, label: p.request_number, reason: '' })} className="rounded border border-amber-500/40 px-2 py-0.5 text-[11px] text-amber-200">Return</button>
+                              <button type="button" onClick={() => setReasonModal({ kind: 'pr_reject', id: p.id, label: p.request_number, reason: '' })} className="rounded bg-rose-700 px-2 py-0.5 text-[11px] text-white">Reject</button>
+                            </>
+                          )}
                         </>
                       )}
                     </td>
@@ -330,7 +357,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
       {/* QUOTATIONS */}
       {tab === 'quotations' && (
         <div className="space-y-4">
-          {canOperate && (
+          {canManageOrders && (
             <form onSubmit={async (e) => {
               e.preventDefault(); setError(null);
               try {
@@ -369,7 +396,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2 text-right">{formatProcMoney(q.total_amount, q.currency)}</td>
                     <td className="py-2 text-right">{q.delivery_lead_days}</td>
                     <td className="py-2 font-mono text-[11px]">{q.status}</td>
-                    <td className="py-2 text-right">{canOperate && !q.is_selected && <button type="button" onClick={() => setReasonModal({ kind: 'qt_select', id: q.id, label: q.quotation_number, reason: '' })} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Select</button>}</td>
+                    <td className="py-2 text-right">{canManageOrders && !q.is_selected && <button type="button" onClick={() => setReasonModal({ kind: 'qt_select', id: q.id, label: q.quotation_number, reason: '' })} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Select</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -381,7 +408,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
       {/* PURCHASE ORDERS, GRN & BILL MATCHING */}
       {tab === 'orders' && (
         <div className="space-y-4">
-          {canOperate && (
+          {canManageOrders && (
             <form onSubmit={async (e) => {
               e.preventDefault(); setError(null);
               try {
@@ -415,9 +442,9 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                     <td className="py-2 font-mono text-[11px]">{po.workflow_status}</td>
                     <td className="py-2 text-right space-x-1">
                       <button type="button" onClick={() => setSelectedPo(po)} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px]">Manage</button>
-                      {canOperate && po.workflow_status === 'DRAFT' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'submit'); setNotice(`Submitted ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PO.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
-                      {canOperate && po.workflow_status === 'PENDING_APPROVAL' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>}
-                      {canOperate && po.workflow_status === 'APPROVED' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'issue'); setNotice(`Issued ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to issue PO.'); } }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Issue</button>}
+                      {canManageOrders && po.workflow_status === 'DRAFT' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'submit'); setNotice(`Submitted ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PO.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
+                      {canApprove && po.workflow_status === 'PENDING_APPROVAL' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>}
+                      {canManageOrders && po.workflow_status === 'APPROVED' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'issue'); setNotice(`Issued ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to issue PO.'); } }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Issue</button>}
                     </td>
                   </tr>
                 ))}
@@ -428,7 +455,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
           {selectedPo && (
             <div className="space-y-3 rounded-xl border border-cyan-500/30 bg-surface p-4 text-xs">
               <div className="flex items-center justify-between"><h4 className="text-sm font-bold text-slate-100">{selectedPo.po_number} — {selectedPo.workflow_status}</h4><button type="button" onClick={() => setSelectedPo(null)} className="text-slate-400">Close</button></div>
-              {canOperate && ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED'].includes(selectedPo.workflow_status) && (
+              {canManageOrders && ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED'].includes(selectedPo.workflow_status) && (
                 <form onSubmit={async (e) => {
                   e.preventDefault(); setError(null);
                   const ln = selectedPo.lines.find((l) => l.id === grnForm.poLineId);
@@ -465,7 +492,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                   <button type="submit" className="rounded bg-cyan-600 px-2 py-1 text-white">Receive Goods</button>
                 </form>
               )}
-              {canOperate && bills.length > 0 && (
+              {canManageOrders && bills.length > 0 && (
                 <div className="flex items-center gap-2">
                   <select defaultValue="" onChange={async (e) => {
                     if (!e.target.value) return; setError(null);

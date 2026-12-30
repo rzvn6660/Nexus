@@ -21,13 +21,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+ENDPOINTS_DIR = pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "v1" / "endpoints"
 CUTOVER_FILES = [
-    pathlib.Path("backend/app/api/v1/endpoints/crm.py"),
-    pathlib.Path("backend/app/api/v1/endpoints/procurement.py"),
-    pathlib.Path("backend/app/api/v1/endpoints/inventory_ops.py"),
-    pathlib.Path("backend/app/api/v1/endpoints/projects.py"),
-    pathlib.Path("backend/app/api/v1/endpoints/hr.py"),
-    pathlib.Path("backend/app/api/v1/endpoints/approvals.py"),
+    ENDPOINTS_DIR / "crm.py",
+    ENDPOINTS_DIR / "procurement.py",
+    ENDPOINTS_DIR / "inventory_ops.py",
+    ENDPOINTS_DIR / "projects.py",
+    ENDPOINTS_DIR / "hr.py",
+    ENDPOINTS_DIR / "approvals.py",
 ]
 
 
@@ -44,7 +45,7 @@ def test_zero_coarse_operator_or_approver_gates_remain() -> None:
             assert code in ALL_PERMISSION_CODES, f"Unknown permission '{code}' in {fp}"
         total_granular += len(codes)
     assert total_granular == 150, f"Expected 150 cut-over endpoints, got {total_granular}"
-    apv_txt = pathlib.Path("backend/app/api/v1/endpoints/approvals.py").read_text(encoding="utf-8")
+    apv_txt = (ENDPOINTS_DIR / "approvals.py").read_text(encoding="utf-8")
     for fn_name, perm in (
         ("approve_instance", "approvals.approve"),
         ("reject_instance", "approvals.reject"),
