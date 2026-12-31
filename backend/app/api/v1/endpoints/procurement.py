@@ -713,7 +713,7 @@ def receive_po_goods(
     business_id: str,
     po_id: str,
     payload: ProcurementGrnIn,
-    ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")),
+    ctx: FinanceAuthContext = Depends(require_permission("inventory.stock.manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:

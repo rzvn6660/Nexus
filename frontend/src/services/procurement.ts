@@ -107,7 +107,7 @@ export const ProcApi = {
     apiRequest(`/api/v1/procurement/${bizId}/purchase-requests`, { method: 'POST', body: JSON.stringify(payload) }),
   prAction: (bizId: string, id: string, action: 'submit' | 'review' | 'approve' | 'reject' | 'return' | 'cancel', body?: Record<string, unknown>): Promise<ProcPurchaseRequest> =>
     apiRequest(`/api/v1/procurement/${bizId}/purchase-requests/${id}/${action}`, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
-  convertPrToPo: (bizId: string, prId: string, payload: { po_number: string; supplier_id?: string | null; payment_terms?: string; notes?: string }): Promise<ProcPo> =>
+  convertPrToPo: (bizId: string, prId: string, payload: { po_number: string; supplier_id?: string | null; order_date?: string; expected_date?: string | null; payment_terms?: string; notes?: string }): Promise<ProcPo> =>
     apiRequest(`/api/v1/procurement/${bizId}/purchase-requests/${prId}/convert-to-po`, { method: 'POST', body: JSON.stringify(payload) }),
   listQuotations: (bizId: string, prId?: string): Promise<ProcQuotation[]> =>
     apiRequest(`/api/v1/procurement/${bizId}/quotations${prId ? `?purchase_request_id=${encodeURIComponent(prId)}` : ''}`),
@@ -148,10 +148,19 @@ export function maskBankDisplay(last4?: string | null): string {
   return last4 ? `•••• ${last4}` : '—';
 }
 
+export function validatePoDates(orderDate: string, expectedDate?: string | null): string | null {
+  if (!expectedDate) return null;
+  if (orderDate && expectedDate < orderDate) {
+    return 'Expected delivery date cannot be earlier than order date.';
+  }
+  return null;
+}
+
 export interface ProcurementCapabilities {
   canCreatePr: boolean;
   canSubmitPr: boolean;
   canManageOrders: boolean;
+  canReceiveGoods: boolean;
   canApprove: boolean;
   canReject: boolean;
   isReadOnly: boolean;
@@ -159,7 +168,8 @@ export interface ProcurementCapabilities {
 
 /**
  * Pure fail-closed capability mapper mirroring backend `procurement.py` permissions.
- * PR/PO approval requires `approvals.approve`; reject & return require `approvals.reject`.
+ * PR/PO approval requires `approvals.approve`; reject & return require `approvals.reject`;
+ * goods receiving requires `inventory.stock.manage`.
  */
 export function getProcurementCapabilities(
   effective: ReadonlySet<string> | null | undefined,
@@ -168,14 +178,16 @@ export function getProcurementCapabilities(
   const canCreatePr = evaluateEffectivePermission(effective, 'procurement.requests.create', options);
   const canSubmitPr = evaluateEffectivePermission(effective, 'procurement.requests.submit', options);
   const canManageOrders = evaluateEffectivePermission(effective, 'procurement.orders.manage', options);
+  const canReceiveGoods = evaluateEffectivePermission(effective, 'inventory.stock.manage', options);
   const canApprove = evaluateEffectivePermission(effective, 'approvals.approve', options);
   const canReject = evaluateEffectivePermission(effective, 'approvals.reject', options);
   return {
     canCreatePr,
     canSubmitPr,
     canManageOrders,
+    canReceiveGoods,
     canApprove,
     canReject,
-    isReadOnly: !(canCreatePr || canSubmitPr || canManageOrders || canApprove || canReject),
+    isReadOnly: !(canCreatePr || canSubmitPr || canManageOrders || canReceiveGoods || canApprove || canReject),
   };
 }

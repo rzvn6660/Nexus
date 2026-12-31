@@ -179,6 +179,12 @@ class PoCreateIn(BaseModel):
 
     _currency = field_validator("currency")(_norm_cur)
 
+    @model_validator(mode="after")
+    def check_dates(self) -> PoCreateIn:
+        if self.expected_date is not None and self.expected_date < self.order_date:
+            raise ValueError("expected_date must be on or after order_date.")
+        return self
+
 
 class PrConvertToPoIn(BaseModel):
     po_number: str = Field(..., min_length=1, max_length=64)
@@ -189,6 +195,12 @@ class PrConvertToPoIn(BaseModel):
     payment_terms: str = Field(default="NET_30", max_length=32)
     delivery_address: str | None = None
     notes: str | None = None
+
+    @model_validator(mode="after")
+    def check_dates(self) -> PrConvertToPoIn:
+        if self.order_date is not None and self.expected_date is not None and self.expected_date < self.order_date:
+            raise ValueError("expected_date must be on or after order_date.")
+        return self
 
 
 class PoReviseIn(BaseModel):

@@ -866,13 +866,23 @@ class ProcurementService:
         resolved_supplier = supplier_id or pr.suggested_supplier_id
         if not resolved_supplier:
             raise ProcurementError("A supplier_id is required to convert this PR to a PO.")
+        resolved_order_date = order_date or datetime.now(UTC).date()
+        resolved_expected_date = (
+            expected_date
+            if expected_date is not None
+            else (
+                pr.required_by_date
+                if pr.required_by_date and pr.required_by_date >= resolved_order_date
+                else None
+            )
+        )
         po_payload = PoCreateIn(
             po_number=po_number,
             supplier_id=resolved_supplier,
             purchase_request_id=pr.id,
             quotation_id=quotation_id,
-            order_date=order_date or datetime.now(UTC).date(),
-            expected_date=expected_date or pr.required_by_date,
+            order_date=resolved_order_date,
+            expected_date=resolved_expected_date,
             currency=pr.currency,
             payment_terms=payment_terms,
             delivery_address=delivery_address,
@@ -1044,6 +1054,8 @@ class ProcurementService:
         if payload.payment_terms is not None:
             link.payment_terms = payload.payment_terms.upper()
         if payload.expected_date is not None:
+            if payload.expected_date < po.order_date:
+                raise ProcurementError("expected_date must be on or after order_date.")
             po.expected_date = payload.expected_date
         if payload.notes is not None:
             po.notes = payload.notes

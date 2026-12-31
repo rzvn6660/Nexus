@@ -22,6 +22,7 @@ import {
   formatProcMoney,
   getProcurementCapabilities,
   maskBankDisplay,
+  validatePoDates,
   validateReceiptQty,
 } from '../services/procurement';
 import { InventoryOpsApi, InvWarehouse } from '../services/inventoryOps';
@@ -43,6 +44,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
     canCreatePr,
     canSubmitPr,
     canManageOrders,
+    canReceiveGoods,
     canApprove,
     canReject,
     isReadOnly,
@@ -69,10 +71,10 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
   const [supForm, setSupForm] = useState({ code: '', name: '', category: 'MATERIALS', currency: 'AED', email: '', taxId: '', bankName: '', bankAcct: '' });
   const [prForm, setPrForm] = useState({ num: '', dept: 'Operations', reqDate: today, needDate: today, just: '', desc: '', qty: '1', unitCost: '', currency: 'AED' });
   const [qtForm, setQtForm] = useState({ num: '', prId: '', supplierId: '', leadDays: '7', desc: '', qty: '1', price: '', validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) });
-  const [poForm, setPoForm] = useState({ num: '', supplierId: '', prId: '', quoteId: '', desc: '', qty: '1', price: '', currency: 'AED' });
+  const [poForm, setPoForm] = useState({ num: '', supplierId: '', prId: '', quoteId: '', desc: '', qty: '1', price: '', currency: 'AED', expectedDate: '' });
   const [grnForm, setGrnForm] = useState({ num: '', poLineId: '', qty: '', warehouse: 'Main Warehouse', warehouseId: '' });
   const [reasonModal, setReasonModal] = useState<{ kind: 'pr_reject' | 'pr_return' | 'pr_cancel' | 'po_reject' | 'po_cancel' | 'qt_select'; id: string; label: string; reason: string } | null>(null);
-  const [convertModal, setConvertModal] = useState<{ prId: string; prNum: string; poNum: string; supplierId: string } | null>(null);
+  const [convertModal, setConvertModal] = useState<{ prId: string; prNum: string; poNum: string; supplierId: string; expectedDate: string } | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!businessId) return;
@@ -328,7 +330,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                       {canManageOrders && p.status === 'APPROVED' && (
                         <button
                           type="button"
-                          onClick={() => setConvertModal({ prId: p.id, prNum: p.request_number, poNum: `PO-${p.request_number}`, supplierId: p.suggested_supplier_id || suppliers[0]?.id || '' })}
+                          onClick={() => setConvertModal({ prId: p.id, prNum: p.request_number, poNum: `PO-${p.request_number}`, supplierId: p.suggested_supplier_id || suppliers[0]?.id || '', expectedDate: '' })}
                           className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white"
                         >
                           Convert to PO
@@ -411,22 +413,25 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
           {canManageOrders && (
             <form onSubmit={async (e) => {
               e.preventDefault(); setError(null);
+              const dateErr = validatePoDates(today, poForm.expectedDate || null);
+              if (dateErr) { setError(dateErr); return; }
               try {
                 await ProcApi.createPo(businessId, {
                   po_number: poForm.num, supplier_id: poForm.supplierId, purchase_request_id: poForm.prId || null,
-                  quotation_id: poForm.quoteId || null, order_date: today, currency: poForm.currency,
+                  quotation_id: poForm.quoteId || null, order_date: today, expected_date: poForm.expectedDate || null, currency: poForm.currency,
                   lines: poForm.prId || poForm.quoteId ? undefined : [{ description: poForm.desc, quantity: poForm.qty, unit_price: poForm.price }],
                 });
                 setNotice(`Created draft PO ${poForm.num}.`);
-                setPoForm((p) => ({ ...p, num: '', prId: '', quoteId: '', desc: '', price: '' }));
+                setPoForm((p) => ({ ...p, num: '', prId: '', quoteId: '', desc: '', price: '', expectedDate: '' }));
                 await loadAll();
               } catch (err: any) { setError(err?.data?.detail || err?.message); }
-            }} className="grid grid-cols-1 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 sm:grid-cols-6">
+            }} className="grid grid-cols-1 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 sm:grid-cols-7">
               <input required placeholder="PO # (PO-01)" value={poForm.num} onChange={(e) => setPoForm({ ...poForm, num: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <select required value={poForm.supplierId} onChange={(e) => setPoForm({ ...poForm, supplierId: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100">{suppliers.map((s) => <option key={s.id} value={s.id}>{s.supplier_code}</option>)}</select>
               <select value={poForm.prId} onChange={(e) => setPoForm({ ...poForm, prId: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100"><option value="">From approved PR...</option>{prs.filter((p) => p.status === 'APPROVED').map((p) => <option key={p.id} value={p.id}>{p.request_number}</option>)}</select>
               <input disabled={Boolean(poForm.prId)} placeholder="Manual item" value={poForm.desc} onChange={(e) => setPoForm({ ...poForm, desc: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100 disabled:opacity-40" />
               <input disabled={Boolean(poForm.prId)} type="number" step="0.01" placeholder="Unit price" value={poForm.price} onChange={(e) => setPoForm({ ...poForm, price: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100 disabled:opacity-40" />
+              <input type="date" aria-label="Expected delivery date" title="Expected delivery date (optional)" min={today} value={poForm.expectedDate} onChange={(e) => setPoForm({ ...poForm, expectedDate: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <button type="submit" className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white">Create PO</button>
             </form>
           )}
@@ -455,7 +460,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
           {selectedPo && (
             <div className="space-y-3 rounded-xl border border-cyan-500/30 bg-surface p-4 text-xs">
               <div className="flex items-center justify-between"><h4 className="text-sm font-bold text-slate-100">{selectedPo.po_number} — {selectedPo.workflow_status}</h4><button type="button" onClick={() => setSelectedPo(null)} className="text-slate-400">Close</button></div>
-              {canManageOrders && ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED'].includes(selectedPo.workflow_status) && (
+              {canReceiveGoods && ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED'].includes(selectedPo.workflow_status) && (
                 <form onSubmit={async (e) => {
                   e.preventDefault(); setError(null);
                   const ln = selectedPo.lines.find((l) => l.id === grnForm.poLineId);
@@ -515,10 +520,14 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
             onSubmit={async (e) => {
               e.preventDefault();
               setError(null);
+              const dateErr = validatePoDates(today, convertModal.expectedDate || null);
+              if (dateErr) { setError(dateErr); return; }
               try {
                 const po = await ProcApi.convertPrToPo(businessId, convertModal.prId, {
                   po_number: convertModal.poNum,
                   supplier_id: convertModal.supplierId || null,
+                  order_date: today,
+                  expected_date: convertModal.expectedDate || null,
                 });
                 setNotice(`Converted ${convertModal.prNum} to draft PO ${po.po_number} (zero GL postings).`);
                 setConvertModal(null);
@@ -546,6 +555,10 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                 <option value="">Select supplier...</option>
                 {suppliers.filter((s) => !s.is_archived).map((s) => <option key={s.id} value={s.id}>{s.supplier_code} — {s.supplier_name}</option>)}
               </select>
+            </label>
+            <label className="block text-slate-300">
+              Expected Delivery Date (optional)
+              <input type="date" min={today} value={convertModal.expectedDate} onChange={(e) => setConvertModal({ ...convertModal, expectedDate: e.target.value })} className="mt-1 w-full rounded border border-surface-elevated bg-slate-900/60 px-2.5 py-1.5 text-slate-100" />
             </label>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConvertModal(null)} className="rounded border border-surface-elevated px-3 py-1 text-slate-300">Cancel</button>
