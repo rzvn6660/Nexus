@@ -73,7 +73,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
   const [qtForm, setQtForm] = useState({ num: '', prId: '', supplierId: '', leadDays: '7', desc: '', qty: '1', price: '', validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) });
   const [poForm, setPoForm] = useState({ num: '', supplierId: '', prId: '', quoteId: '', desc: '', qty: '1', price: '', currency: 'AED', expectedDate: '' });
   const [grnForm, setGrnForm] = useState({ num: '', poLineId: '', qty: '', warehouse: 'Main Warehouse', warehouseId: '' });
-  const [reasonModal, setReasonModal] = useState<{ kind: 'pr_reject' | 'pr_return' | 'pr_cancel' | 'po_reject' | 'po_cancel' | 'qt_select'; id: string; label: string; reason: string } | null>(null);
+  const [reasonModal, setReasonModal] = useState<{ kind: 'pr_reject' | 'pr_return' | 'pr_cancel' | 'po_reject' | 'po_return' | 'po_cancel' | 'qt_select'; id: string; label: string; reason: string } | null>(null);
   const [convertModal, setConvertModal] = useState<{ prId: string; prNum: string; poNum: string; supplierId: string; expectedDate: string } | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -134,6 +134,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
       else if (reasonModal.kind === 'pr_return') await ProcApi.prAction(businessId, reasonModal.id, 'return', { reason: reasonModal.reason });
       else if (reasonModal.kind === 'pr_cancel') await ProcApi.prAction(businessId, reasonModal.id, 'cancel', { reason: reasonModal.reason });
       else if (reasonModal.kind === 'po_reject') await ProcApi.poAction(businessId, reasonModal.id, 'reject', { reason: reasonModal.reason });
+      else if (reasonModal.kind === 'po_return') await ProcApi.poAction(businessId, reasonModal.id, 'return', { reason: reasonModal.reason });
       else if (reasonModal.kind === 'po_cancel') await ProcApi.poAction(businessId, reasonModal.id, 'cancel', { reason: reasonModal.reason });
       else if (reasonModal.kind === 'qt_select') await ProcApi.selectQuotation(businessId, reasonModal.id, reasonModal.reason);
       setNotice('Action recorded in audit log.');
@@ -449,6 +450,12 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
                       <button type="button" onClick={() => setSelectedPo(po)} className="rounded border border-surface-elevated px-2 py-0.5 text-[11px]">Manage</button>
                       {canManageOrders && po.workflow_status === 'DRAFT' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'submit'); setNotice(`Submitted ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to submit PO.'); } }} className="rounded bg-amber-600/80 px-2 py-0.5 text-[11px] text-white">Submit</button>}
                       {canApprove && po.workflow_status === 'PENDING_APPROVAL' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'approve', {}); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message); } }} className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white">Approve</button>}
+                      {canReject && po.workflow_status === 'PENDING_APPROVAL' && (
+                        <>
+                          <button type="button" onClick={() => setReasonModal({ kind: 'po_return', id: po.id, label: po.po_number, reason: '' })} className="rounded border border-amber-500/40 px-2 py-0.5 text-[11px] text-amber-200">Return</button>
+                          <button type="button" onClick={() => setReasonModal({ kind: 'po_reject', id: po.id, label: po.po_number, reason: '' })} className="rounded bg-rose-700 px-2 py-0.5 text-[11px] text-white">Reject</button>
+                        </>
+                      )}
                       {canManageOrders && po.workflow_status === 'APPROVED' && <button type="button" onClick={async () => { setError(null); try { await ProcApi.poAction(businessId, po.id, 'issue'); setNotice(`Issued ${po.po_number}.`); await loadAll(); } catch (err: any) { setError(err?.data?.detail || err?.message || 'Failed to issue PO.'); } }} className="rounded bg-cyan-600 px-2 py-0.5 text-[11px] text-white">Issue</button>}
                     </td>
                   </tr>
@@ -460,7 +467,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
           {selectedPo && (
             <div className="space-y-3 rounded-xl border border-cyan-500/30 bg-surface p-4 text-xs">
               <div className="flex items-center justify-between"><h4 className="text-sm font-bold text-slate-100">{selectedPo.po_number} — {selectedPo.workflow_status}</h4><button type="button" onClick={() => setSelectedPo(null)} className="text-slate-400">Close</button></div>
-              {canReceiveGoods && ['APPROVED', 'ISSUED', 'PARTIALLY_RECEIVED'].includes(selectedPo.workflow_status) && (
+              {canReceiveGoods && ['ISSUED', 'PARTIALLY_RECEIVED'].includes(selectedPo.workflow_status) && (
                 <form onSubmit={async (e) => {
                   e.preventDefault(); setError(null);
                   const ln = selectedPo.lines.find((l) => l.id === grnForm.poLineId);

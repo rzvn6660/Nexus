@@ -579,7 +579,7 @@ def apply_universal_decision_to_source_record(
                 ProcurementService.po_action(db, business_id=biz_id, po_id=eid, action="approve", actor_id=actor_id, actor_role=actor_role, reason=note, _from_universal_engine=True, _universal_is_self_approved=is_self)
                 return True
             if act in ("reject", "return") and wf_status == PoWorkflowStatus.PENDING_APPROVAL.value:
-                ProcurementService.po_action(db, business_id=biz_id, po_id=eid, action="reject", actor_id=actor_id, actor_role=actor_role, reason=note, _from_universal_engine=True)
+                ProcurementService.po_action(db, business_id=biz_id, po_id=eid, action=act, actor_id=actor_id, actor_role=actor_role, reason=note, _from_universal_engine=True)
                 return True
             if act == "cancel" and wf_status not in (PoWorkflowStatus.RECEIVED.value, PoWorkflowStatus.CLOSED.value, PoWorkflowStatus.CANCELLED.value):
                 ProcurementService.po_action(db, business_id=biz_id, po_id=eid, action="cancel", actor_id=actor_id, actor_role=actor_role, reason=note, _from_universal_engine=True)

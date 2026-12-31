@@ -675,6 +675,17 @@ def reject_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthC
         raise _err(exc) from exc
 
 
+@router.post("/{business_id}/purchase-orders/{po_id}/return")
+def return_po(business_id: str, po_id: str, payload: ReasonIn, ctx: FinanceAuthContext = Depends(require_permission("approvals.reject")), db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        res = ProcurementService.po_action(db, business_id=ctx.business.id, po_id=po_id, action="return", actor_id=ctx.user.id, actor_role=ctx.role, reason=payload.reason)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        raise _err(exc) from exc
+
+
 @router.post("/{business_id}/purchase-orders/{po_id}/issue")
 def issue_po(business_id: str, po_id: str, ctx: FinanceAuthContext = Depends(require_permission("procurement.orders.manage")), db: Session = Depends(get_db)) -> dict[str, Any]:
     try:

@@ -945,6 +945,48 @@ class ProcurementService:
             link.workflow_status = PoWorkflowStatus.PENDING_APPROVAL.value
             link.submitted_by = actor_id
             link.submitted_at = now
+            db.flush()
+            from app.models.approvals import ApprovalInstance
+            from app.services.approval_engine_service import ApprovalEngineService
+            from app.services.approval_module_bridge import submit_module_record
+
+            existing_apv = db.execute(
+                select(ApprovalInstance.id).where(
+                    and_(
+                        ApprovalInstance.business_id == business_id,
+                        ApprovalInstance.entity_type == "PURCHASE_ORDER",
+                        ApprovalInstance.entity_id == po.id,
+                        ApprovalInstance.status == "PENDING",
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_apv:
+                created_apv_id = existing_apv
+            else:
+                wf_match = ApprovalEngineService.resolve_matching_workflow(
+                    db,
+                    business_id=business_id,
+                    module="PROCUREMENT",
+                    entity_type="PURCHASE_ORDER",
+                    amount=po.total_amount,
+                    currency=po.currency,
+                )
+                if wf_match is not None:
+                    wf, _ = wf_match
+                    apv_inst = submit_module_record(
+                        db,
+                        organization_id=link.organization_id or wf.organization_id,
+                        business_id=business_id,
+                        actor_id=actor_id,
+                        actor_role=actor_role,
+                        entity_type="PURCHASE_ORDER",
+                        entity_id=po.id,
+                        workflow_id=wf.id,
+                        comment=reason or f"Submitted PO {po.po_number} for approval.",
+                    )
+                    created_apv_id = apv_inst.id
+                else:
+                    created_apv_id = None
         elif action == "approve":
             if link.workflow_status != PoWorkflowStatus.PENDING_APPROVAL.value:
                 raise ProcurementError(f"PO must be PENDING_APPROVAL to approve (got {link.workflow_status}).")
@@ -1000,9 +1042,24 @@ class ProcurementService:
                 )
             link.workflow_status = PoWorkflowStatus.DRAFT.value
             link.rejection_reason = (reason or "").strip()
+        elif action == "return":
+            if link.workflow_status != PoWorkflowStatus.PENDING_APPROVAL.value:
+                raise ProcurementError(f"PO in '{link.workflow_status}' cannot be returned.")
+            if not _from_universal_engine:
+                from app.services.approval_module_bridge import sync_module_negative_decision
+
+                sync_module_negative_decision(
+                    db, business_id=business_id, entity_type="PURCHASE_ORDER", entity_id=po.id,
+                    action="return", actor_id=actor_id, actor_role=actor_role, reason=reason,
+                    error_cls=ProcurementError,
+                )
+            link.workflow_status = PoWorkflowStatus.DRAFT.value
+            link.rejection_reason = (reason or "").strip()
         elif action == "issue":
             if link.workflow_status != PoWorkflowStatus.APPROVED.value:
                 raise ProcurementError(f"Unapproved PO cannot be issued (current status: {link.workflow_status}).")
+            if po.expected_date is not None and po.expected_date < po.order_date:
+                raise ProcurementError("Cannot issue PO when expected_date is earlier than order_date.")
             link.workflow_status = PoWorkflowStatus.ISSUED.value
             link.issued_by = actor_id
             link.issued_at = now
@@ -1027,10 +1084,13 @@ class ProcurementService:
         else:
             raise ProcurementError(f"Unsupported PO action '{action}'.")
 
+        change_summary: dict[str, Any] = {"po_number": po.po_number, "workflow_status": link.workflow_status}
+        if action == "submit":
+            change_summary["approval_instance_id"] = created_apv_id
         record_financial_audit_event(
             db, business_id=business_id, actor_id=actor_id, actor_role=actor_role,
             event_category=f"PO_{action.upper()}", target_entity="PurchaseOrder", target_id=po.id,
-            change_summary={"po_number": po.po_number, "workflow_status": link.workflow_status},
+            change_summary=change_summary,
             rationale=reason,
         )
         db.flush()
@@ -1087,7 +1147,6 @@ class ProcurementService:
     ) -> dict[str, Any]:
         po, link = cls._get_po_and_link(db, business_id, po_id)
         if link.workflow_status not in (
-            PoWorkflowStatus.APPROVED.value,
             PoWorkflowStatus.ISSUED.value,
             PoWorkflowStatus.PARTIALLY_RECEIVED.value,
         ):

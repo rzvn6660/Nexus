@@ -120,7 +120,7 @@ export const ProcApi = {
   listPos: (bizId: string): Promise<ProcPo[]> => apiRequest(`/api/v1/procurement/${bizId}/purchase-orders`),
   createPo: (bizId: string, payload: Record<string, unknown>): Promise<ProcPo> =>
     apiRequest(`/api/v1/procurement/${bizId}/purchase-orders`, { method: 'POST', body: JSON.stringify(payload) }),
-  poAction: (bizId: string, id: string, action: 'submit' | 'approve' | 'reject' | 'issue' | 'cancel', body?: Record<string, unknown>): Promise<ProcPo> =>
+  poAction: (bizId: string, id: string, action: 'submit' | 'approve' | 'reject' | 'return' | 'issue' | 'cancel', body?: Record<string, unknown>): Promise<ProcPo> =>
     apiRequest(`/api/v1/procurement/${bizId}/purchase-orders/${id}/${action}`, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   receiveGoods: (bizId: string, poId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> =>
     apiRequest(`/api/v1/procurement/${bizId}/purchase-orders/${poId}/goods-receipts`, { method: 'POST', body: JSON.stringify(payload) }),
