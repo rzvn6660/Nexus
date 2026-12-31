@@ -34,7 +34,7 @@ export interface ProcPurchaseRequest {
   converted_po_id: string | null;
   rejection_reason: string | null;
   return_reason: string | null;
-  lines: Array<{ id: string; description: string; quantity: string; unit_of_measure: string; estimated_unit_cost: string; estimated_total: string }>;
+  lines: Array<{ id: string; product_id?: number | null; description: string; quantity: string; unit_of_measure: string; estimated_unit_cost: string; estimated_total: string }>;
 }
 
 export interface ProcQuotation {
@@ -154,6 +154,42 @@ export function validatePoDates(orderDate: string, expectedDate?: string | null)
     return 'Expected delivery date cannot be earlier than order date.';
   }
   return null;
+}
+
+export interface ProductOptionLike {
+  id: number;
+  sku: string;
+  name: string;
+  active: boolean;
+}
+
+export function resolveSelectedProduct(
+  rawProductId: string | number | null | undefined,
+  products: ReadonlyArray<ProductOptionLike>,
+  loadError?: string | null,
+): { productId: number | null; product: ProductOptionLike | null; error: string | null } {
+  const raw = rawProductId === null || rawProductId === undefined ? '' : String(rawProductId).trim();
+  if (!raw) return { productId: null, product: null, error: null };
+  if (loadError) {
+    return {
+      productId: null,
+      product: null,
+      error: 'Product catalog unavailable — clear product selection or refresh before submitting.',
+    };
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return { productId: null, product: null, error: 'Selected product ID is invalid.' };
+  }
+  const match = products.find((p) => p.id === parsed && p.active);
+  if (!match) {
+    return {
+      productId: null,
+      product: null,
+      error: 'Selected product is not active in this business workspace.',
+    };
+  }
+  return { productId: match.id, product: match, error: null };
 }
 
 export interface ProcurementCapabilities {

@@ -22,10 +22,11 @@ import {
   formatProcMoney,
   getProcurementCapabilities,
   maskBankDisplay,
+  resolveSelectedProduct,
   validatePoDates,
   validateReceiptQty,
 } from '../services/procurement';
-import { InventoryOpsApi, InvWarehouse } from '../services/inventoryOps';
+import { InventoryOpsApi, InvProduct, InvWarehouse } from '../services/inventoryOps';
 import { getActiveBusinessId } from '../utils/activeBusiness';
 import { AuthService } from '../services/auth';
 import { useEffectivePermissions } from '../hooks/useEffectivePermissions';
@@ -63,15 +64,17 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
   const [pos, setPos] = useState<ProcPo[]>([]);
   const [bills, setBills] = useState<Array<{ id: string; bill_number: string; supplier_id: string; currency: string; status: string; total_amount: string }>>([]);
   const [warehouses, setWarehouses] = useState<InvWarehouse[]>([]);
+  const [products, setProducts] = useState<InvProduct[]>([]);
+  const [productsError, setProductsError] = useState<string | null>(null);
   const [selectedPo, setSelectedPo] = useState<ProcPo | null>(null);
   const [comparePrId, setComparePrId] = useState('');
   const [comparison, setComparison] = useState<{ lowest_price_quotation_id: string | null; fastest_lead_time_quotation_id: string | null; quotations: ProcQuotation[] } | null>(null);
 
   const today = new Date().toISOString().slice(0, 10);
   const [supForm, setSupForm] = useState({ code: '', name: '', category: 'MATERIALS', currency: 'AED', email: '', taxId: '', bankName: '', bankAcct: '' });
-  const [prForm, setPrForm] = useState({ num: '', dept: 'Operations', reqDate: today, needDate: today, just: '', desc: '', qty: '1', unitCost: '', currency: 'AED' });
+  const [prForm, setPrForm] = useState({ num: '', dept: 'Operations', reqDate: today, needDate: today, just: '', productId: '', desc: '', qty: '1', unitCost: '', currency: 'AED' });
   const [qtForm, setQtForm] = useState({ num: '', prId: '', supplierId: '', leadDays: '7', desc: '', qty: '1', price: '', validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10) });
-  const [poForm, setPoForm] = useState({ num: '', supplierId: '', prId: '', quoteId: '', desc: '', qty: '1', price: '', currency: 'AED', expectedDate: '' });
+  const [poForm, setPoForm] = useState({ num: '', supplierId: '', prId: '', quoteId: '', productId: '', desc: '', qty: '1', price: '', currency: 'AED', expectedDate: '' });
   const [grnForm, setGrnForm] = useState({ num: '', poLineId: '', qty: '', warehouse: 'Main Warehouse', warehouseId: '' });
   const [reasonModal, setReasonModal] = useState<{ kind: 'pr_reject' | 'pr_return' | 'pr_cancel' | 'po_reject' | 'po_return' | 'po_cancel' | 'qt_select'; id: string; label: string; reason: string } | null>(null);
   const [convertModal, setConvertModal] = useState<{ prId: string; prNum: string; poNum: string; supplierId: string; expectedDate: string } | null>(null);
@@ -81,7 +84,7 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
     setLoading(true);
     setError(null);
     try {
-      const [biRes, supRes, prRes, qRes, poRes, billRes, whRes] = await Promise.all([
+      const [biRes, supRes, prRes, qRes, poRes, billRes, whRes, prodResult] = await Promise.all([
         ProcApi.getBiSummary(businessId),
         ProcApi.listSuppliers(businessId, supSearch || undefined),
         ProcApi.listPrs(businessId),
@@ -89,6 +92,9 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
         ProcApi.listPos(businessId),
         ProcApi.listVendorBills(businessId).catch(() => []),
         InventoryOpsApi.listWarehouses(businessId, false).catch(() => []),
+        InventoryOpsApi.listProducts(businessId)
+          .then((items) => ({ items, err: null as string | null }))
+          .catch((e: any) => ({ items: [] as InvProduct[], err: e?.data?.detail || e?.message || 'Unable to load products.' })),
       ]);
       setBi(biRes);
       setSuppliers(supRes.items);
@@ -97,6 +103,8 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
       setPos(poRes);
       setBills(billRes);
       setWarehouses(whRes);
+      setProducts(prodResult.items.filter((p) => p.active));
+      setProductsError(prodResult.err);
       if (supRes.items.length > 0 && !poForm.supplierId) {
         setPoForm((p) => ({ ...p, supplierId: supRes.items[0].id }));
         setQtForm((p) => ({ ...p, supplierId: supRes.items[0].id }));
@@ -295,23 +303,53 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
           {canCreatePr && (
             <form onSubmit={async (e) => {
               e.preventDefault(); setError(null);
+              const prodCheck = resolveSelectedProduct(prForm.productId, products, productsError);
+              if (prodCheck.error) { setError(prodCheck.error); return; }
               try {
                 await ProcApi.createPr(businessId, {
                   request_number: prForm.num, department: prForm.dept, request_date: prForm.reqDate,
                   required_by_date: prForm.needDate, business_justification: prForm.just, currency: prForm.currency,
-                  lines: [{ description: prForm.desc, quantity: prForm.qty, unit_of_measure: 'EA', estimated_unit_cost: prForm.unitCost }],
+                  lines: [{
+                    product_id: prodCheck.productId,
+                    description: prForm.desc,
+                    quantity: prForm.qty,
+                    unit_of_measure: 'EA',
+                    estimated_unit_cost: prForm.unitCost,
+                  }],
                 });
                 setNotice(`Created PR ${prForm.num} (Draft — not committed spend).`);
-                setPrForm((p) => ({ ...p, num: '', just: '', desc: '', unitCost: '' }));
+                setPrForm((p) => ({ ...p, num: '', just: '', productId: '', desc: '', unitCost: '' }));
                 await loadAll();
               } catch (err: any) { setError(err?.data?.detail || err?.message); }
-            }} className="grid grid-cols-1 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 sm:grid-cols-6">
+            }} className="grid grid-cols-1 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 sm:grid-cols-7">
               <input required placeholder="PR # (PR-01)" value={prForm.num} onChange={(e) => setPrForm({ ...prForm, num: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <input required placeholder="Justification" value={prForm.just} onChange={(e) => setPrForm({ ...prForm, just: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
+              <select
+                aria-label="Product (optional)"
+                value={prForm.productId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const picked = products.find((p) => String(p.id) === val);
+                  setPrForm((prev) => ({
+                    ...prev,
+                    productId: val,
+                    desc: picked && !prev.desc.trim() ? `${picked.sku} — ${picked.name}` : prev.desc,
+                  }));
+                }}
+                className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100"
+              >
+                <option value="">{productsError ? 'Products unavailable' : products.length === 0 ? 'No catalog products' : 'Link product (optional)...'}</option>
+                {products.map((prod) => (
+                  <option key={prod.id} value={String(prod.id)}>
+                    {prod.sku} — {prod.name}
+                  </option>
+                ))}
+              </select>
               <input required placeholder="Item description" value={prForm.desc} onChange={(e) => setPrForm({ ...prForm, desc: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <input required type="number" step="1" min="1" placeholder="Qty" value={prForm.qty} onChange={(e) => setPrForm({ ...prForm, qty: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <input required type="number" step="0.01" placeholder="Est. unit cost" value={prForm.unitCost} onChange={(e) => setPrForm({ ...prForm, unitCost: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <button type="submit" className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white">Create PR</button>
+              {productsError && <p className="col-span-full text-[11px] text-amber-300">Product catalog could not be loaded: {productsError}</p>}
             </form>
           )}
           <div className="rounded-xl border border-surface-elevated bg-surface p-4 overflow-x-auto">
@@ -416,24 +454,51 @@ export const ProcurementPage: React.FC<ProcurementPageProps> = ({ businessId: bi
               e.preventDefault(); setError(null);
               const dateErr = validatePoDates(today, poForm.expectedDate || null);
               if (dateErr) { setError(dateErr); return; }
+              const prodCheck = poForm.prId || poForm.quoteId
+                ? { productId: null, product: null, error: null }
+                : resolveSelectedProduct(poForm.productId, products, productsError);
+              if (prodCheck.error) { setError(prodCheck.error); return; }
               try {
                 await ProcApi.createPo(businessId, {
                   po_number: poForm.num, supplier_id: poForm.supplierId, purchase_request_id: poForm.prId || null,
                   quotation_id: poForm.quoteId || null, order_date: today, expected_date: poForm.expectedDate || null, currency: poForm.currency,
-                  lines: poForm.prId || poForm.quoteId ? undefined : [{ description: poForm.desc, quantity: poForm.qty, unit_price: poForm.price }],
+                  lines: poForm.prId || poForm.quoteId ? undefined : [{ product_id: prodCheck.productId, description: poForm.desc, quantity: poForm.qty, unit_price: poForm.price }],
                 });
                 setNotice(`Created draft PO ${poForm.num}.`);
-                setPoForm((p) => ({ ...p, num: '', prId: '', quoteId: '', desc: '', price: '', expectedDate: '' }));
+                setPoForm((p) => ({ ...p, num: '', prId: '', quoteId: '', productId: '', desc: '', price: '', expectedDate: '' }));
                 await loadAll();
               } catch (err: any) { setError(err?.data?.detail || err?.message); }
-            }} className="grid grid-cols-1 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 sm:grid-cols-7">
+            }} className="grid grid-cols-1 gap-2 rounded-xl border border-surface-elevated bg-surface p-4 sm:grid-cols-8">
               <input required placeholder="PO # (PO-01)" value={poForm.num} onChange={(e) => setPoForm({ ...poForm, num: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <select required value={poForm.supplierId} onChange={(e) => setPoForm({ ...poForm, supplierId: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100">{suppliers.map((s) => <option key={s.id} value={s.id}>{s.supplier_code}</option>)}</select>
               <select value={poForm.prId} onChange={(e) => setPoForm({ ...poForm, prId: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100"><option value="">From approved PR...</option>{prs.filter((p) => p.status === 'APPROVED').map((p) => <option key={p.id} value={p.id}>{p.request_number}</option>)}</select>
+              <select
+                aria-label="PO Product (optional)"
+                disabled={Boolean(poForm.prId)}
+                value={poForm.productId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const picked = products.find((p) => String(p.id) === val);
+                  setPoForm((prev) => ({
+                    ...prev,
+                    productId: val,
+                    desc: picked && !prev.desc.trim() ? `${picked.sku} — ${picked.name}` : prev.desc,
+                  }));
+                }}
+                className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100 disabled:opacity-40"
+              >
+                <option value="">{productsError ? 'Products unavailable' : products.length === 0 ? 'No catalog products' : 'Link product...'}</option>
+                {products.map((prod) => (
+                  <option key={prod.id} value={String(prod.id)}>
+                    {prod.sku} — {prod.name}
+                  </option>
+                ))}
+              </select>
               <input disabled={Boolean(poForm.prId)} placeholder="Manual item" value={poForm.desc} onChange={(e) => setPoForm({ ...poForm, desc: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100 disabled:opacity-40" />
               <input disabled={Boolean(poForm.prId)} type="number" step="0.01" placeholder="Unit price" value={poForm.price} onChange={(e) => setPoForm({ ...poForm, price: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100 disabled:opacity-40" />
               <input type="date" aria-label="Expected delivery date" title="Expected delivery date (optional)" min={today} value={poForm.expectedDate} onChange={(e) => setPoForm({ ...poForm, expectedDate: e.target.value })} className="rounded border border-surface-elevated bg-slate-900/60 px-2 py-1.5 text-xs text-slate-100" />
               <button type="submit" className="rounded bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white">Create PO</button>
+              {productsError && <p className="col-span-full text-[11px] text-amber-300">Product catalog could not be loaded: {productsError}</p>}
             </form>
           )}
           <div className="rounded-xl border border-surface-elevated bg-surface p-4 overflow-x-auto">
