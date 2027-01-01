@@ -313,6 +313,7 @@ def test_wp43_full_multi_warehouse_lifecycle_and_zero_gl_postings(
     ).json()
     assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/submit", headers=ho).status_code == 200
     assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/approve", json={}, headers=hc).status_code == 200
+    assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/issue", headers=ho).status_code == 200
     grn = client.post(
         f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/goods-receipts",
         json={"grn_number": "GRN-W43-1", "receipt_date": "2026-12-23", "warehouse_id": wh1, "location_id": w1_default_loc, "uom_id": kg["id"], "sync_inventory": True, "lines": [{"po_line_id": po["lines"][0]["id"], "quantity_received": "2.5000"}]},

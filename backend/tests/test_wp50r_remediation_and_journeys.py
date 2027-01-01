@@ -438,7 +438,20 @@ def test_p1_1_bidirectional_approval_sync_and_rollback(
     sup = client.post(f"/api/v1/procurement/{b}/suppliers", json={"supplier_code": "SUP-50R", "supplier_name": "Sup R", "currency": "AED"}, headers=env["h_maker"]).json()
     po = client.post(f"/api/v1/procurement/{b}/purchase-orders", json={"po_number": "PO-50R-1", "supplier_id": sup["id"], "order_date": "2026-12-01", "currency": "AED", "lines": [{"description": "Cable", "quantity": "2", "unit_price": "50.00"}]}, headers=env["h_maker"]).json()
     assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/submit", headers=env["h_maker"]).status_code == 200
-    i_po = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_ORDER", "entity_id": po["id"]}, headers=env["h_maker"]).json()
+    # WP-58X duplicate-pending-approval guard: re-POSTing returns 409; reuse the auto-created instance
+    dup_resp = client.post(f"/api/v1/approvals/{b}/instances", json={"use_source_record": True, "entity_type": "PURCHASE_ORDER", "entity_id": po["id"]}, headers=env["h_maker"])
+    if dup_resp.status_code == 409:
+        existing_inst = db.execute(
+            select(ApprovalInstance).where(
+                ApprovalInstance.business_id == b,
+                ApprovalInstance.entity_type == "PURCHASE_ORDER",
+                ApprovalInstance.entity_id == po["id"],
+            )
+        ).scalar_one()
+        i_po = {"id": existing_inst.id}
+    else:
+        assert dup_resp.status_code in (200, 201), dup_resp.text
+        i_po = dup_resp.json()
     assert client.post(f"/api/v1/approvals/{b}/instances/{i_po['id']}/reject", json={"comment": "Price too high"}, headers=env["h_owner"]).status_code == 200
     db.expire_all()
     po_link = db.execute(select(ProcurementPoLink).where(ProcurementPoLink.purchase_order_id == po["id"])).scalar_one()

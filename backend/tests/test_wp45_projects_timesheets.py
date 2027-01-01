@@ -154,9 +154,10 @@ def test_wp45_end_to_end_journey_dedup_security_and_zero_gl(
     client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr['id']}/submit", headers=ha)
     client.post(f"/api/v1/procurement/{b}/purchase-requests/{pr['id']}/approve", json={}, headers=ho)
     po = client.post(f"/api/v1/procurement/{b}/purchase-orders", json={"po_number": "PO-45", "supplier_id": sup["id"], "purchase_request_id": pr["id"], "order_date": "2026-12-11", "currency": "AED"}, headers=ha).json()
-    client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/submit", headers=ha)
-    client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/approve", json={}, headers=ho)
-    client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/goods-receipts", json={"grn_number": "GRN-45", "receipt_date": "2026-12-14", "sync_inventory": False, "lines": [{"po_line_id": po["lines"][0]["id"], "quantity_received": "10"}]}, headers=ha)
+    assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/submit", headers=ha).status_code == 200
+    assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/approve", json={}, headers=ho).status_code == 200
+    assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/issue", headers=ha).status_code == 200
+    assert client.post(f"/api/v1/procurement/{b}/purchase-orders/{po['id']}/goods-receipts", json={"grn_number": "GRN-45", "receipt_date": "2026-12-14", "sync_inventory": False, "lines": [{"po_line_id": po["lines"][0]["id"], "quantity_received": "10"}]}, headers=ha).status_code == 201
 
     s1 = client.post(f"/api/v1/projects/{b}/{pid}/costs/sync-procurement", headers=ha).json()
     assert s1["po_commitments_added"] == 1 and s1["grn_actuals_added"] == 1
